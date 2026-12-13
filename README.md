@@ -1,5 +1,10 @@
 # Tessagraph
 
+[![CI](https://github.com/sys-foundry/tessagraph/actions/workflows/ci.yml/badge.svg)](https://github.com/sys-foundry/tessagraph/actions/workflows/ci.yml)
+[![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=sys-foundry_tessagraph&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=sys-foundry_tessagraph)
+[![CodeRabbit Pull Request Reviews](https://img.shields.io/coderabbit/prs/github/sys-foundry/tessagraph?utm_source=oss&utm_medium=github&utm_campaign=sys-foundry%2Ftessagraph&labelColor=171717&color=FF570A&link=https%3A%2F%2Fcoderabbit.ai&label=CodeRabbit+Reviews)](https://coderabbit.ai)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 **Open-source, pure-Rust Single Source of Truth (SSOT) for systems engineering, traceability, verification (V&V), and automated schematics.**
 
 Tessagraph models engineering artifacts as version-controlled Markdown cards and tabular datasets, linking requirements, functional hierarchies, V&V tests, and automatically laid-out schematics into one verifiable graph.
