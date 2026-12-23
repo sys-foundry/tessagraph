@@ -1,0 +1,39 @@
+id: SRS
+title: Software Requirements Specification
+template: spec
+description: ''
+sections:
+- id: 2-1-threat-detection
+  title: 2.1 Threat detection
+  items:
+  - REQ-0001
+  - REQ-0002
+- id: 2-2-driver-interaction
+  title: 2.2 Driver interaction
+  items:
+  - REQ-0003
+- id: 2-3-safety-concept
+  title: 2.3 Safety concept
+  items:
+  - REQ-0004
+  - REQ-0005
+- id: 2-4-evidence
+  title: 2.4 Evidence
+  items:
+  - REQ-0006
+- id: 2-5-interfaces
+  title: 2.5 Interfaces
+  items:
+  - REQ-0007
+  - REQ-0008
+- id: 3-1-architecture
+  title: 3.1 Architecture
+  items:
+  - ARC-0001
+  - ARC-0002
+  - ARC-0003
+release:
+  revision: 1
+  baseline: v1.0
+  date: 2026-11-29
+revision: 1

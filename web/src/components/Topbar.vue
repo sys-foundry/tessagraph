@@ -1,0 +1,206 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from "vue";
+import { cancelPending, docSynthetic, pendingCount, refreshDoc, saveNow, store, toggleSplit, type ViewName } from "../store";
+import { api, type SearchHit } from "../api";
+
+/** Topbar unique sobre (44 px) — v0.1.5 : la sous-barre permanente est
+ * supprimée, les outils TipTap passent dans un BubbleMenu contextuel. */
+const views: { id: ViewName; label: string }[] = [
+  { id: "document", label: "Document" },
+  { id: "grid", label: "Grille" },
+  { id: "diagram", label: "Schémas" },
+];
+
+const title = computed(() => store.boot?.project.name ?? "Tessagraph");
+
+function pickDoc(e: Event): void {
+  const id = (e.target as HTMLSelectElement).value;
+  if (id && id !== store.docId) {
+    store.docId = id;
+    store.selectedId = null;
+    store.folio = 0;
+    void refreshDoc();
+  }
+}
+
+// ---- + Objet ▾ / + Section : création réellement câblée -----------------
+const createOpen = ref(false);
+const sectionOpen = ref(false);
+const newKind = ref("requirement");
+const newTitle = ref("");
+const newSection = ref("");
+
+const kinds = computed(() => store.boot?.kinds ?? []);
+
+async function submitCreate(): Promise<void> {
+  const t = newTitle.value.trim();
+  if (!t) {
+    store.status = "Création : indiquer un titre";
+    return;
+  }
+  try {
+    const id = await api.createItem({ kind: newKind.value, title: t, doc: store.docId });
+    store.status = `Objet créé : ${id}`;
+    newTitle.value = "";
+    createOpen.value = false;
+    await refreshDoc();
+    store.selectedId = id;
+  } catch (err) {
+    store.status = `Création impossible : ${err instanceof Error ? err.message : String(err)}`;
+  }
+}
+
+async function submitSection(): Promise<void> {
+  const name = newSection.value.trim();
+  if (!name) {
+    store.status = "Section : indiquer un nom";
+    return;
+  }
+  try {
+    const id = await api.createItem({ kind: newKind.value, title: `Section ${name}`, doc: store.docId });
+    const rev = store.items[0]?.revision ?? 1;
+    await api.patch(id, { actor: "local", base_revision: rev, section: name });
+    store.status = `Section « ${name} » créée (${id})`;
+    newSection.value = "";
+    sectionOpen.value = false;
+    await refreshDoc();
+  } catch (err) {
+    store.status = `Section impossible : ${err instanceof Error ? err.message : String(err)}`;
+  }
+}
+
+// ---- Recherche Tantivy : dropdown live (debounce 200 ms) ----------------
+const q = ref("");
+const hits = ref<SearchHit[]>([]);
+const searchOpen = ref(false);
+const searchBox = ref<HTMLElement | null>(null);
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+function onSearchInput(): void {
+  if (timer) clearTimeout(timer);
+  const needle = q.value.trim();
+  if (!needle) {
+    hits.value = [];
+    searchOpen.value = false;
+    return;
+  }
+  timer = setTimeout(async () => {
+    try {
+      hits.value = (await api.search(needle)).rows ?? [];
+      searchOpen.value = true;
+    } catch {
+      hits.value = [];
+    }
+  }, 200);
+}
+
+function openHit(h: SearchHit): void {
+  searchOpen.value = false;
+  q.value = "";
+  hits.value = [];
+  const item = store.items.find((i) => i.id === h.id);
+  if (item && item.doc !== store.docId) {
+    store.docId = item.doc;
+  }
+  store.view = "document";
+  store.selectedId = h.id;
+  store.status = `Sélection : ${h.id}`;
+}
+
+function onGlobalClick(e: MouseEvent): void {
+  if (searchBox.value && !searchBox.value.contains(e.target as Node)) searchOpen.value = false;
+  if (!(e.target as HTMLElement).closest?.(".relative")) store.dataMenuOpen = false;
+  if (!(e.target as HTMLElement).closest?.(".createtools")) {
+    createOpen.value = false;
+    sectionOpen.value = false;
+  }
+}
+onMounted(() => document.addEventListener("click", onGlobalClick));
+onUnmounted(() => document.removeEventListener("click", onGlobalClick));
+
+function openRedline(): void {
+  store.dataMenuOpen = false;
+  store.redlineOpen = true;
+}
+
+function openImport(): void {
+  store.dataMenuOpen = false;
+  store.importOpen = true;
+}
+</script>
+
+<template>
+  <header class="relative z-20 flex h-11 shrink-0 items-center gap-1.5 border-b border-line bg-surface px-3">
+    <button class="iconbtn" :class="{ 'bg-accent-soft text-accent': store.leftOpen }" title="Panneau gauche" @click="store.leftOpen = !store.leftOpen">◧</button>
+    <button class="iconbtn" :class="{ 'bg-accent-soft text-accent': store.rightOpen }" title="Panneau droit" @click="store.rightOpen = !store.rightOpen">◨</button>
+    <button class="iconbtn" :class="{ 'bg-accent-soft text-accent': store.split.open }" title="Split View (Alt+S)" @click="toggleSplit()">◫</button>
+    <span class="ml-1 text-sm font-semibold tracking-tight">{{ title }}</span>
+    <select class="ml-2 h-7 rounded border border-line bg-surface px-2 text-xs" :value="store.docId" @change="pickDoc">
+      <option v-for="d in store.boot?.docs ?? []" :key="d.id" :value="d.id">{{ d.id }} — {{ d.title }}</option>
+    </select>
+    <nav class="ml-1 flex gap-1">
+      <button
+        v-for="v in views" :key="v.id"
+        class="h-7 rounded px-3 text-xs"
+        :class="store.view === v.id ? 'bg-accent text-white' : 'text-ink-soft hover:bg-accent-soft'"
+        @click="store.view = v.id"
+      >{{ v.label }}</button>
+    </nav>
+
+    <!-- Création : + Objet ▾ (menu types + titre) et + Section. -->
+    <div class="createtools relative ml-1 flex items-center gap-1">
+      <button v-if="!docSynthetic" class="h-7 rounded px-2 text-xs text-accent hover:bg-accent-soft" @click.stop="createOpen = !createOpen; sectionOpen = false">+ Objet ▾</button>
+      <div v-if="createOpen" class="objmenu absolute left-0 top-9 z-30 w-64 rounded border border-line bg-surface p-3 shadow-lg">
+        <label class="block text-xs text-ink-soft">Type</label>
+        <select v-model="newKind" class="objkind mt-1 h-7 w-full rounded border border-line bg-surface px-2 text-xs">
+          <option v-for="k in kinds" :key="k.kind" :value="k.kind">{{ k.label }}</option>
+        </select>
+        <label class="mt-2 block text-xs text-ink-soft">Titre</label>
+        <input v-model="newTitle" class="objtitle mt-1 h-7 w-full rounded border border-line bg-canvas px-2 text-xs outline-none focus:border-accent" placeholder="Titre du nouvel objet" @keydown.enter="submitCreate" />
+        <button class="objsubmit mt-2 w-full rounded bg-accent px-2 py-1.5 text-xs text-white" @click="submitCreate">Créer l'objet</button>
+      </div>
+      <button v-if="!docSynthetic" class="h-7 rounded px-2 text-xs text-accent hover:bg-accent-soft" @click.stop="sectionOpen = !sectionOpen; createOpen = false">+ Section</button>
+      <div v-if="sectionOpen" class="secmenu absolute left-0 top-9 z-30 w-64 rounded border border-line bg-surface p-3 shadow-lg">
+        <label class="block text-xs text-ink-soft">Nom de section</label>
+        <input v-model="newSection" class="secname mt-1 h-7 w-full rounded border border-line bg-canvas px-2 text-xs outline-none focus:border-accent" placeholder="ex. 3. Exigences détaillées" @keydown.enter="submitSection" />
+        <button class="secsubmit mt-2 w-full rounded bg-accent px-2 py-1.5 text-xs text-white" @click="submitSection">Créer la section</button>
+      </div>
+    </div>
+
+    <!-- Recherche Tantivy : dropdown live de résultats. -->
+    <div ref="searchBox" class="relative ml-auto w-64">
+      <input
+        class="searchq h-7 w-full rounded border border-line bg-canvas px-3 text-xs outline-none focus:border-accent"
+        placeholder="Rechercher… (Tantivy)"
+        v-model="q"
+        @input="onSearchInput"
+        @focus="q.trim() && (searchOpen = true)"
+        @keydown.escape="searchOpen = false"
+      />
+      <div v-if="searchOpen && hits.length > 0" class="searchdrop absolute right-0 top-9 z-40 max-h-80 w-[420px] overflow-auto rounded border border-line bg-surface py-1 shadow-xl">
+        <button v-for="h in hits" :key="h.id" class="searchhit block w-full px-3 py-2 text-left text-xs hover:bg-accent-soft" @click="openHit(h)">
+          <span class="font-medium text-accent">{{ h.id }}</span> — {{ h.title }}
+          <span class="mt-0.5 block text-ink-soft">{{ h.snippet?.slice(0, 110) }}</span>
+        </button>
+      </div>
+      <div v-else-if="searchOpen && q.trim() && hits.length === 0" class="searchdrop absolute right-0 top-9 z-40 w-72 rounded border border-line bg-surface px-3 py-2 text-xs text-ink-soft shadow-xl">
+        Aucun résultat pour « {{ q.trim() }} »
+      </div>
+    </div>
+
+    <button class="h-7 rounded px-3 text-xs text-white disabled:opacity-40" :class="pendingCount > 0 ? 'bg-accent' : 'bg-ink-soft'" :disabled="pendingCount === 0" @click="saveNow()">
+      Enregistrer ({{ pendingCount }})
+    </button>
+    <button class="h-7 rounded px-2 text-xs text-ink-soft hover:bg-accent-soft" :disabled="pendingCount === 0" @click="cancelPending()">Annuler</button>
+    <div class="relative">
+      <button class="h-7 rounded px-3 text-xs hover:bg-accent-soft" @click.stop="store.dataMenuOpen = !store.dataMenuOpen">Données ▾</button>
+      <div v-if="store.dataMenuOpen" class="absolute right-0 top-9 z-30 flex w-56 flex-col rounded border border-line bg-surface py-1 shadow-lg" style="box-shadow: 0 6px 18px rgba(0,0,0,.12)">
+        <a class="menulink" :href="store.docId ? api.docPdfUrl(store.docId) : '#'" target="_blank">PDF Document</a>
+        <a class="menulink" :href="store.docId ? api.diagramPdfUrl(store.docId, store.paper) : '#'" target="_blank">PDF Schémas ({{ store.paper.toUpperCase() }})</a>
+        <button class="menulink w-full text-left" @click="openRedline">PDF Redline…</button>
+        <a class="menulink" :href="store.docId ? api.docXlsxUrl(store.docId) : '#'" download>Exporter Excel (.xlsx)</a>
+        <button class="menulink w-full text-left" @click="openImport">Importer Excel (.xlsx)…</button>
+      </div>
+    </div>
+  </header>
+</template>

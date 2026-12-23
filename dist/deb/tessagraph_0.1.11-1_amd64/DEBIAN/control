@@ -1,0 +1,11 @@
+Package: tessagraph
+Version: 0.1.11-1
+Section: utils
+Priority: optional
+Architecture: amd64
+Maintainer: Tessagraph <tessagraph@sys-foundry.invalid>
+Depends: libc6 (>= 2.31)
+Description: Tessagraph — ALM local (SRS/STP/RMF) avec exports Typst
+ Interface web embarquee (Vue 3, bundle local, zero requete externe),
+ vues Document / Grille / Schemas, liens de tracabilite, baselines,
+ redline PDF et import Excel. Serveur local : tessagraph serve --root <projet>.

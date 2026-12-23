@@ -1,0 +1,24 @@
+[package]
+name = "tessagraph-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+[dependencies.almcraft-core]
+path = "../crates/tessagraph-core"
+
+[[bin]]
+name = "md_to_typst"
+path = "fuzz_targets/md_to_typst.rs"
+test = false
+doc = false
+bench = false
+
+# Détaché de l'espace de travail : la racine ne le compile pas (nightly requis).
+[workspace]

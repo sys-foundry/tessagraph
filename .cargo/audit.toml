@@ -1,0 +1,4 @@
+# Même exception que deny.toml, pour que `cargo audit` et `cargo deny` disent
+# la même chose. Justification écrite dans docs/rust-securite.md §7.
+[advisories]
+ignore = ["RUSTSEC-2024-0449"]

@@ -1,0 +1,26 @@
+[package]
+name = "tessagraph-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "tessagraph command line interface"
+
+[[bin]]
+name = "tessagraph"
+path = "src/main.rs"
+
+[dependencies]
+tessagraph-core = { path = "../tessagraph-core", version = "0.1.16" }
+tessagraph-index = { path = "../tessagraph-index", version = "0.1.16" }
+tessagraph-server = { path = "../tessagraph-server", version = "0.1.16" }
+tessagraph-typst = { path = "../tessagraph-typst", version = "0.1.16" }
+tessagraph-layout = { path = "../tessagraph-layout", version = "0.1.16" }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+serde_json = "1"
+# serde_yaml est déprécié et non maintenu (RUSTSEC-2024-0449 via unsafe-libyaml).
+# serde_yaml_ng est le fork maintenu, API identique : l'alias garde le code inchangé.
+serde_yaml = { package = "serde_yaml_ng", version = "0.10" }
+
+[lints]
+workspace = true

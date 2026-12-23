@@ -1,0 +1,1 @@
+Un ≤ et un ± dans une phrase, un 中 et une flèche →.\n

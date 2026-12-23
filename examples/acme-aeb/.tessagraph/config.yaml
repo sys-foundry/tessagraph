@@ -1,0 +1,95 @@
+# Almcraft project configuration — versioned with the requirements.
+# `prefixes`: id namespace per kind.
+# `workflow`: legal state transitions.
+# `links`: traceability vocabulary (source kind -> target kind).
+# `required_attrs`: attributes enforced by `almcraft check`.
+
+project: ACME AEB Brake Controller
+key: ACME
+layout: flat
+prefixes:
+  arch: ARC
+  change: CHG
+  defect: DEF
+  requirement: REQ
+  risk: RSK
+  sop: SOP
+  testcase: TC
+workflow:
+  draft:
+  - in_review
+  in_review:
+  - draft
+  - approved
+  approved:
+  - implemented
+  - draft
+  - obsolete
+  implemented:
+  - verified
+  - approved
+  - obsolete
+  verified:
+  - obsolete
+  obsolete:
+  - draft
+links:
+  affects:
+    from: change
+    to: requirement
+  covers:
+    from: testcase
+    to: requirement
+  derived_from:
+    from: requirement
+    to: requirement
+  implemented_by:
+    from: requirement
+    to: arch
+  mitigates:
+    from: requirement
+    to: risk
+  raises:
+    from: defect
+    to: requirement
+  satisfies:
+    from: arch
+    to: requirement
+  threatens:
+    from: risk
+    to: requirement
+  verified_by:
+    from: requirement
+    to: testcase
+required_attrs:
+  requirement:
+  - priority
+  - verification
+  testcase:
+  - method
+docs:
+- id: SRS
+  title: Software Requirements Specification
+  kinds:
+  - requirement
+  - arch
+  template: spec
+- id: STP
+  title: Software Test Plan and Report
+  kinds:
+  - testcase
+  - defect
+  template: testreport
+- id: RMF
+  title: Risk Management File
+  kinds:
+  - risk
+  - change
+  template: risk
+- id: TRC
+  title: Traceability Matrix
+  kinds: []
+  template: traceability
+
+display:
+  template: "{kind}-{context}-{number}"

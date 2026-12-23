@@ -1,0 +1,29 @@
+# Artefacts de build
+target/
+out/
+.tessagraph/build/
+web/dist/
+
+# Dépendances
+web/node_modules/
+
+# Corpus de charge généré (scripts/gen-load-corpus.py reste versionné, lui)
+corpora/
+
+# Paquets et archives livrés (ils vivent sur le Drive, pas dans le dépôt)
+*.deb
+*.zip
+
+# Index dérivables (reconstruits au premier boot)
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.db
+
+# Preuves et artefacts de test locaux
+docs/preuve-e2e-*.txt
+web/test-results/
+web/playwright-report/
+
+# OS
+.DS_Store

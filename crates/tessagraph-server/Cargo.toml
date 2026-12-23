@@ -1,0 +1,27 @@
+[package]
+name = "tessagraph-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Local editing server: document view (LiveDoc) and parametrable table view over one repository"
+
+[dependencies]
+# v0.1.7 — embarquement du dossier `assets/web` (bundle Vue/Vite) entier,
+# y compris les noms de fichiers hashés émis par Vite (impossibles à lister
+# en dur dans des `include_bytes!`).
+include_dir = "0.7"
+similar = "2"
+tessagraph-core = { path = "../tessagraph-core", version = "0.1.16" }
+tessagraph-index = { path = "../tessagraph-index", version = "0.1.16" }
+tessagraph-dto = { path = "../tessagraph-dto" }
+tessagraph-layout = { path = "../tessagraph-layout" }
+tessagraph-typst = { path = "../tessagraph-typst" }
+anyhow = "1"
+petgraph = "0.6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tantivy = "0.22.1"
+tiny_http = "0.12"
+
+[lints]
+workspace = true

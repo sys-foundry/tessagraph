@@ -1,0 +1,35 @@
+@import "tailwindcss";
+
+/*
+ * Tokens sobres façon Oxynote (Apache-2.0) : fond neutre clair, bordures
+ * fines 1 px, typo lisible, zéro surcharge. Tout en Tailwind v4 (@theme).
+ */
+@theme {
+  --color-canvas: #fafaf9; /* fond application */
+  --color-surface: #ffffff; /* cartes / panneaux */
+  --color-ink: #1c2321; /* texte principal */
+  --color-ink-soft: #5c6b66; /* texte secondaire */
+  --color-line: #e4e7e5; /* bordures fines */
+  --color-accent: #2f6f5e; /* accent sobre (vert profond) */
+  --color-accent-soft: #e7f0ed; /* fonds d'accent léger */
+  --color-warn: #b4531f; /* badges CSV / états sensibles */
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+    sans-serif;
+  --font-reading: "Source Serif 4", ui-serif, Georgia, serif;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  @apply bg-canvas text-ink font-sans antialiased;
+}
+
+/* Largeur de lecture centrée (vue Document) — pleine largeur ailleurs. */
+.reading-width {
+  @apply mx-auto w-full max-w-[860px];
+}

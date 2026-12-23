@@ -1,0 +1,479 @@
+// ANSSI 0.1.2 : exception localisée à ce fichier (noyau historique 2021) —
+// deltas de champs calculés par paires d'indices issus de zip de longueurs
+// connues, casts d'horodatage bornés ; réécriture `.get()`/`TryFrom` en
+// 0.2.0. Le reste du crate est sous gate stricte.
+#![allow(
+    clippy::indexing_slicing,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap
+)]
+//! Field-level delta computation.
+//!
+//! Every write path (UI, CLI) compares the item *before* and *after* the change
+//! and stores the resulting deltas. Everything else — history in the UI, diff
+//! between two revisions, field-level merge — is derived from that one function.
+//!
+//! Keeping it pure (no storage, no I/O) is what makes it testable: the same
+//! delta logic powers SQLite, PostgreSQL and the renderer.
+
+use crate::doclib::{Collection, Document, Selection};
+use crate::model::WorkItem;
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Delta {
+    Title {
+        from: String,
+        to: String,
+    },
+    Status {
+        from: String,
+        to: String,
+    },
+    Owner {
+        from: String,
+        to: String,
+    },
+    Doc {
+        from: String,
+        to: String,
+    },
+    Section {
+        from: String,
+        to: String,
+    },
+    Attr {
+        key: String,
+        from: Option<String>,
+        to: Option<String>,
+    },
+    Link {
+        rel: String,
+        to: String,
+        added: bool,
+    },
+    Body {
+        added: usize,
+        removed: usize,
+    },
+}
+
+impl Delta {
+    /// Stable field key, used by the merge algorithm and the history table.
+    pub fn field(&self) -> String {
+        match self {
+            Delta::Title { .. } => "title".into(),
+            Delta::Status { .. } => "status".into(),
+            Delta::Owner { .. } => "owner".into(),
+            Delta::Doc { .. } => "doc".into(),
+            Delta::Section { .. } => "section".into(),
+            Delta::Attr { key, .. } => format!("attr:{key}"),
+            Delta::Link { rel, to, .. } => format!("link:{rel}->{to}"),
+            Delta::Body { .. } => "body".into(),
+        }
+    }
+
+    pub fn label(&self) -> String {
+        match self {
+            Delta::Title { .. } => "titre".into(),
+            Delta::Status { .. } => "état".into(),
+            Delta::Owner { .. } => "responsable".into(),
+            Delta::Doc { .. } => "document".into(),
+            Delta::Section { .. } => "section".into(),
+            Delta::Attr { key, .. } => format!("attribut {key}"),
+            Delta::Link { rel, to, added } => {
+                format!("lien {rel} {} {to}", if *added { "+" } else { "−" })
+            }
+            Delta::Body { added, removed } => format!("corps (+{added} / −{removed})"),
+        }
+    }
+
+    pub fn old(&self) -> String {
+        match self {
+            Delta::Title { from, .. }
+            | Delta::Status { from, .. }
+            | Delta::Owner { from, .. }
+            | Delta::Doc { from, .. }
+            | Delta::Section { from, .. } => from.clone(),
+            Delta::Attr { from, .. } => from.clone().unwrap_or_default(),
+            Delta::Link { added: false, .. } => "présent".into(),
+            Delta::Link { .. } => String::new(),
+            Delta::Body { .. } => String::new(),
+        }
+    }
+
+    // API historique : `new` renvoie la valeur cible du delta (chaîne).
+    #[allow(clippy::new_ret_no_self)]
+    pub fn new(&self) -> String {
+        match self {
+            Delta::Title { to, .. }
+            | Delta::Status { to, .. }
+            | Delta::Owner { to, .. }
+            | Delta::Doc { to, .. }
+            | Delta::Section { to, .. } => to.clone(),
+            Delta::Attr { to, .. } => to.clone().unwrap_or_default(),
+            Delta::Link { added: true, .. } => "présent".into(),
+            Delta::Link { .. } => String::new(),
+            Delta::Body { .. } => String::new(),
+        }
+    }
+}
+
+/// All differences between two states of an artefact.
+pub fn deltas(before: &WorkItem, after: &WorkItem) -> Vec<Delta> {
+    let mut out = Vec::new();
+    if before.title != after.title {
+        out.push(Delta::Title {
+            from: before.title.clone(),
+            to: after.title.clone(),
+        });
+    }
+    if before.status != after.status {
+        out.push(Delta::Status {
+            from: before.status.to_string(),
+            to: after.status.to_string(),
+        });
+    }
+    if before.owner != after.owner {
+        out.push(Delta::Owner {
+            from: before.owner.clone(),
+            to: after.owner.clone(),
+        });
+    }
+    if before.doc != after.doc {
+        out.push(Delta::Doc {
+            from: before.doc.clone(),
+            to: after.doc.clone(),
+        });
+    }
+    if before.section != after.section {
+        out.push(Delta::Section {
+            from: before.section.clone(),
+            to: after.section.clone(),
+        });
+    }
+
+    let keys: std::collections::BTreeSet<&String> = before.attrs.keys().chain(after.attrs.keys()).collect();
+    for key in keys {
+        let from = before.attrs.get(key).cloned();
+        let to = after.attrs.get(key).cloned();
+        if from != to {
+            out.push(Delta::Attr {
+                key: key.clone(),
+                from,
+                to,
+            });
+        }
+    }
+
+    for link in &after.links {
+        if !before.has_link(&link.rel, &link.to) {
+            out.push(Delta::Link {
+                rel: link.rel.clone(),
+                to: link.to.clone(),
+                added: true,
+            });
+        }
+    }
+    for link in &before.links {
+        if !after.has_link(&link.rel, &link.to) {
+            out.push(Delta::Link {
+                rel: link.rel.clone(),
+                to: link.to.clone(),
+                added: false,
+            });
+        }
+    }
+
+    if before.body.trim() != after.body.trim() {
+        let (added, removed) = line_diff_counts(&before.body, &after.body);
+        out.push(Delta::Body { added, removed });
+    }
+
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Line diff (LCS)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiffLine {
+    Same(String),
+    Added(String),
+    Removed(String),
+}
+
+pub fn line_diff(a: &str, b: &str) -> Vec<DiffLine> {
+    let av: Vec<&str> = a.lines().collect();
+    let bv: Vec<&str> = b.lines().collect();
+    let n = av.len();
+    let m = bv.len();
+
+    // Guard: the DP is O(n·m). Beyond ~4M cells, fall back to a coarse diff so
+    // a huge body cannot freeze the editor.
+    if n.saturating_mul(m) > 4_000_000 {
+        let mut out: Vec<DiffLine> = av.iter().map(|l| DiffLine::Removed(l.to_string())).collect();
+        out.extend(bv.iter().map(|l| DiffLine::Added(l.to_string())));
+        return out;
+    }
+
+    // dp[i][j] = LCS length of av[i..], bv[j..]
+    let mut dp = vec![vec![0u32; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            dp[i][j] = if av[i] == bv[j] {
+                dp[i + 1][j + 1] + 1
+            } else {
+                dp[i + 1][j].max(dp[i][j + 1])
+            };
+        }
+    }
+
+    let mut out = Vec::with_capacity(n + m);
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < n && j < m {
+        if av[i] == bv[j] {
+            out.push(DiffLine::Same(av[i].to_string()));
+            i += 1;
+            j += 1;
+        } else if dp[i + 1][j] >= dp[i][j + 1] {
+            out.push(DiffLine::Removed(av[i].to_string()));
+            i += 1;
+        } else {
+            out.push(DiffLine::Added(bv[j].to_string()));
+            j += 1;
+        }
+    }
+    while i < n {
+        out.push(DiffLine::Removed(av[i].to_string()));
+        i += 1;
+    }
+    while j < m {
+        out.push(DiffLine::Added(bv[j].to_string()));
+        j += 1;
+    }
+    out
+}
+
+pub fn line_diff_counts(a: &str, b: &str) -> (usize, usize) {
+    let diff = line_diff(a, b);
+    let added = diff.iter().filter(|d| matches!(d, DiffLine::Added(_))).count();
+    let removed = diff.iter().filter(|d| matches!(d, DiffLine::Removed(_))).count();
+    (added, removed)
+}
+
+// ---------------------------------------------------------------------------
+// Structure diff: documents and collections
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StructureDelta {
+    pub added: Vec<(String, String)>,
+    pub removed: Vec<(String, String)>,
+    pub moved: Vec<(String, String, String)>,
+    pub meta: Vec<(String, String)>,
+}
+
+impl StructureDelta {
+    pub fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.removed.is_empty() && self.moved.is_empty() && self.meta.is_empty()
+    }
+
+    pub fn total(&self) -> usize {
+        self.added.len() + self.removed.len() + self.moved.len() + self.meta.len()
+    }
+}
+
+fn placement(doc: &Document) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    for section in &doc.sections {
+        for item in &section.items {
+            map.insert(item.clone(), section.title.clone());
+        }
+    }
+    map
+}
+
+pub fn document_delta(before: &Document, after: &Document) -> StructureDelta {
+    let mut delta = StructureDelta::default();
+    let a = placement(before);
+    let b = placement(after);
+
+    for (item, section) in &b {
+        match a.get(item) {
+            None => delta.added.push((item.clone(), section.clone())),
+            Some(old) if old != section => delta.moved.push((item.clone(), old.clone(), section.clone())),
+            _ => {}
+        }
+    }
+    for (item, section) in &a {
+        if !b.contains_key(item) {
+            delta.removed.push((item.clone(), section.clone()));
+        }
+    }
+    for section in &before.sections {
+        if !after.sections.iter().any(|s| s.id == section.id) {
+            delta
+                .meta
+                .push((format!("section retirée : {}", section.title), String::new()));
+        }
+    }
+    for section in &after.sections {
+        if !before.sections.iter().any(|s| s.id == section.id) {
+            delta
+                .meta
+                .push((format!("section ajoutée : {}", section.title), String::new()));
+        }
+    }
+    if before.title != after.title {
+        delta
+            .meta
+            .push((format!("titre : {}", before.title), after.title.clone()));
+    }
+    delta
+}
+
+pub fn collection_delta(before: &Collection, after: &Collection) -> StructureDelta {
+    let mut delta = StructureDelta::default();
+    let a = member_set(before);
+    let b = member_set(after);
+    for id in &b {
+        if !a.contains(id) {
+            delta.added.push((id.clone(), String::new()));
+        }
+    }
+    for id in &a {
+        if !b.contains(id) {
+            delta.removed.push((id.clone(), String::new()));
+        }
+    }
+    if before.selection != after.selection {
+        delta.meta.push((
+            describe_selection(&before.selection),
+            describe_selection(&after.selection),
+        ));
+    }
+    if before.title != after.title {
+        delta
+            .meta
+            .push((format!("titre : {}", before.title), after.title.clone()));
+    }
+    delta
+}
+
+fn member_set(c: &Collection) -> Vec<String> {
+    match &c.selection {
+        Selection::Explicit { ids, .. } => {
+            let mut v = ids.clone();
+            v.sort();
+            v.dedup();
+            v
+        }
+        Selection::Query { .. } => Vec::new(),
+    }
+}
+
+fn describe_selection(s: &Selection) -> String {
+    match s {
+        Selection::Explicit { ids, locked } => {
+            format!(
+                "liste figée de {} élément(s){}",
+                ids.len(),
+                if *locked { ", verrouillée" } else { "" }
+            )
+        }
+        Selection::Query {
+            kind,
+            status,
+            doc,
+            attr,
+            value,
+        } => format!(
+            "requête : type={} état={} doc={} {}={}",
+            kind.clone().unwrap_or_else(|| "*".into()),
+            status.clone().unwrap_or_else(|| "*".into()),
+            doc.clone().unwrap_or_else(|| "*".into()),
+            attr.clone().unwrap_or_else(|| "*".into()),
+            value.clone().unwrap_or_else(|| "*".into())
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Kind, Status};
+
+    #[test]
+    fn detects_scalar_changes() {
+        let before = WorkItem::new("REQ-1", Kind::Requirement(), "A");
+        let mut after = before.clone();
+        after.title = "B".into();
+        after.status = Status::InReview;
+        after.owner = "team".into();
+        let d = deltas(&before, &after);
+        let fields: Vec<String> = d.iter().map(|x| x.field()).collect();
+        assert!(fields.contains(&"title".to_string()));
+        assert!(fields.contains(&"status".to_string()));
+        assert!(fields.contains(&"owner".to_string()));
+        assert_eq!(
+            d.iter().find(|x| x.field() == "status").unwrap().new(),
+            "in_review"
+        );
+    }
+
+    #[test]
+    fn detects_attribute_and_link_changes() {
+        let mut before = WorkItem::new("REQ-1", Kind::Requirement(), "A");
+        before.attrs.insert("priority".into(), "must".into());
+        let mut after = before.clone();
+        after.attrs.insert("priority".into(), "should".into());
+        after.add_link("verified_by", "TC-1");
+        let d = deltas(&before, &after);
+        assert!(d.iter().any(|x| x.field() == "attr:priority"));
+        assert!(d.iter().any(|x| x.field() == "link:verified_by->TC-1"));
+    }
+
+    #[test]
+    fn identical_items_produce_no_delta() {
+        let item = WorkItem::new("REQ-1", Kind::Requirement(), "A");
+        assert!(deltas(&item, &item).is_empty());
+    }
+
+    #[test]
+    fn line_diff_marks_additions_and_removals() {
+        let a = "one\ntwo\nthree";
+        let b = "one\nTWO\nthree\nfour";
+        let diff = line_diff(a, b);
+        assert!(diff.contains(&DiffLine::Removed("two".into())));
+        assert!(diff.contains(&DiffLine::Added("TWO".into())));
+        assert!(diff.contains(&DiffLine::Added("four".into())));
+        assert!(diff.contains(&DiffLine::Same("one".into())));
+        let (added, removed) = line_diff_counts(a, b);
+        assert_eq!(added, 2);
+        assert_eq!(removed, 1);
+    }
+
+    #[test]
+    fn document_delta_tracks_movement() {
+        use crate::doclib::{Document, Section};
+        let mut before = Document {
+            id: "SRS".into(),
+            title: "S".into(),
+            template: "spec".into(),
+            description: String::new(),
+            sections: vec![Section::new("a", "A"), Section::new("b", "B")],
+            release: None,
+            revision: 1,
+        };
+        before.sections[0].items = vec!["REQ-1".into()];
+        before.sections[1].items = vec!["REQ-2".into()];
+        let mut after = before.clone();
+        after.place("REQ-1", "b", None);
+        let d = document_delta(&before, &after);
+        assert_eq!(d.moved.len(), 1);
+        assert_eq!(d.moved[0].0, "REQ-1");
+    }
+}

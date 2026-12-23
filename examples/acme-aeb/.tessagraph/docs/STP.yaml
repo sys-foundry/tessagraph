@@ -1,0 +1,24 @@
+id: STP
+title: Software Test Plan and Report
+template: testreport
+description: ''
+sections:
+- id: 2-closed-loop-hil
+  title: 2 Closed-loop HIL
+  items:
+  - TC-0001
+  - TC-0002
+  - TC-0004
+  - TC-0006
+- id: 3-bench-tests
+  title: 3 Bench tests
+  items:
+  - TC-0003
+  - TC-0007
+  - TC-0008
+- id: 4-proving-ground
+  title: 4 Proving ground
+  items:
+  - TC-0005
+release: null
+revision: 1

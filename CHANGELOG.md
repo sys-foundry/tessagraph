@@ -1,0 +1,22 @@
+# Changelog
+
+Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versionnement
+sémantique. Première publication publique.
+
+## [0.1.16] — 2026-12-23
+
+### Première version publique — socle
+
+- **SSOT** : un objet = un fichier Markdown typé (front-matter YAML), tables
+  `CSV/TOML` pour les référentiels volumineux, index dérivable SQLite + Tantivy.
+- **Serveur + UI** : binaire unique Rust (7 crates durcies ANSSI) servant
+  l'interface Vue 3 embarquée (TipTap 3, RevoGrid, Tailwind v4).
+- **Fonctionnalités** : multi-projets (`--projects-dir`), Workspaces imbriqués,
+  Split View, redline inline (segments mot-à-mot) et PDF, folios ISO 5457/7200
+  A3/A4, import/export `.xlsx`, traçabilité (cycles, orphelins, impact),
+  baselines signées (HMAC-SHA256), recherche plein texte.
+- **Performances** : cache projet lecture seule (Arc, invalidation après
+  écriture), `GET /item/<id>` par égalité SQL (O(log n)) — validé sur
+  20 000 objets (grille exhaustive en 2,7 s, GET item 3 ms).
+
+[0.1.16]: https://github.com/sys-foundry/tessagraph

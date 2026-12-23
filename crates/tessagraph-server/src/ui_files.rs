@@ -1,0 +1,72 @@
+// Généré pour le SPIKE-14 : le bundle front pré-construit, embarqué au moment de la compilation (R-21).
+pub static UI_FILES: &[(&str, &[u8], &str)] = &[
+    (
+        "assets/core-DV6XEvTN.js",
+        include_bytes!("../assets/ui/assets/core-DV6XEvTN.js"),
+        "text/javascript",
+    ),
+    (
+        "assets/global-compiler-DJrFC2AB.js",
+        include_bytes!("../assets/ui/assets/global-compiler-DJrFC2AB.js"),
+        "text/javascript",
+    ),
+    (
+        "assets/global-renderer-DUcYUtW_.js",
+        include_bytes!("../assets/ui/assets/global-renderer-DUcYUtW_.js"),
+        "text/javascript",
+    ),
+    (
+        "assets/index-BXk-8BLx.css",
+        include_bytes!("../assets/ui/assets/index-BXk-8BLx.css"),
+        "text/css",
+    ),
+    (
+        "assets/index-CoEaNoas.js",
+        include_bytes!("../assets/ui/assets/index-CoEaNoas.js"),
+        "text/javascript",
+    ),
+    (
+        "assets/index-D-0Cv_4z.js",
+        include_bytes!("../assets/ui/assets/index-D-0Cv_4z.js"),
+        "text/javascript",
+    ),
+    (
+        "assets/renderer-BehTwo4W.js",
+        include_bytes!("../assets/ui/assets/renderer-BehTwo4W.js"),
+        "text/javascript",
+    ),
+    (
+        "assets/typst.worker-Df7wKn7O.js",
+        include_bytes!("../assets/ui/assets/typst.worker-Df7wKn7O.js"),
+        "text/javascript",
+    ),
+    (
+        "assets/typst_ts_renderer_bg-DRRWm1TP.wasm",
+        include_bytes!("../assets/ui/assets/typst_ts_renderer_bg-DRRWm1TP.wasm"),
+        "application/wasm",
+    ),
+    (
+        "assets/typst_ts_web_compiler_bg-D2mWRS72.wasm",
+        include_bytes!("../assets/ui/assets/typst_ts_web_compiler_bg-D2mWRS72.wasm"),
+        "application/wasm",
+    ),
+    (
+        "assets/wasm-pack-shim-BQYgh5Tg.js",
+        include_bytes!("../assets/ui/assets/wasm-pack-shim-BQYgh5Tg.js"),
+        "text/javascript",
+    ),
+    (
+        "assets/wasm-pack-shim-DOfU8tI3.js",
+        include_bytes!("../assets/ui/assets/wasm-pack-shim-DOfU8tI3.js"),
+        "text/javascript",
+    ),
+    (
+        "index.html",
+        include_bytes!("../assets/ui/index.html"),
+        "text/html; charset=utf-8",
+    ),
+];
+
+pub fn ui_lookup(rel: &str) -> Option<&'static (&'static str, &'static [u8], &'static str)> {
+    UI_FILES.iter().find(|(p, _, _)| *p == rel)
+}

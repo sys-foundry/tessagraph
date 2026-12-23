@@ -1,0 +1,24 @@
+[package]
+name = "tessagraph-index"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "SQLite index over an Tessagraph item tree — makes 10^6 artefacts queryable without loading them"
+
+[dependencies]
+tessagraph-core = { path = "../tessagraph-core", version = "0.1.16" }
+anyhow = "1"
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+walkdir = "2"
+postgres = "0.19"
+postgres-native-tls = "0.5"
+native-tls = "0.2"
+# serde_yaml est déprécié et non maintenu (RUSTSEC-2024-0449 via unsafe-libyaml).
+# serde_yaml_ng est le fork maintenu, API identique : l'alias garde le code inchangé.
+serde_yaml = { package = "serde_yaml_ng", version = "0.10" }
+serde_json = "1"
+
+[lints]
+workspace = true

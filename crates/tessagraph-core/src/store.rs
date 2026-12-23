@@ -1,0 +1,386 @@
+//! Repository access: load, create and mutate the item tree.
+//!
+//! There is no database. The repository *is* the filesystem: one Markdown file
+//! per item, which makes every change a reviewable diff in git or jj.
+
+use anyhow::{bail, Context, Result};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::config::{default_config, Config, DocDef};
+use crate::model::{Kind, Status, WorkItem};
+
+pub const CONFIG_DIR: &str = ".tessagraph";
+
+/// v0.1.0 — rebranding : le dossier projet canonique est `.tessagraph/` ;
+/// LECTURE avec repli automatique sur `.almcraft/` (projets existants et
+/// exemples — aucune migration forcée). Les écritures (`init`) créent le
+/// dossier canonique.
+pub fn config_dir(root: &Path) -> PathBuf {
+    let modern = root.join(CONFIG_DIR);
+    let legacy = root.join(".almcraft");
+    // Le dossier canonique ne compte que s'il porte un `config.yaml` ;
+    // sinon repli legacy — y compris quand un `.tessagraph` VIDE a été
+    // créé en.patchant l'index (`Index::sync` crée le dossier par défaut).
+    if modern.join("config.yaml").is_file() || !legacy.is_dir() {
+        modern
+    } else {
+        legacy
+    }
+}
+pub const TEMPLATES_DIR: &str = "templates";
+pub const ITEMS_DIR: &str = "items";
+pub const BUILD_DIR: &str = ".tessagraph/build";
+pub const BASELINES_DIR: &str = ".tessagraph/baselines";
+
+/// Items per shard directory in `layout: shard` (5000 keeps git trees shallow
+/// and `readdir` cheap while limiting directory count to a few hundred per kind).
+pub const SHARD_SIZE: u64 = 5000;
+
+pub const TPL_SPEC: &str = include_str!("../../../templates/spec.typ");
+pub const TPL_TESTREPORT: &str = include_str!("../../../templates/testreport.typ");
+pub const TPL_RISK: &str = include_str!("../../../templates/risk.typ");
+pub const TPL_TRACEABILITY: &str = include_str!("../../../templates/traceability.typ");
+pub const TPL_LIB: &str = include_str!("../../../templates/tessagraph.typ");
+pub const TPL_DOSSIER: &str = include_str!("../../../templates/dossier.typ");
+
+#[derive(Debug, Clone)]
+pub struct Project {
+    pub root: PathBuf,
+    pub config: Config,
+    pub schema: crate::schema::Schema,
+    pub items: BTreeMap<String, WorkItem>,
+}
+
+impl Project {
+    pub fn config_path(root: &Path) -> PathBuf {
+        config_dir(root).join("config.yaml")
+    }
+
+    pub fn items_dir(root: &Path) -> PathBuf {
+        root.join(ITEMS_DIR)
+    }
+
+    pub fn load(root: impl AsRef<Path>) -> Result<Project> {
+        let root = root
+            .as_ref()
+            .canonicalize()
+            .unwrap_or_else(|_| root.as_ref().to_path_buf());
+        let config_path = Self::config_path(&root);
+        let text = fs::read_to_string(&config_path).with_context(|| {
+            format!(
+                "no Tessagraph project at {} (missing {}) — run `tessagraph init`",
+                root.display(),
+                config_path.display()
+            )
+        })?;
+        let config: Config = serde_yaml::from_str(&text)
+            .with_context(|| format!("invalid config {}", config_path.display()))?;
+
+        let mut items = BTreeMap::new();
+        let dir = Self::items_dir(&root);
+        for path in item_files(&dir, true)? {
+            let item = WorkItem::from_path(&path)?;
+            if items.insert(item.id.clone(), item.clone()).is_some() {
+                bail!(
+                    "duplicate id `{}` (second definition in {})",
+                    item.id,
+                    path.display()
+                );
+            }
+        }
+
+        // Objets tabulaires (tables/*.csv|*.toml) — des WorkItem normaux, au
+        // même titre que les .md (traçabilité, recherche, documents).
+        for item in crate::tables::load_items(&root)? {
+            if items.insert(item.id.clone(), item.clone()).is_some() {
+                bail!(
+                    "duplicate id `{}` (defined twice in tables/ or shadowing a Markdown item)",
+                    item.id
+                );
+            }
+        }
+
+        let mut schema = crate::schema::Schema::load(&root, &config)?;
+        // Always adopt: a customised metamodel must not reject attributes
+        // that already exist in the repository. Adoption only ever *adds*,
+        // and the editor shows what was adopted.
+        schema.adopt_observed(items.values());
+        Ok(Project {
+            root,
+            config,
+            schema,
+            items,
+        })
+    }
+
+    /// Create a new repository skeleton. Refuses to overwrite an existing one.
+    pub fn init(root: impl AsRef<Path>, name: &str, key: &str) -> Result<Project> {
+        let root = root.as_ref().to_path_buf();
+        let config_path = Self::config_path(&root);
+        if config_path.exists() {
+            bail!("{} is already an Tessagraph project", root.display());
+        }
+        fs::create_dir_all(root.join(CONFIG_DIR).join("baselines"))?;
+        fs::create_dir_all(Self::items_dir(&root))?;
+        fs::create_dir_all(root.join(TEMPLATES_DIR))?;
+        fs::create_dir_all(root.join("out"))?;
+
+        let config = default_config(name, key);
+        let yaml = serde_yaml::to_string(&config).context("cannot serialize config")?;
+        let header = "# Tessagraph project configuration — versioned with the requirements.\n\
+             # `prefixes`: id namespace per kind.\n\
+             # `workflow`: legal state transitions.\n\
+             # `links`: traceability vocabulary (source kind -> target kind).\n\
+             # `required_attrs`: attributes enforced by `tessagraph check`.\n\n"
+            .to_string();
+        fs::write(&config_path, format!("{header}{yaml}"))?;
+
+        install_templates(&root)?;
+
+        if !root.join(".gitignore").exists() {
+            fs::write(root.join(".gitignore"), "target/\nout/\n.tessagraph/build/\n")?;
+        }
+
+        Project::load(&root)
+    }
+
+    /// Where an item lives. With `layout: shard` the tree is bucketed so a
+    /// million artefacts never sit in one directory (filesystem and `ls` both
+    /// degrade, and git needs the tree shape to stay shallow).
+    pub fn item_path(&self, id: &str) -> PathBuf {
+        let dir = Self::items_dir(&self.root);
+        if !self.config.sharded() {
+            return dir.join(format!("{id}.md"));
+        }
+        let prefix = id.split('-').next().unwrap_or("ITEM");
+        let number: u64 = id.rsplit('-').next().and_then(|n| n.parse().ok()).unwrap_or(0);
+        dir.join(prefix)
+            .join(format!("{:03}", number / SHARD_SIZE))
+            .join(format!("{id}.md"))
+    }
+
+    pub fn get(&self, id: &str) -> Result<&WorkItem> {
+        self.items
+            .get(id)
+            .with_context(|| format!("no item `{id}` in this project"))
+    }
+
+    pub fn get_mut(&mut self, id: &str) -> Result<&mut WorkItem> {
+        self.items
+            .get_mut(id)
+            .with_context(|| format!("no item `{id}` in this project"))
+    }
+
+    /// Write an item back to disk.
+    ///
+    /// When the file already exists, only the front-matter blocks whose value
+    /// actually changed are rewritten (`text::patch_preserving`): comments,
+    /// key order and foreign keys survive, and the diff stays minimal.
+    pub fn save(&self, item: &WorkItem) -> Result<()> {
+        fs::create_dir_all(Self::items_dir(&self.root))?;
+        let path = self.item_path(&item.id);
+        let rendered = match fs::read_to_string(&path) {
+            Ok(existing) => crate::text::patch_preserving(&existing, item).or_else(|_| item.to_text())?,
+            Err(_) => item.to_text()?,
+        };
+        fs::write(&path, rendered).with_context(|| format!("cannot write item {}", item.id))
+    }
+
+    /// Every `.md` file under `items/`, in a stable order. Recursive by
+    /// default so sharded repositories load exactly like flat ones.
+    pub fn all_paths(&self) -> Result<Vec<PathBuf>> {
+        item_files(&Self::items_dir(&self.root), true)
+    }
+
+    pub fn delete(&self, id: &str) -> Result<()> {
+        let path = self.item_path(id);
+        if path.exists() {
+            fs::remove_file(&path)?;
+        }
+        Ok(())
+    }
+
+    /// Next free id for a kind, e.g. `REQ-0007`. Scans the tree, so it stays
+    /// correct after merges — no central counter to conflict on.
+    /// Mint the next identifier for a type, optionally scoped by a context
+    /// trigram taken from the owning document's attributes: `REQ-AEB-0001`.
+    /// The counter is per (prefix, context) pair, so two contexts never
+    /// contend for the same number.
+    pub fn next_id(&self, kind: Kind, context: &str) -> String {
+        let prefix = self.config.prefix(kind);
+        let ctx = context.trim().to_ascii_uppercase();
+        let ctx: String = ctx.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        let head = if ctx.is_empty() {
+            format!("{prefix}-")
+        } else {
+            format!("{prefix}-{ctx}-")
+        };
+        let mut max = 0u32;
+        for id in self.items.keys() {
+            if let Some(rest) = id.strip_prefix(&head) {
+                if let Ok(n) = rest.parse::<u32>() {
+                    max = max.max(n);
+                }
+            }
+        }
+        if ctx.is_empty() {
+            format!("{prefix}-{:04}", max + 1)
+        } else {
+            format!("{prefix}-{ctx}-{:04}", max + 1)
+        }
+    }
+
+    /// Next project-global identifier: `PR-0001`, widening past the declared
+    /// width instead of ever reusing or truncating a number.
+    pub fn next_pid(&self) -> String {
+        let prefix = self.config.id_prefix().to_string();
+        let width = self.config.id_width.max(1);
+        let head = format!("{prefix}-");
+        let mut max = 0u64;
+        for item in self.items.values() {
+            if let Some(rest) = item.pid.strip_prefix(&head) {
+                if let Ok(n) = rest.parse::<u64>() {
+                    max = max.max(n);
+                }
+            }
+        }
+        format!("{head}{:0width$}", max + 1, width = width)
+    }
+
+    /// The counter part of a project identifier (`PR-10000` → `10000`).
+    pub fn pid_number(pid: &str) -> String {
+        pid.rsplit('-').next().unwrap_or("").to_string()
+    }
+
+    /// Context trigram declared by a document (attribute `context`).
+    pub fn doc_context(&self, doc_id: &str) -> String {
+        match self.config.doc(doc_id) {
+            Some(doc) => crate::docspec::DocSpec::load_or_default(&self.root, doc)
+                .attr("context")
+                .to_string(),
+            None => String::new(),
+        }
+    }
+
+    pub fn by_kind(&self, kind: Kind) -> Vec<&WorkItem> {
+        self.items.values().filter(|i| i.kind == kind).collect()
+    }
+
+    pub fn by_status(&self, status: Status) -> Vec<&WorkItem> {
+        self.items.values().filter(|i| i.status == status).collect()
+    }
+
+    /// Items that belong to a document: explicit `doc` field first, then kind
+    /// membership as the default routing rule.
+    fn ord_key(i: &WorkItem) -> (u8, u64) {
+        match i.attrs.get("ord").and_then(|v| v.trim().parse::<u64>().ok()) {
+            Some(v) => (0, v),
+            None => (1, 0),
+        }
+    }
+
+    pub fn doc_items(&self, doc: &DocDef) -> Vec<&WorkItem> {
+        let mut items: Vec<&WorkItem> = self
+            .items
+            .values()
+            .filter(|i| {
+                if !i.doc.is_empty() {
+                    i.doc.eq_ignore_ascii_case(&doc.id)
+                } else {
+                    doc.kinds.contains(&i.kind)
+                }
+            })
+            .filter(|i| i.status != Status::Obsolete)
+            .collect();
+        // SPIKE-55 : ordre manuel — l'attribut `ord` (entier) passe avant
+        // l'id ; sans `ord`, comportement historique (tri par id).
+        items.sort_by(|a, b| {
+            (section_key(&a.section), Self::ord_key(a), a.id.as_str()).cmp(&(
+                section_key(&b.section),
+                Self::ord_key(b),
+                b.id.as_str(),
+            ))
+        });
+        items
+    }
+
+    pub fn build_dir(&self) -> PathBuf {
+        // v0.1.0 — suit le dossier config effectif (repli `.almcraft/`
+        // pour les projets existants : les artefacts restent groupés).
+        config_dir(&self.root).join("build")
+    }
+
+    pub fn baselines_dir(&self) -> PathBuf {
+        config_dir(&self.root).join("baselines")
+    }
+
+    pub fn templates_dir(&self) -> PathBuf {
+        self.root.join(TEMPLATES_DIR)
+    }
+}
+
+/// Write the bundled Typst templates into the project. They are plain files so
+/// a project can restyle its own documents without recompiling Tessagraph.
+pub fn install_templates(root: &Path) -> Result<()> {
+    let dir = root.join(TEMPLATES_DIR);
+    fs::create_dir_all(&dir)?;
+    for (name, body) in [
+        ("tessagraph.typ", TPL_LIB),
+        ("spec.typ", TPL_SPEC),
+        ("testreport.typ", TPL_TESTREPORT),
+        ("risk.typ", TPL_RISK),
+        ("traceability.typ", TPL_TRACEABILITY),
+        ("dossier.typ", TPL_DOSSIER),
+    ] {
+        fs::write(dir.join(name), body).with_context(|| format!("cannot write template {name}"))?;
+    }
+    Ok(())
+}
+
+/// Collect item files. Depth is unbounded: `items/REQ/000/REQ-0001.md` and
+/// `items/REQ-0001.md` are both valid.
+fn item_files(dir: &Path, _recursive: bool) -> Result<Vec<PathBuf>> {
+    let mut out = Vec::new();
+    if !dir.is_dir() {
+        return Ok(out);
+    }
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(current) = stack.pop() {
+        for entry in fs::read_dir(&current)? {
+            let path = entry?.path();
+            let ft = match fs::metadata(&path) {
+                Ok(m) => m,
+                Err(_) => continue,
+            };
+            if ft.is_dir() {
+                stack.push(path);
+            } else if path.extension().and_then(|e| e.to_str()) == Some("md") {
+                out.push(path);
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// Sort key for section labels like "3.10 Braking" (numeric aware).
+pub fn section_key(section: &str) -> (Vec<u32>, String) {
+    let mut numbers = Vec::new();
+    let mut rest = section.trim();
+    loop {
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if digits.is_empty() {
+            break;
+        }
+        numbers.push(digits.parse().unwrap_or(u32::MAX));
+        rest = &rest[digits.len()..];
+        if let Some(after) = rest.strip_prefix('.') {
+            rest = after;
+        } else {
+            break;
+        }
+    }
+    (numbers, section.to_lowercase())
+}

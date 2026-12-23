@@ -1,0 +1,15 @@
+[package]
+name = "tessagraph-dto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Contrats d'échange partagés serveur <-> client (WASM-ready)"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+
+[lints]
+workspace = true

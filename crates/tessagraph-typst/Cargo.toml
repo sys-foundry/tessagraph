@@ -1,0 +1,15 @@
+[package]
+name = "tessagraph-typst"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Moteur de rendu Typst WYSIWYG autonome (export document PDF)"
+
+[dependencies]
+tessagraph-core = { path = "../tessagraph-core" }
+tessagraph-dto = { path = "../tessagraph-dto" }
+anyhow = "1"
+similar = "2"
+
+[lints]
+workspace = true

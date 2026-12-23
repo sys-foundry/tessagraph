@@ -1,0 +1,350 @@
+//! Project configuration: ID prefixes, workflow, link vocabulary, documents.
+//!
+//! Everything that makes an Tessagraph repository *this* project is a single
+//! versioned YAML file, so process changes are reviewed like code.
+
+use anyhow::{bail, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+use crate::model::{Kind, Status};
+
+/// Which kinds a link relation connects.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LinkRule {
+    pub from: Kind,
+    pub to: Kind,
+}
+
+/// A generated document, in the Polarion "LiveDoc" sense.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DocDef {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub kinds: Vec<Kind>,
+    /// Typst template to use: `spec`, `testreport`, `risk`, `traceability`.
+    #[serde(default = "default_template")]
+    pub template: String,
+}
+
+fn default_template() -> String {
+    "spec".to_string()
+}
+
+/// Document lifecycle. Deliberately distinct from artefact states: a document is
+/// not edited field by field, it is approved then released against a baseline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DocState {
+    Draft,
+    InReview,
+    Approved,
+    Released,
+    Obsolete,
+}
+
+impl std::fmt::Display for DocState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl DocState {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            DocState::Draft => "draft",
+            DocState::InReview => "in_review",
+            DocState::Approved => "approved",
+            DocState::Released => "released",
+            DocState::Obsolete => "obsolete",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<DocState> {
+        Ok(match s.trim().to_ascii_lowercase().as_str() {
+            "draft" => DocState::Draft,
+            "in_review" | "in-review" => DocState::InReview,
+            "approved" => DocState::Approved,
+            "released" => DocState::Released,
+            "obsolete" => DocState::Obsolete,
+            other => bail!("unknown document state `{other}`"),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Config {
+    pub project: String,
+    pub key: String,
+    /// `flat` (default) writes one directory; `shard` buckets by id so the
+    /// repository stays usable past ~10^4 artefacts.
+    #[serde(default)]
+    pub layout: String,
+    #[serde(default)]
+    pub prefixes: BTreeMap<String, String>,
+    /// Prefix of the project-global identifier (`PR` → `PR-0001`). Falls back
+    /// to the project key.
+    #[serde(default)]
+    pub id_prefix: String,
+    /// Minimum digits of the global counter. The number widens on its own past
+    /// this width (9999 → 10000), it is never truncated.
+    #[serde(default = "four")]
+    pub id_width: usize,
+    /// current state -> allowed next states (project default, every kind)
+    #[serde(default)]
+    pub workflow: BTreeMap<Status, Vec<Status>>,
+    /// Per object type overrides: kind -> (state -> allowed next states).
+    /// A type absent from this map inherits the project default above.
+    #[serde(default)]
+    pub workflows: BTreeMap<String, BTreeMap<Status, Vec<Status>>>,
+    /// Document lifecycle, independent from artefact states: a document is
+    /// released by a baseline, not by an artefact transition.
+    #[serde(default)]
+    pub doc_workflow: BTreeMap<DocState, Vec<DocState>>,
+    #[serde(default)]
+    pub links: BTreeMap<String, LinkRule>,
+    #[serde(default)]
+    pub required_attrs: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub docs: Vec<DocDef>,
+}
+
+fn four() -> usize {
+    4
+}
+
+impl Config {
+    pub fn id_prefix(&self) -> &str {
+        if self.id_prefix.trim().is_empty() {
+            &self.key
+        } else {
+            self.id_prefix.trim()
+        }
+    }
+
+    pub fn sharded(&self) -> bool {
+        self.layout.eq_ignore_ascii_case("shard")
+    }
+
+    pub fn prefix(&self, kind: Kind) -> String {
+        self.prefixes
+            .get(kind.as_str())
+            .cloned()
+            .unwrap_or_else(|| default_prefix(&kind))
+    }
+
+    pub fn doc(&self, id: &str) -> Option<&DocDef> {
+        self.docs.iter().find(|d| d.id.eq_ignore_ascii_case(id))
+    }
+
+    /// Relations whose source kind is `from` and target kind is `to`.
+    pub fn rels_between(&self, from: Kind, to: Kind) -> Vec<&str> {
+        self.links
+            .iter()
+            .filter(|(_, r)| r.from == from && r.to == to)
+            .map(|(name, _)| name.as_str())
+            .collect()
+    }
+
+    /// Preferred relation for a source/target pair (first declared, stable order).
+    pub fn preferred_rel(&self, from: Kind, to: Kind) -> Option<&str> {
+        self.rels_between(from, to).into_iter().next()
+    }
+
+    pub fn link_rule(&self, rel: &str) -> Option<&LinkRule> {
+        self.links.get(rel)
+    }
+
+    /// Workflow applying to one object type: its own if declared, otherwise the
+    /// project default.
+    pub fn workflow_for(&self, kind: Kind) -> &BTreeMap<Status, Vec<Status>> {
+        self.workflows.get(kind.as_str()).unwrap_or(&self.workflow)
+    }
+
+    /// True when `kind` declares its own workflow (shown in the UI so nobody
+    /// wonders why two types behave differently).
+    pub fn has_own_workflow(&self, kind: Kind) -> bool {
+        self.workflows.contains_key(kind.as_str())
+    }
+
+    pub fn can_transition_kind(&self, kind: Kind, from: Status, to: Status) -> bool {
+        self.workflow_for(kind)
+            .get(&from)
+            .map(|next| next.contains(&to))
+            .unwrap_or(false)
+    }
+
+    pub fn allowed_next_kind(&self, kind: Kind, from: Status) -> Vec<Status> {
+        self.workflow_for(kind).get(&from).cloned().unwrap_or_default()
+    }
+
+    pub fn can_transition_doc(&self, from: DocState, to: DocState) -> bool {
+        self.doc_workflow
+            .get(&from)
+            .map(|next| next.contains(&to))
+            .unwrap_or(false)
+    }
+
+    pub fn allowed_next_doc(&self, from: DocState) -> Vec<DocState> {
+        self.doc_workflow.get(&from).cloned().unwrap_or_default()
+    }
+
+    pub fn can_transition(&self, from: Status, to: Status) -> bool {
+        self.workflow
+            .get(&from)
+            .map(|next| next.contains(&to))
+            .unwrap_or(false)
+    }
+
+    pub fn allowed_next(&self, from: Status) -> Vec<Status> {
+        self.workflow.get(&from).cloned().unwrap_or_default()
+    }
+
+    pub fn verify(&self) -> Result<()> {
+        for (rel, rule) in &self.links {
+            if self.prefix(rule.from).is_empty() {
+                bail!("link `{rel}` refers to unknown source kind");
+            }
+        }
+        for doc in &self.docs {
+            if doc.id.is_empty() {
+                bail!("a document definition has an empty id");
+            }
+        }
+        // A workflow that allows nothing from a state strands every artefact in
+        // it — that is a configuration bug, not a policy choice.
+        for (kind, wf) in &self.workflows {
+            for (from, next) in wf {
+                if next.is_empty() {
+                    bail!("workflow of `{kind}`: no exit from `{from}`");
+                }
+            }
+        }
+        for (from, next) in &self.doc_workflow {
+            if next.is_empty() {
+                bail!("document workflow: no exit from `{from}`");
+            }
+        }
+        Ok(())
+    }
+}
+
+fn default_prefix(kind: &Kind) -> String {
+    match kind.as_str() {
+        "acronym" => "ABR".into(),
+        "requirement" => "REQ".into(),
+        "arch" => "ARC".into(),
+        "testcase" => "TC".into(),
+        "risk" => "RSK".into(),
+        "defect" => "DEF".into(),
+        "change" => "CHG".into(),
+        "sop" => "SOP".into(),
+        other => other
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .take(3)
+            .collect::<String>()
+            .to_ascii_uppercase(),
+    }
+}
+
+/// The configuration written by `tessagraph init`: an ISO 26262-flavoured but
+/// industry-neutral process skeleton.
+pub fn default_config(project: &str, key: &str) -> Config {
+    let mut prefixes = BTreeMap::new();
+    for kind in Kind::all() {
+        prefixes.insert(kind.as_str().to_string(), default_prefix(&kind));
+    }
+
+    let mut workflow = BTreeMap::new();
+    workflow.insert(Status::Draft, vec![Status::InReview]);
+    workflow.insert(Status::InReview, vec![Status::Draft, Status::Approved]);
+    workflow.insert(
+        Status::Approved,
+        vec![Status::Implemented, Status::Draft, Status::Obsolete],
+    );
+    workflow.insert(
+        Status::Implemented,
+        vec![Status::Verified, Status::Approved, Status::Obsolete],
+    );
+    workflow.insert(Status::Verified, vec![Status::Obsolete]);
+    workflow.insert(Status::Obsolete, vec![Status::Draft]);
+
+    let mut links = BTreeMap::new();
+    let mut add = |name: &str, from: Kind, to: Kind| {
+        links.insert(name.to_string(), LinkRule { from, to });
+    };
+    add("derived_from", Kind::Requirement(), Kind::Requirement());
+    add("deviates", Kind::Requirement(), Kind::Requirement());
+    // SPIKE-23 : couverture declaree par une exigence (demo — le cas nominal
+    // reste Testcase -> Requirement ci-dessus).
+    add("covers", Kind::Requirement(), Kind::Requirement());
+    add("verified_by", Kind::Requirement(), Kind::Testcase());
+    add("covers", Kind::Testcase(), Kind::Requirement());
+    add("implemented_by", Kind::Requirement(), Kind::Arch());
+    add("satisfies", Kind::Arch(), Kind::Requirement());
+    add("mitigates", Kind::Requirement(), Kind::Risk());
+    add("threatens", Kind::Risk(), Kind::Requirement());
+    add("raises", Kind::Defect(), Kind::Requirement());
+    add("affects", Kind::Change(), Kind::Requirement());
+
+    let mut required_attrs = BTreeMap::new();
+    required_attrs.insert(
+        "requirement".to_string(),
+        vec!["priority".to_string(), "verification".to_string()],
+    );
+    required_attrs.insert("testcase".to_string(), vec!["method".to_string()]);
+
+    let docs = vec![
+        DocDef {
+            id: "SRS".to_string(),
+            title: "Software Requirements Specification".to_string(),
+            kinds: vec![Kind::Requirement(), Kind::Arch()],
+            template: "spec".to_string(),
+        },
+        DocDef {
+            id: "STP".to_string(),
+            title: "Software Test Plan and Report".to_string(),
+            kinds: vec![Kind::Testcase(), Kind::Defect()],
+            template: "testreport".to_string(),
+        },
+        DocDef {
+            id: "RMF".to_string(),
+            title: "Risk Management File".to_string(),
+            kinds: vec![Kind::Risk(), Kind::Change()],
+            template: "risk".to_string(),
+        },
+        DocDef {
+            id: "TRC".to_string(),
+            title: "Traceability Matrix".to_string(),
+            kinds: Vec::new(),
+            template: "traceability".to_string(),
+        },
+    ];
+
+    Config {
+        workflows: BTreeMap::new(),
+        doc_workflow: BTreeMap::new(),
+        project: project.to_string(),
+        key: key.to_string(),
+        layout: "flat".to_string(),
+        prefixes,
+        id_prefix: String::new(),
+        id_width: 4,
+        workflow,
+        links,
+        required_attrs,
+        docs,
+    }
+}
+
+/// Serialise the project configuration back to YAML, with a header that says
+/// what the file governs. Shared by the CLI and the server so a workflow edited
+/// from the UI and one edited by hand produce the same bytes.
+pub fn dump_yaml(cfg: &Config) -> Result<String> {
+    let header = "# Tessagraph project configuration — workflows, ids, links, documents.\n\
+                  # `workflow` is the project default; `workflows.<kind>` overrides it\n\
+                  # for one object type; `doc_workflow` governs document lifecycle.\n\n";
+    Ok(format!("{header}{}", serde_yaml::to_string(cfg)?))
+}
