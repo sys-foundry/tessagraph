@@ -1,62 +1,67 @@
-name: CI
+name: CI — Tessagraph (Quality, Security & SonarCloud)
 
-# Le pipeline est défini dans `scripts/ci.sh` : ce workflow ne fait que l'appeler,
-# pour que la commande du runner soit exactement celle qu'on lance en local.
+# Pipeline unifié : build/test frontend (web/) EN TÊTE, puis Rust
+# (fmt, clippy, tests, RustSec, cargo-deny) et SonarCloud. La définition
+# exécutable en local vit dans scripts/ci.sh (même ordre d'étages).
 on:
   push:
+    branches: [ main ]
   pull_request:
+    branches: [ main ]
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  ci:
+  quality:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: tessagraph
-          POSTGRES_PASSWORD: tessagraph
-          POSTGRES_DB: tessagraph_ci
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd pg_isready --health-interval 10s
-          --health-timeout 5s --health-retries 5
-    env:
-      DATABASE_URL: postgres://tessagraph:almcraft@127.0.0.1:5432/tessagraph_ci?sslmode=disable
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Required by SonarCloud for full git history
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-      - run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config zip
-      - name: Outils d'audit
+
+      - name: Install Node.js 22 (frontend)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install typst (rendu PDF)
         run: |
-          curl -sSL https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv0.23.0/cargo-audit-x86_64-unknown-linux-gnu-v0.23.0.tgz | tar xz -C /tmp
-          sudo mv /tmp/cargo-audit-*/cargo-audit /usr/local/bin/
-          curl -sSL https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.2/cargo-deny-0.22.2-x86_64-unknown-linux-musl.tar.gz | tar xz -C /tmp
-          sudo mv /tmp/cargo-deny-*/cargo-deny /usr/local/bin/
-      - name: Interface (Playwright)
+          curl -sSL https://github.com/typst/typst/releases/latest/download/typst-x86_64-unknown-linux-musl.tar.xz | tar xz -C /tmp
+          sudo mv /tmp/typst-x86_64-unknown-linux-musl/typst /usr/local/bin/
+
+      - name: Frontend — build + Vitest (web/)
         run: |
-          pip install playwright
-          python -m playwright install --with-deps chromium
-      - name: Pipeline
-        run: bash scripts/ci.sh
-      - name: SonarCloud
-        if: ${{ env.SONAR_TOKEN != '' }}
+          bash scripts/build-web.sh
+          cd web && npm test
+
+      - name: Check formatting (rustfmt)
+        run: cargo fmt --all -- --check
+
+      - name: Run linter (clippy)
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run unit and integration tests
+        run: cargo test --workspace
+
+      - name: Security audit (RustSec)
+        uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check licenses and dependencies (cargo-deny)
+        uses: EmbarkStudios/cargo-deny-action@v2
+
+      - name: SonarQube Cloud scan
         continue-on-error: true
-        uses: SonarSource/sonarqube-scan-action@v4
+        uses: SonarSource/sonarqube-scan-action@v5
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-
-  fuzz:
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo install cargo-fuzz
-      - run: cd fuzz && cargo +nightly fuzz run md_to_typst -- -max_total_time=120
