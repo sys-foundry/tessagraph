@@ -6,7 +6,7 @@ license.workspace = true
 description = "Mise en page automatique de schémas (elkrs), folios ISO 7200, SVG déterministe"
 
 [dependencies]
-tessagraph-core = { path = "../tessagraph-core" }
+tessagraph-core = { path = "../tessagraph-core", version = "0.1.16" }
 anyhow = "1"
 svg = "0.18"
 
