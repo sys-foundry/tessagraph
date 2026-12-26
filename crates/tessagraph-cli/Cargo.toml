@@ -10,11 +10,11 @@ name = "tessagraph"
 path = "src/main.rs"
 
 [dependencies]
-tessagraph-core = { path = "../tessagraph-core", version = "0.1.16" }
-tessagraph-index = { path = "../tessagraph-index", version = "0.1.16" }
-tessagraph-server = { path = "../tessagraph-server", version = "0.1.16" }
-tessagraph-typst = { path = "../tessagraph-typst", version = "0.1.16" }
-tessagraph-layout = { path = "../tessagraph-layout", version = "0.1.16" }
+tessagraph-core = { path = "../tessagraph-core", version = "0.1.17" }
+tessagraph-index = { path = "../tessagraph-index", version = "0.1.17" }
+tessagraph-server = { path = "../tessagraph-server", version = "0.1.17" }
+tessagraph-typst = { path = "../tessagraph-typst", version = "0.1.17" }
+tessagraph-layout = { path = "../tessagraph-layout", version = "0.1.17" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 serde_json = "1"

@@ -3,6 +3,16 @@
 Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versionnement
 sémantique. Première publication publique.
 
+## [0.1.17] — 2026-12-26
+
+### Changé
+
+- **Licence** : passage en double licence `MIT OR Apache-2.0` (au choix de
+  l'utilisateur) — la clause de brevets explicite d'Apache-2.0 (licence
+  accordée, révoquée en cas de plainte brevets, protection des marques)
+  renforce la sécurité juridique des contributeurs et des utilisateurs ;
+  le fichier `LICENSE-APACHE` est ajouté, MIT reste disponible.
+
 ## [0.1.16] — 2026-12-23
 
 ### Première version publique — socle
@@ -19,4 +29,5 @@ sémantique. Première publication publique.
   écriture), `GET /item/<id>` par égalité SQL (O(log n)) — validé sur
   20 000 objets (grille exhaustive en 2,7 s, GET item 3 ms).
 
+[0.1.17]: https://github.com/sys-foundry/tessagraph
 [0.1.16]: https://github.com/sys-foundry/tessagraph

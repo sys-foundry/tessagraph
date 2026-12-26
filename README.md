@@ -3,7 +3,7 @@
 ![CI](https://github.com/sys-foundry/tessagraph/actions/workflows/ci.yml/badge.svg)
 ![Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=sys-foundry_tessagraph&metric=alert_status)
 ![CodeRabbit](https://img.shields.io/badge/CodeRabbit-PR%20reviews-00A67E?logo=coderabbit&logoColor=white)
-![License: MIT](https://img.shields.io/badge/License-MIT-2b3630.svg)
+![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT_OR_Apache--2.0-2b3630.svg)
 
 **Tessagraph** — gestion d'exigences et de traçabilité (ALM) en Rust pur : le
 dépôt versionné (git) **EST** la base de données. Un fichier Markdown typé par
@@ -91,4 +91,7 @@ Prérequis : Rust stable (`rustup`) et [`typst`](https://typst.app) dans le
 
 ## Licence
 
-[MIT](LICENSE) — © 2026 Sys Foundry.
+Sous double licence au choix : [MIT](LICENSE) ou
+[Apache-2.0](LICENSE-APACHE) — © 2026 Sys Foundry.
+La clause de brevets explicite d'Apache-2.0 protège les contributeurs et les
+utilisateurs ; choisissez la licence qui convient à votre usage.

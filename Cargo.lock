@@ -1956,7 +1956,7 @@ dependencies = [
 
 [[package]]
 name = "tessagraph-cli"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "anyhow",
  "clap",
@@ -1971,7 +1971,7 @@ dependencies = [
 
 [[package]]
 name = "tessagraph-core"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "anyhow",
  "calamine",
@@ -1986,7 +1986,7 @@ dependencies = [
 
 [[package]]
 name = "tessagraph-dto"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "serde",
  "serde_json",
@@ -1994,7 +1994,7 @@ dependencies = [
 
 [[package]]
 name = "tessagraph-index"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "anyhow",
  "native-tls",
@@ -2011,7 +2011,7 @@ dependencies = [
 
 [[package]]
 name = "tessagraph-layout"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "anyhow",
  "svg",
@@ -2020,7 +2020,7 @@ dependencies = [
 
 [[package]]
 name = "tessagraph-server"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "anyhow",
  "include_dir",
@@ -2039,7 +2039,7 @@ dependencies = [
 
 [[package]]
 name = "tessagraph-typst"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "anyhow",
  "similar",

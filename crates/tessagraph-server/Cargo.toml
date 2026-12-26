@@ -11,11 +11,11 @@ description = "Local editing server: document view (LiveDoc) and parametrable ta
 # en dur dans des `include_bytes!`).
 include_dir = "0.7"
 similar = "2"
-tessagraph-core = { path = "../tessagraph-core", version = "0.1.16" }
-tessagraph-index = { path = "../tessagraph-index", version = "0.1.16" }
-tessagraph-dto = { path = "../tessagraph-dto", version = "0.1.16" }
-tessagraph-layout = { path = "../tessagraph-layout", version = "0.1.16" }
-tessagraph-typst = { path = "../tessagraph-typst", version = "0.1.16" }
+tessagraph-core = { path = "../tessagraph-core", version = "0.1.17" }
+tessagraph-index = { path = "../tessagraph-index", version = "0.1.17" }
+tessagraph-dto = { path = "../tessagraph-dto", version = "0.1.17" }
+tessagraph-layout = { path = "../tessagraph-layout", version = "0.1.17" }
+tessagraph-typst = { path = "../tessagraph-typst", version = "0.1.17" }
 anyhow = "1"
 petgraph = "0.6"
 serde = { version = "1", features = ["derive"] }
