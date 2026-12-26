@@ -134,6 +134,7 @@ function cmpFor(id: string): CmpInfo | undefined {
       <input
         v-if="titleEditing && !isSecond"
         v-model="titleDraft"
+        aria-label="Titre du document"
         class="doctitle-edit w-full bg-transparent text-2xl font-bold outline-none"
         @keydown.enter="saveTitle"
         @blur="saveTitle"
@@ -150,6 +151,7 @@ function cmpFor(id: string): CmpInfo | undefined {
         <input
           v-if="secEditing === sec.name"
           v-model="secDraft"
+          aria-label="Nom de la section"
           :ref="(el) => (el as HTMLInputElement | null)?.focus()"
           class="secedit mt-6 w-full border-b border-accent bg-transparent pb-1 text-sm font-semibold uppercase tracking-wide text-ink-soft outline-none"
           @keydown.enter="saveSecEdit"

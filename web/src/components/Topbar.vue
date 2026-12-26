@@ -135,7 +135,7 @@ function openImport(): void {
     <button class="iconbtn" :class="{ 'bg-accent-soft text-accent': store.rightOpen }" title="Panneau droit" @click="store.rightOpen = !store.rightOpen">◨</button>
     <button class="iconbtn" :class="{ 'bg-accent-soft text-accent': store.split.open }" title="Split View (Alt+S)" @click="toggleSplit()">◫</button>
     <span class="ml-1 text-sm font-semibold tracking-tight">{{ title }}</span>
-    <select class="ml-2 h-7 rounded border border-line bg-surface px-2 text-xs" :value="store.docId" @change="pickDoc">
+    <select aria-label="Document actif" class="ml-2 h-7 rounded border border-line bg-surface px-2 text-xs" :value="store.docId" @change="pickDoc">
       <option v-for="d in store.boot?.docs ?? []" :key="d.id" :value="d.id">{{ d.id }} — {{ d.title }}</option>
     </select>
     <nav class="ml-1 flex gap-1">
@@ -151,18 +151,18 @@ function openImport(): void {
     <div class="createtools relative ml-1 flex items-center gap-1">
       <button v-if="!docSynthetic" class="h-7 rounded px-2 text-xs text-accent hover:bg-accent-soft" @click.stop="createOpen = !createOpen; sectionOpen = false">+ Objet ▾</button>
       <div v-if="createOpen" class="objmenu absolute left-0 top-9 z-30 w-64 rounded border border-line bg-surface p-3 shadow-lg">
-        <label class="block text-xs text-ink-soft">Type</label>
-        <select v-model="newKind" class="objkind mt-1 h-7 w-full rounded border border-line bg-surface px-2 text-xs">
+        <label for="objkind" class="block text-xs text-ink-soft">Type</label>
+        <select id="objkind" v-model="newKind" class="objkind mt-1 h-7 w-full rounded border border-line bg-surface px-2 text-xs">
           <option v-for="k in kinds" :key="k.kind" :value="k.kind">{{ k.label }}</option>
         </select>
-        <label class="mt-2 block text-xs text-ink-soft">Titre</label>
-        <input v-model="newTitle" class="objtitle mt-1 h-7 w-full rounded border border-line bg-canvas px-2 text-xs outline-none focus:border-accent" placeholder="Titre du nouvel objet" @keydown.enter="submitCreate" />
+        <label for="objtitle" class="mt-2 block text-xs text-ink-soft">Titre</label>
+        <input id="objtitle" v-model="newTitle" class="objtitle mt-1 h-7 w-full rounded border border-line bg-canvas px-2 text-xs outline-none focus:border-accent" placeholder="Titre du nouvel objet" @keydown.enter="submitCreate" />
         <button class="objsubmit mt-2 w-full rounded bg-accent px-2 py-1.5 text-xs text-white" @click="submitCreate">Créer l'objet</button>
       </div>
       <button v-if="!docSynthetic" class="h-7 rounded px-2 text-xs text-accent hover:bg-accent-soft" @click.stop="sectionOpen = !sectionOpen; createOpen = false">+ Section</button>
       <div v-if="sectionOpen" class="secmenu absolute left-0 top-9 z-30 w-64 rounded border border-line bg-surface p-3 shadow-lg">
-        <label class="block text-xs text-ink-soft">Nom de section</label>
-        <input v-model="newSection" class="secname mt-1 h-7 w-full rounded border border-line bg-canvas px-2 text-xs outline-none focus:border-accent" placeholder="ex. 3. Exigences détaillées" @keydown.enter="submitSection" />
+        <label for="secname" class="block text-xs text-ink-soft">Nom de section</label>
+        <input id="secname" v-model="newSection" class="secname mt-1 h-7 w-full rounded border border-line bg-canvas px-2 text-xs outline-none focus:border-accent" placeholder="ex. 3. Exigences détaillées" @keydown.enter="submitSection" />
         <button class="secsubmit mt-2 w-full rounded bg-accent px-2 py-1.5 text-xs text-white" @click="submitSection">Créer la section</button>
       </div>
     </div>
@@ -170,6 +170,7 @@ function openImport(): void {
     <!-- Recherche Tantivy : dropdown live de résultats. -->
     <div ref="searchBox" class="relative ml-auto w-64">
       <input
+        aria-label="Rechercher (Tantivy)"
         class="searchq h-7 w-full rounded border border-line bg-canvas px-3 text-xs outline-none focus:border-accent"
         placeholder="Rechercher… (Tantivy)"
         v-model="q"

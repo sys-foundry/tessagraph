@@ -206,7 +206,7 @@ async function addBaseline(): Promise<void> {
         >◇ {{ b.name }}</button>
         <p v-if="baselines.length === 0" class="px-2 text-xs text-ink-soft">aucune</p>
         <div class="flex items-center gap-1 px-1">
-          <input v-model="newName" class="baseline-name h-6 min-w-0 flex-1 rounded border border-line bg-surface px-2 text-xs outline-none focus:border-accent" placeholder="nom (ex. rev-a)" @keydown.enter="addBaseline" />
+          <input v-model="newName" aria-label="Nom de la baseline" class="baseline-name h-6 min-w-0 flex-1 rounded border border-line bg-surface px-2 text-xs outline-none focus:border-accent" placeholder="nom (ex. rev-a)" @keydown.enter="addBaseline" />
           <button class="subbtn shrink-0 text-accent" @click="addBaseline">+ Baseline</button>
         </div>
         <p v-if="trace" class="trace-sum mt-1 flex flex-wrap items-center gap-1 px-2 text-[11px] text-ink-soft">

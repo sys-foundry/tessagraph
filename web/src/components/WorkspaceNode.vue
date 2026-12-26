@@ -81,6 +81,7 @@ async function remove(): Promise<void> {
           @click="openDoc(d)"
         >{{ d }} · {{ docTitle(d) }}</button>
         <select
+          aria-label="Déplacer le document"
           class="docmove mr-1 h-5 w-20 shrink-0 rounded border border-line bg-surface text-[10px] text-ink-soft"
           :title="'Déplacer ' + d"
           @click.stop

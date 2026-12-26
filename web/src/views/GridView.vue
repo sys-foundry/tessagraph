@@ -55,6 +55,7 @@ function onSelection(e: Event): void {
     <div class="mb-1 flex shrink-0 items-center gap-2 text-xs text-ink-soft">
       <span>Statut :</span>
       <input
+        aria-label="Filtrer par statut"
         class="gridfilter h-6 w-32 rounded border border-line bg-canvas px-2 outline-none focus:border-accent"
         placeholder="filtre…"
         :value="store.statusFilter"
