@@ -46,6 +46,7 @@ pub mod text;
 pub mod validate;
 pub mod vcs;
 pub mod xlsx;
+pub mod yaml;
 
 pub use config::{Config, DocDef, LinkRule};
 pub use matrix::{CellState, Matrix};

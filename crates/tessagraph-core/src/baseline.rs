@@ -123,11 +123,11 @@ fn hash_item(item: &WorkItem) -> Result<String> {
 }
 
 fn hash_doc(doc: &Document) -> Result<String> {
-    Ok(hash_text(&serde_yaml::to_string(doc)?))
+    Ok(hash_text(&crate::yaml::to_string(doc)?))
 }
 
 fn hash_collection(c: &Collection) -> Result<String> {
-    Ok(hash_text(&serde_yaml::to_string(c)?))
+    Ok(hash_text(&crate::yaml::to_string(c)?))
 }
 
 pub fn create(p: &Project, name: &str, scope: Scope) -> Result<Baseline> {

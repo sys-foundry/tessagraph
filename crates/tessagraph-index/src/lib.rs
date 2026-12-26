@@ -975,7 +975,7 @@ mod tests {
         let cfg = default_config("T", "TST");
         std::fs::write(
             root.join(".tessagraph/config.yaml"),
-            serde_yaml::to_string(&cfg).unwrap(),
+            tessagraph_core::yaml::to_string(&cfg).unwrap(),
         )
         .unwrap();
         for (id, text) in items {

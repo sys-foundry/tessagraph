@@ -54,7 +54,7 @@ impl Presentation {
         let p = Self::path(root);
         std::fs::read_to_string(&p)
             .ok()
-            .and_then(|t| serde_yaml::from_str::<Presentation>(&t).ok())
+            .and_then(|t| crate::yaml::from_str::<Presentation>(&t).ok())
             .unwrap_or_default()
     }
 
@@ -65,7 +65,7 @@ impl Presentation {
         }
         let header = "# Tessagraph presentation — project-level default cards.\n\
                       # Precedence: document > object type > project (this file).\n\n";
-        std::fs::write(&p, format!("{header}{}", serde_yaml::to_string(self)?))?;
+        std::fs::write(&p, format!("{header}{}", crate::yaml::to_string(self)?))?;
         Ok(p)
     }
 }

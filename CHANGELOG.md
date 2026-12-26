@@ -3,6 +3,12 @@
 Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versionnement
 sémantique. Première publication publique.
 
+## [0.1.19] - 2026-12-26
+
+### Corrigé
+- RUSTSEC-2024-0449 : `serde_yaml_ng` (via `unsafe-libyaml`, non maintenu) remplacé par `serde-saphyr` (Rust sûr, maintenu) — shim `tessagraph-core/src/yaml` avec `strict_booleans` + `null_as_string` pour préserver la sémantique attendue ; plus aucune crate YAML non maintenue dans le graphe
+- SonarCloud S8786 : `syncId` réécrit sans regex (parcours linéaire)
+
 ## [0.1.18] - 2026-12-26
 
 ### Corrigé

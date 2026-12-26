@@ -7,13 +7,7 @@ targets = ["x86_64-unknown-linux-gnu"]
 [advisories]
 # Une vulnérabilité connue dans une dépendance transitive fait échouer la CI.
 yanked = "deny"
-ignore = [
-  # `unsafe-libyaml` n'est plus maintenu (dépendance de `serde_yaml_ng`). L'avis
-  # porte sur une instabilité mémoire dans un code que nous n'exposons pas à des
-  # entrées non fiables : nos YAML sont nos propres fichiers de configuration.
-  # À réévaluer dès qu'un remplaçant maintenu apparaît.
-  "RUSTSEC-2024-0449",
-]
+ignore = []
 
 [licenses]
 # Liste blanche : toute licence hors de cette liste doit être arbitrée

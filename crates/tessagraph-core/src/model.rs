@@ -382,7 +382,7 @@ impl WorkItem {
 
         let yaml = &rest[..fm_end];
         let body = rest[body_start..].trim_start_matches('\n').to_string();
-        let mut item: WorkItem = serde_yaml::from_str(yaml).context("invalid front matter")?;
+        let mut item: WorkItem = crate::yaml::from_str(yaml).context("invalid front matter")?;
         item.body = body.trim_end().to_string();
         item.normalize();
         Ok(item)
@@ -390,7 +390,7 @@ impl WorkItem {
 
     /// Serialize back to the on-disk representation.
     pub fn to_text(&self) -> Result<String> {
-        let mut yaml = serde_yaml::to_string(self).context("cannot serialize item")?;
+        let mut yaml = crate::yaml::to_string(self).context("cannot serialize item")?;
         if let Some(stripped) = yaml.strip_prefix("---\n") {
             yaml = stripped.to_string();
         }

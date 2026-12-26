@@ -10,7 +10,7 @@
 )]
 //! Surgical front-matter editing.
 //!
-//! The naive write path — parse, mutate, `serde_yaml::to_string`, overwrite —
+//! The naive write path — parse, mutate, `crate::yaml::to_string`, overwrite —
 //! is simple and loses things a human put in the file: comments, key order,
 //! keys Tessagraph does not know about (a ticket number, a review note).
 //!
@@ -119,7 +119,7 @@ fn chunk_front(front: &str) -> Vec<Chunk> {
 }
 
 fn canonical_blocks(item: &WorkItem) -> Result<Vec<(String, Vec<String>)>> {
-    let yaml = serde_yaml::to_string(item)?;
+    let yaml = crate::yaml::to_string(item)?;
     let mut out = Vec::new();
     for chunk in chunk_front(&yaml) {
         if let Chunk::Block { key, lines } = chunk {
@@ -163,7 +163,10 @@ pub fn patch_preserving(original: &str, item: &WorkItem) -> Result<String> {
     for (key, lines) in &canonical {
         if MANAGED_KEYS.contains(&key.as_str()) && !seen.contains(key) {
             let is_empty_default = lines.len() == 1
-                && (lines[0].ends_with("[]") || lines[0].ends_with("{}") || lines[0].ends_with("''"));
+                && (lines[0].ends_with("[]")
+                    || lines[0].ends_with("{}")
+                    || lines[0].ends_with("''")
+                    || lines[0].ends_with("\"\""));
             if !is_empty_default {
                 rebuilt.extend(lines.clone());
             }

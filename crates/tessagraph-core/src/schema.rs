@@ -259,7 +259,7 @@ impl Schema {
         if p.is_file() {
             let text = std::fs::read_to_string(&p).with_context(|| format!("cannot read {}", p.display()))?;
             let mut schema: Schema =
-                serde_yaml::from_str(&text).with_context(|| format!("invalid metamodel {}", p.display()))?;
+                crate::yaml::from_str(&text).with_context(|| format!("invalid metamodel {}", p.display()))?;
             schema.customised = true;
             schema.verify()?;
             return Ok(schema);
@@ -277,7 +277,7 @@ impl Schema {
                       # Versioned with the requirements: a change here is a process change.\n\
                       # `type: ref` + `target:` makes an attribute whose values are instances of\n\
                       # another object type (Polarion 'custom enumeration factory').\n\n";
-        std::fs::write(&p, format!("{header}{}", serde_yaml::to_string(self)?))?;
+        std::fs::write(&p, format!("{header}{}", crate::yaml::to_string(self)?))?;
         Ok(p)
     }
 

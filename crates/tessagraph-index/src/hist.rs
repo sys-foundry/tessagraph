@@ -225,7 +225,7 @@ impl Index {
 
     pub fn record_doc(&mut self, doc: &Document, actor: &str) -> Result<()> {
         let at = now();
-        let yaml = serde_yaml::to_string(doc)?;
+        let yaml = tessagraph_core::yaml::to_string(doc)?;
         self.conn.execute(
             "INSERT INTO docrev(doc_id, revision, at, actor, yaml, hash)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -237,7 +237,7 @@ impl Index {
 
     pub fn record_collection(&mut self, c: &Collection, actor: &str) -> Result<()> {
         let at = now();
-        let yaml = serde_yaml::to_string(c)?;
+        let yaml = tessagraph_core::yaml::to_string(c)?;
         self.conn.execute(
             "INSERT INTO colrev(col_id, at, actor, yaml, hash)
              VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -274,7 +274,7 @@ impl Index {
             )
             .ok();
         match yaml {
-            Some(y) => Ok(serde_yaml::from_str(&y).ok()),
+            Some(y) => Ok(tessagraph_core::yaml::from_str(&y).ok()),
             None => Ok(None),
         }
     }
@@ -314,7 +314,7 @@ impl Index {
             })
             .ok();
         match yaml {
-            Some(y) => Ok(serde_yaml::from_str(&y).ok()),
+            Some(y) => Ok(tessagraph_core::yaml::from_str(&y).ok()),
             None => Ok(None),
         }
     }

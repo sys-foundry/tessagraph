@@ -174,7 +174,7 @@ impl DocSpec {
             return Ok(None);
         }
         let text = std::fs::read_to_string(&p).with_context(|| format!("cannot read {}", p.display()))?;
-        let spec: DocSpec = serde_yaml::from_str(&text)
+        let spec: DocSpec = crate::yaml::from_str(&text)
             .with_context(|| format!("invalid document structure {}", p.display()))?;
         Ok(Some(spec))
     }
@@ -186,7 +186,7 @@ impl DocSpec {
         }
         let header = "# Tessagraph document structure — front matter, main body, appendices,\n\
                       # and the document's own attributes (export control, confidentiality, logo).\n\n";
-        std::fs::write(&p, format!("{header}{}", serde_yaml::to_string(self)?))?;
+        std::fs::write(&p, format!("{header}{}", crate::yaml::to_string(self)?))?;
         Ok(p)
     }
 
