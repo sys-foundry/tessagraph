@@ -15,7 +15,7 @@ const loaderApi = revoLoader as {
 };
 // v0.1.5 : appel inconditionnel — en v4.35 `applyPolyfills` n'existe pas
 // et le chaînage `.then` court-circuitait l'enregistrement des éléments.
-loaderApi.applyPolyfills?.();
+void loaderApi.applyPolyfills?.();
 loaderApi.defineCustomElements?.();
 
 // Exposition lue seule pour les preuves headless (état du store) —

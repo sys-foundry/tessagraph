@@ -128,7 +128,7 @@ const attrs = computed(() => Object.entries(selectedItem.value?.attrs ?? {}));
             <span class="ml-1 text-ink-soft">{{ t.body }}</span>
           </div>
           <p v-if="(comments?.threads ?? []).length === 0" class="text-ink-soft">aucun commentaire</p>
-          <textarea v-model="newComment" class="newcmt mt-2 min-h-[2.4rem] w-full rounded border border-line bg-canvas px-2 py-1 outline-none focus:border-accent" placeholder="Nouveau commentaire…" />
+          <textarea v-model="newComment" aria-label="Nouveau commentaire" class="newcmt mt-2 min-h-[2.4rem] w-full rounded border border-line bg-canvas px-2 py-1 outline-none focus:border-accent" placeholder="Nouveau commentaire…" />
           <button class="cmtsubmit mt-1 w-full rounded bg-accent px-2 py-1 text-white" @click="sendComment">Publier</button>
         </template>
 
