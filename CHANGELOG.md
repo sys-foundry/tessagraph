@@ -3,6 +3,14 @@
 Format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versionnement
 sémantique. Première publication publique.
 
+## [0.1.18] - 2026-12-26
+
+### Corrigé
+- tantivy 0.22 -> 0.27 : elimine RUSTSEC-2026-0002 et RUSTSEC-2026-0253 (lru) ainsi que RUSTSEC-2024-0384 (instant) du graphe de dependances
+- SonarCloud : toutes les issues de fiabilite restantes corrigees (labels/aria-label a11y, autofocus, regex ReDoS, parseInt/NaN, tests shell [[)
+- .deb renomme tessagraph_<version>_amd64.deb (suffixe de revision -1 retire)
+- etape SonarCloud de la CI desormais bloquante (continue-on-error retire)
+
 ## [0.1.17] — 2026-12-26
 
 ### Changé
