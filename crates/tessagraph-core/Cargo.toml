@@ -12,7 +12,7 @@ serde_json = "1"
 # serde_yaml est déprécié et non maintenu (RUSTSEC-2024-0449 via unsafe-libyaml).
 # serde_yaml_ng est le fork maintenu, API identique : l'alias garde le code inchangé.
 serde_yaml = { package = "serde_yaml_ng", version = "0.10" }
-sha2 = "0.10"
+sha2 = "0.11"
 csv = "1"
 toml = "0.8"
 # v0.1.0 — import/export Excel : lecture (calamine) et écriture
