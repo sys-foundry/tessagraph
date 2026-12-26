@@ -18,7 +18,7 @@ toml = "0.8"
 # v0.1.0 — import/export Excel : lecture (calamine) et écriture
 # (rust_xlsxwriter) du format OOXML, sans couplage HTTP dans ce crate.
 calamine = "0.40"
-rust_xlsxwriter = "0.106"
+rust_xlsxwriter = "0.107"
 
 [lints]
 workspace = true
