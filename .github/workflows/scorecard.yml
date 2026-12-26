@@ -1,0 +1,47 @@
+name: OpenSSF Scorecard
+
+# Score de supply chain (supply-chain) calculé par l'OpenSSF sur chaque push
+# main et chaque semaine ; les résultats sont publiés en code scanning
+# (onglet Security) et alimentent le badge Scorecard du README.
+on:
+  push:
+    branches: [ main ]
+  schedule:
+    - cron: '23 4 * * 2'  # chaque mardi 04:23 UTC
+
+permissions: read-all
+
+jobs:
+  scorecard:
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write   # publier les résultats SARIF
+      id-token: write          # authentification keyless via OIDC
+      contents: read
+      issues: read
+      pull-requests: read
+      checks: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Run analysis
+        uses: ossf/scorecard-action@05b42c624433fc40578a4040d5cf5e36ddca8cde # v2.4.2
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          publish_results: true
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: SARIF-file
+          path: results.sarif
+          retention-days: 5
+
+      - name: Upload to code-scanning
+        uses: github/codeql-action@192325c86100d080feab897ff886c34abd4c83a3 # upload-sarif v3.30.3
+        with:
+          sarif_file: results.sarif
