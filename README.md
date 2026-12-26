@@ -4,6 +4,10 @@
 ![Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=sys-foundry_tessagraph&metric=alert_status)
 ![CodeRabbit](https://img.shields.io/badge/CodeRabbit-PR%20reviews-00A67E?logo=coderabbit&logoColor=white)
 ![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT_OR_Apache--2.0-2b3630.svg)
+![Latest release](https://img.shields.io/github/v/release/sys-foundry/tessagraph?style=flat-square&color=3b5bdb&label=latest%20release)
+![Written in Rust](https://img.shields.io/badge/written%20in-Rust-2b47b5?style=flat-square&logo=rust&logoColor=white)
+![Runs on Linux](https://img.shields.io/badge/runs%20on-Linux%20%C2%B7%20.deb-3b5bdb?style=flat-square)
+![Validated on 20 000 objects](https://img.shields.io/badge/validated%20on-20%20000%20objects-2f9e44?style=flat-square)
 
 **Tessagraph** — gestion d'exigences et de traçabilité (ALM) en Rust pur : le
 dépôt versionné (git) **EST** la base de données. Un fichier Markdown typé par
