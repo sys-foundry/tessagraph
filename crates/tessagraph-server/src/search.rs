@@ -96,7 +96,7 @@ impl SearchState {
         };
         let reader = self.idx.reader()?;
         let searcher = reader.searcher();
-        let hits = searcher.search(&query, &TopDocs::with_limit(50))?;
+        let hits = searcher.search(&query, &TopDocs::with_limit(50).order_by_score())?;
         let mut rows = Vec::new();
         for (score, addr) in hits {
             let doc: tantivy::TantivyDocument = searcher.doc(addr)?;
