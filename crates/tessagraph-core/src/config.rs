@@ -346,5 +346,5 @@ pub fn dump_yaml(cfg: &Config) -> Result<String> {
     let header = "# Tessagraph project configuration — workflows, ids, links, documents.\n\
                   # `workflow` is the project default; `workflows.<kind>` overrides it\n\
                   # for one object type; `doc_workflow` governs document lifecycle.\n\n";
-    Ok(format!("{header}{}", serde_yaml::to_string(cfg)?))
+    Ok(format!("{header}{}", crate::yaml::to_string(cfg)?))
 }

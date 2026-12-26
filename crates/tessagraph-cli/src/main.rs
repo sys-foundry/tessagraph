@@ -1806,7 +1806,10 @@ fn bench(dir: &Path, count: usize, reuse: bool) -> Result<()> {
         std::fs::create_dir_all(dir.join(".tessagraph"))?;
         let mut cfg = tessagraph_core::config::default_config("Benchmark corpus", "BEN");
         cfg.layout = "shard".into();
-        std::fs::write(dir.join(".tessagraph/config.yaml"), serde_yaml::to_string(&cfg)?)?;
+        std::fs::write(
+            dir.join(".tessagraph/config.yaml"),
+            tessagraph_core::yaml::to_string(&cfg)?,
+        )?;
         tessagraph_core::store::install_templates(dir)?;
 
         for i in 0..count {
@@ -2073,7 +2076,7 @@ fn cmd_testrun(root: &std::path::Path, action: TestrunCmd) -> anyhow::Result<()>
                 anyhow::bail!("verdict `{verdict}` inconnu — passed | failed | blocked | skipped");
             }
             let cfg_text = std::fs::read_to_string(tessagraph_core::store::Project::config_path(root))?;
-            let cfg: serde_yaml::Value = serde_yaml::from_str(&cfg_text)?;
+            let cfg: tessagraph_core::yaml::Value = tessagraph_core::yaml::from_str(&cfg_text)?;
             let prefix = cfg
                 .get("prefixes")
                 .and_then(|m| m.get("testrun"))
@@ -2116,7 +2119,7 @@ fn cmd_testrun(root: &std::path::Path, action: TestrunCmd) -> anyhow::Result<()>
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)?;
             }
-            let yaml = serde_yaml::to_string(&serde_json::json!({
+            let yaml = tessagraph_core::yaml::to_string(&serde_json::json!({
                 "id": id,
                 "pid": pid,
                 "kind": "testrun",

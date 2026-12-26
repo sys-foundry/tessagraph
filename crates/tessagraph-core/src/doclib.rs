@@ -90,7 +90,7 @@ impl Document {
         let path = Self::path(root, id);
         let text =
             fs::read_to_string(&path).with_context(|| format!("no document `{id}` ({})", path.display()))?;
-        let doc: Document = serde_yaml::from_str(&text).with_context(|| format!("invalid document {id}"))?;
+        let doc: Document = crate::yaml::from_str(&text).with_context(|| format!("invalid document {id}"))?;
         Ok(doc)
     }
 
@@ -99,7 +99,7 @@ impl Document {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(&path, serde_yaml::to_string(self)?)?;
+        fs::write(&path, crate::yaml::to_string(self)?)?;
         Ok(path)
     }
 
@@ -287,7 +287,7 @@ impl Collection {
         let text = fs::read_to_string(&path)
             .with_context(|| format!("no collection `{id}` ({})", path.display()))?;
         let c: Collection =
-            serde_yaml::from_str(&text).with_context(|| format!("invalid collection {id}"))?;
+            crate::yaml::from_str(&text).with_context(|| format!("invalid collection {id}"))?;
         Ok(c)
     }
 
@@ -296,7 +296,7 @@ impl Collection {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(&path, serde_yaml::to_string(self)?)?;
+        fs::write(&path, crate::yaml::to_string(self)?)?;
         Ok(path)
     }
 
@@ -348,7 +348,7 @@ pub fn list_documents(root: &Path) -> Result<Vec<Document>> {
                 Some("yaml") | Some("yml")
             ) {
                 if let Ok(text) = fs::read_to_string(&path) {
-                    if let Ok(doc) = serde_yaml::from_str::<Document>(&text) {
+                    if let Ok(doc) = crate::yaml::from_str::<Document>(&text) {
                         out.push(doc);
                     }
                 }
@@ -370,7 +370,7 @@ pub fn list_collections(root: &Path) -> Result<Vec<Collection>> {
                 Some("yaml") | Some("yml")
             ) {
                 if let Ok(text) = fs::read_to_string(&path) {
-                    if let Ok(c) = serde_yaml::from_str::<Collection>(&text) {
+                    if let Ok(c) = crate::yaml::from_str::<Collection>(&text) {
                         out.push(c);
                     }
                 }

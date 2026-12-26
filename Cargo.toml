@@ -4,7 +4,7 @@ resolver = "2"
 members = ["crates/tessagraph-core", "crates/tessagraph-index", "crates/tessagraph-dto", "crates/tessagraph-typst", "crates/tessagraph-layout", "crates/tessagraph-server", "crates/tessagraph-cli"]
 
 [workspace.package]
-version = "0.1.18"
+version = "0.1.19"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/sys-foundry/tessagraph"

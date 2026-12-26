@@ -142,7 +142,7 @@ pub(crate) fn snapshot_from_vcs(root: &Path, doc_id: &str, revision: &str) -> Re
             tried.join(", ")
         )
     })?;
-    let doc: Document = serde_yaml::from_str(&doc_yaml)
+    let doc: Document = crate::yaml::from_str(&doc_yaml)
         .with_context(|| format!("document `{doc_id}` invalide à la révision `{revision}`"))?;
 
     let mut all_items: BTreeMap<String, WorkItem> = BTreeMap::new();

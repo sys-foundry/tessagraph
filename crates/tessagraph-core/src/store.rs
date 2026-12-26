@@ -75,7 +75,7 @@ impl Project {
                 config_path.display()
             )
         })?;
-        let config: Config = serde_yaml::from_str(&text)
+        let config: Config = crate::yaml::from_str(&text)
             .with_context(|| format!("invalid config {}", config_path.display()))?;
 
         let mut items = BTreeMap::new();
@@ -128,7 +128,7 @@ impl Project {
         fs::create_dir_all(root.join("out"))?;
 
         let config = default_config(name, key);
-        let yaml = serde_yaml::to_string(&config).context("cannot serialize config")?;
+        let yaml = crate::yaml::to_string(&config).context("cannot serialize config")?;
         let header = "# Tessagraph project configuration — versioned with the requirements.\n\
              # `prefixes`: id namespace per kind.\n\
              # `workflow`: legal state transitions.\n\

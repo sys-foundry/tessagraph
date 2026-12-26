@@ -41,7 +41,7 @@ impl DocType {
                     continue;
                 }
                 if let Ok(text) = std::fs::read_to_string(&path) {
-                    if let Ok(t) = serde_yaml::from_str::<DocType>(&text) {
+                    if let Ok(t) = crate::yaml::from_str::<DocType>(&text) {
                         out.push(t);
                     }
                 }
@@ -57,7 +57,7 @@ impl DocType {
             return Ok(None);
         }
         let text = std::fs::read_to_string(&p).with_context(|| format!("cannot read {}", p.display()))?;
-        Ok(Some(serde_yaml::from_str(&text)?))
+        Ok(Some(crate::yaml::from_str(&text)?))
     }
 
     pub fn save(&self, root: &Path) -> Result<PathBuf> {
@@ -66,7 +66,7 @@ impl DocType {
             std::fs::create_dir_all(dir)?;
         }
         let header = "# Tessagraph document type — which Typst template renders documents of this kind.\n\n";
-        std::fs::write(&p, format!("{header}{}", serde_yaml::to_string(self)?))?;
+        std::fs::write(&p, format!("{header}{}", crate::yaml::to_string(self)?))?;
         Ok(p)
     }
 

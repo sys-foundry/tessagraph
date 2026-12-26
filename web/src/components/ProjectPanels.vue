@@ -8,13 +8,23 @@ const newId = ref("");
 const creating = ref(false);
 const createErr = ref("");
 
+// Slug sans regex (S8786) : parcours linéaire, un tiret par série de
+// séparateurs, tirets de tête et de queue retirés, 64 caractères max.
 function syncId(): void {
-  newId.value = newName.value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+/, "")
-    .replace(/-+$/, "")
-    .slice(0, 64);
+  let id = "";
+  let prevSep = true; // évite aussi un tiret en tête
+  for (const ch of newName.value.toLowerCase()) {
+    const alnum = (ch >= "a" && ch <= "z") || (ch >= "0" && ch <= "9");
+    if (alnum) {
+      id += ch;
+      prevSep = false;
+    } else if (!prevSep) {
+      id += "-";
+      prevSep = true;
+    }
+  }
+  if (id.endsWith("-")) id = id.slice(0, -1);
+  newId.value = id.slice(0, 64);
 }
 
 async function submitProject(): Promise<void> {
