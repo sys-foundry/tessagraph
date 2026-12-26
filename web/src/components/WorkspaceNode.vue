@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, nextTick, ref } from "vue";
 import {
   store,
   type DoctreeNode,
@@ -23,6 +23,7 @@ defineEmits<{ (e: "hovered", id: string): void }>();
 const open = ref(true);
 const creating = ref(false);
 const newName = ref("");
+const newNameInput = ref<HTMLInputElement | null>(null);
 const hover = ref(false);
 
 const paths = computed(() => doctreePaths());
@@ -36,6 +37,11 @@ async function createChild(): Promise<void> {
   if (!name) return;
   await addWorkspaceNode(props.node.id, name);
   open.value = true;
+}
+
+function startCreate(): void {
+  creating.value = true;
+  void nextTick(() => newNameInput.value?.focus());
 }
 
 async function remove(): Promise<void> {
@@ -59,7 +65,7 @@ async function remove(): Promise<void> {
         v-show="hover"
         class="wsadd mr-0.5 h-4 w-4 shrink-0 rounded text-[11px] leading-none text-accent hover:bg-accent-soft"
         title="Ajouter un sous-espace ici"
-        @click.stop="creating = true"
+        @click.stop="startCreate"
       >+</button>
       <button
         class="foldx mr-1 h-4 w-4 shrink-0 rounded text-[10px] leading-none text-ink-soft hover:bg-warn/10 hover:text-warn"
@@ -88,7 +94,8 @@ async function remove(): Promise<void> {
       <div v-if="creating" class="flex items-center gap-1" :style="{ paddingLeft: padDocs }">
         <input
           v-model="newName"
-          autofocus
+          ref="newNameInput"
+          aria-label="Nom du sous-espace"
           class="folder-name h-6 min-w-0 flex-1 rounded border border-line bg-surface px-2 text-xs outline-none focus:border-accent"
           placeholder="nom du sous-espace"
           @keydown.enter="createChild"

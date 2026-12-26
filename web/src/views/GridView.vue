@@ -38,7 +38,7 @@ function onAfterEdit(e: Event): void {
 
 function onSelection(e: Event): void {
   const detail = (e as CustomEvent<{ rows?: Record<number, boolean> }>).detail;
-  const first = detail?.rows ? Number(Object.keys(detail.rows)[0]) : NaN;
+  const first = detail?.rows ? Number(Object.keys(detail.rows)[0]) : Number.NaN;
   if (!Number.isNaN(first)) {
     const item = source.value[first];
     if (!item) return;

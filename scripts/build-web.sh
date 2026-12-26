@@ -16,9 +16,9 @@ OUT="$ROOT/crates/tessagraph-server/assets/web"
 
 echo "==> npm ci + build Vite (web/)"
 cd "$ROOT/web"
-[ -d node_modules ] || npm ci --ignore-scripts --no-audit --no-fund
+[[ -d node_modules ]] || npm ci --ignore-scripts --no-audit --no-fund
 npm run build
-[ -f "$OUT/index.html" ] || { echo "bundle manquant : $OUT/index.html" >&2; exit 1; }
+[[ -f "$OUT/index.html" ]] || { echo "bundle manquant : $OUT/index.html" >&2; exit 1; }
 
 echo "==> bundle front régénéré :"
 find "$OUT" -type f | sed "s|$OUT/||" | sort | head -20

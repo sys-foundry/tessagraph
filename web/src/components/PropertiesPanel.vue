@@ -89,18 +89,18 @@ const attrs = computed(() => Object.entries(selectedItem.value?.attrs ?? {}));
             {{ selectedItem.id }}
             <span v-if="selectedItem.readonly" class="rounded bg-warn/10 px-1.5 py-0.5 text-[10px] text-warn">CSV — lecture seule</span>
           </h2>
-          <label class="mt-2 block text-ink-soft">Titre</label>
-          <input class="propin mt-0.5" :readonly="selectedItem.readonly" v-model="form.title" @change="edit('title')" />
-          <label class="mt-2 block text-ink-soft">Statut</label>
-          <select class="propin mt-0.5" :disabled="selectedItem.readonly" v-model="form.status" @change="edit('status')">
+          <label for="prop-title" class="mt-2 block text-ink-soft">Titre</label>
+          <input id="prop-title" class="propin mt-0.5" :readonly="selectedItem.readonly" v-model="form.title" @change="edit('title')" />
+          <label for="prop-status" class="mt-2 block text-ink-soft">Statut</label>
+          <select id="prop-status" class="propin mt-0.5" :disabled="selectedItem.readonly" v-model="form.status" @change="edit('status')">
             <option v-for="s in store.boot?.statuses ?? []" :key="s" :value="s">{{ s }}</option>
           </select>
-          <label class="mt-2 block text-ink-soft">Contexte</label>
-          <input class="propin mt-0.5" :readonly="selectedItem.readonly" v-model="form.context" @change="edit('context')" />
-          <label class="mt-2 block text-ink-soft">Responsable</label>
-          <input class="propin mt-0.5" :readonly="selectedItem.readonly" v-model="form.owner" @change="edit('owner')" />
-          <label class="mt-2 block text-ink-soft">Section</label>
-          <input class="propin mt-0.5" :readonly="selectedItem.readonly" v-model="form.section" @change="edit('section')" />
+          <label for="prop-context" class="mt-2 block text-ink-soft">Contexte</label>
+          <input id="prop-context" class="propin mt-0.5" :readonly="selectedItem.readonly" v-model="form.context" @change="edit('context')" />
+          <label for="prop-owner" class="mt-2 block text-ink-soft">Responsable</label>
+          <input id="prop-owner" class="propin mt-0.5" :readonly="selectedItem.readonly" v-model="form.owner" @change="edit('owner')" />
+          <label for="prop-section" class="mt-2 block text-ink-soft">Section</label>
+          <input id="prop-section" class="propin mt-0.5" :readonly="selectedItem.readonly" v-model="form.section" @change="edit('section')" />
           <h3 class="mt-3 text-xs font-semibold uppercase tracking-wide text-ink-soft">Attributs</h3>
           <p v-for="[k, v] in attrs" :key="k" class="mt-0.5 break-all text-ink-soft"><b class="text-ink">{{ k }}</b> : {{ v }}</p>
           <h3 class="mt-3 text-xs font-semibold uppercase tracking-wide text-ink-soft">Liens sortants</h3>

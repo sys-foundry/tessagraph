@@ -20,8 +20,8 @@ RESULTS=()
 FAILED=0
 START=$(date +%s)
 
-if [ "${1:-}" = "--list" ]; then printf '%s\n' "${STAGES_ALL[@]}"; exit 0; fi
-if [ $# -gt 0 ]; then STAGES=("$@"); else STAGES=("${STAGES_ALL[@]}"); fi
+if [[ "${1:-}" = "--list" ]]; then printf '%s\n' "${STAGES_ALL[@]}"; exit 0; fi
+if [[ $# -gt 0 ]]; then STAGES=("$@"); else STAGES=("${STAGES_ALL[@]}"); fi
 
 step() {
   local name="$1"; shift
@@ -76,7 +76,7 @@ done
 
 printf '\n\033[1m===== récapitulatif (%ss) =====\033[0m\n' "$(( $(date +%s) - START ))"
 for r in "${RESULTS[@]}"; do printf '  %s\n' "$r"; done
-if [ "$FAILED" -eq 0 ]; then
+if [[ "$FAILED" -eq 0 ]]; then
   printf '\033[32mCI verte\033[0m\n'; exit 0
 else
   printf '\033[31mCI rouge : %d étage(s) en échec\033[0m\n' "$FAILED"; exit 1

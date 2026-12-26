@@ -9,7 +9,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$REPO_ROOT/target/release/tessagraph"
 CORPUS="$REPO_ROOT/examples/acme-aeb"
 
-if [ ! -x "$BIN" ]; then
+if [[ ! -x "$BIN" ]]; then
   echo "[e2e-serve] binaire absent — build release…" >&2
   (cd "$REPO_ROOT" && cargo build --release --bin tessagraph)
 fi

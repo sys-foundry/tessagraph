@@ -92,6 +92,7 @@ function close(): void {
       <input
         ref="input"
         v-model="q"
+        aria-label="Commande ou recherche"
         class="w-full bg-transparent px-4 py-3 text-sm outline-none"
         placeholder="Commande ou recherche…"
         @input="onInput"

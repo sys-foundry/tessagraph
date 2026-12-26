@@ -12,7 +12,8 @@ function syncId(): void {
   newId.value = newName.value
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
+    .replace(/^-+/, "")
+    .replace(/-+$/, "")
     .slice(0, 64);
 }
 
@@ -57,12 +58,14 @@ function guard(choice: Choice): void {
       <h3 class="mb-2 text-sm font-semibold">Nouveau projet</h3>
       <input
         v-model="newName"
+        aria-label="Nom du projet"
         class="projname mb-2 w-full rounded border border-line bg-canvas px-2 py-1 text-sm"
         placeholder="Nom du projet"
         @input="syncId"
       />
       <input
         v-model="newId"
+        aria-label="Identifiant (slug)"
         class="projid mb-2 w-full rounded border border-line bg-canvas px-2 py-1 font-mono text-xs"
         placeholder="identifiant (slug)"
       />

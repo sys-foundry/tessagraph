@@ -350,8 +350,10 @@ export const api = {
       /* réponse non-JSON : extraction par regex ci-dessous */
     }
     if (!id) {
-      const m = text.match(/[A-Za-z]+-\d+/g);
-      id = m ? (m[m.length - 1] ?? "") : "";
+      // Scan linéaire (jetons alphanumériques) + test ancré : évite le
+      // backtracking super-linéaire de /[A-Za-z]+-\d+/g (ReDoS).
+      const tokens = text.match(/[A-Za-z0-9-]+/g)?.filter((t) => /^[A-Za-z]+-[0-9]+$/.test(t));
+      id = tokens ? (tokens[tokens.length - 1] ?? "") : "";
     }
     if (!id) throw new Error(`id introuvable dans : ${text.slice(0, 120)}`);
     return id;
