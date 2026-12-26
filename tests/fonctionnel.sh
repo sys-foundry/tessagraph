@@ -24,14 +24,14 @@ passes() {
 }
 ko()  { printf '[ECHEC] %s\n' "$1"; FAIL=$((FAIL+1)); }
 
-[ -x "$BIN" ] || { echo "binaire absent : $BIN (cargo build --release)"; exit 1; }
+[[ -x "$BIN" ]] || { echo "binaire absent : $BIN (cargo build --release)"; exit 1; }
 
 cleanup() {
-  if [ -n "${SRV_PID:-}" ] && kill -0 "$SRV_PID" 2>/dev/null; then
+  if [[ -n "${SRV_PID:-}" ]] && kill -0 "$SRV_PID" 2>/dev/null; then
     kill "$SRV_PID" 2>/dev/null || true
     wait "$SRV_PID" 2>/dev/null || true
   fi
-  [ "${ALM_KEEP:-0}" = "1" ] || rm -rf "$WORK"
+  [[ "${ALM_KEEP:-0}" = "1" ]] || rm -rf "$WORK"
 }
 trap cleanup EXIT
 
@@ -47,7 +47,7 @@ mkdir -p "$WORK/projet"
 ) || { echo "la création du projet a échoué"; exit 1; }
 
 FIRST_ID=$(cd "$WORK/projet" && "$BIN" list 2>/dev/null | grep -oE '[A-Z]{2,4}-[0-9]{4}' | head -1)
-[ -n "$FIRST_ID" ] || { echo "aucun identifiant extrait de la liste"; exit 1; }
+[[ -n "$FIRST_ID" ]] || { echo "aucun identifiant extrait de la liste"; exit 1; }
 echo "premier identifiant : $FIRST_ID"
 
 say "serveur sur le port $PORT"
@@ -78,5 +78,5 @@ say "parité SQLite / PostgreSQL"
 DATABASE_URL="${DATABASE_URL:-}" python3 "$ROOT/tests/parite_pg.py" --root "$WORK/projet" || ko "parité pg"
 
 say "résultat"
-if [ "$FAIL" -eq 0 ]; then echo "fonctionnel : OK"; else echo "fonctionnel : $FAIL suite(s) en échec"; fi
+if [[ "$FAIL" -eq 0 ]]; then echo "fonctionnel : OK"; else echo "fonctionnel : $FAIL suite(s) en échec"; fi
 exit "$FAIL"

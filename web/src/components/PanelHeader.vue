@@ -41,6 +41,7 @@ function onView(e: Event): void {
   <div class="flex h-8 shrink-0 items-center gap-2 border-b border-line bg-surface px-2 text-xs text-ink-soft">
     <span class="w-4 text-center font-semibold" :class="side === 'main' ? 'text-accent' : ''">{{ side === "main" ? "A" : "B" }}</span>
     <select
+      aria-label="Document"
       class="h-6 rounded border border-line bg-surface px-1"
       :value="side === 'main' ? store.docId : store.split.docId"
       :class="side === 'second' ? 'panel-doc' : ''"
@@ -49,6 +50,7 @@ function onView(e: Event): void {
       <option v-for="d in store.boot?.docs ?? []" :key="d.id" :value="d.id">{{ d.id }}</option>
     </select>
     <select
+      aria-label="Vue"
       class="h-6 rounded border border-line bg-surface px-1"
       :value="side === 'main' ? store.view : store.split.view"
       @change="onView"

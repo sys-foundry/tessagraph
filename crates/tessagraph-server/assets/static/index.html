@@ -141,7 +141,7 @@ h2.sec{font:600 12.5px var(--sans);color:var(--accent);margin:30px 0 10px;paddin
 .card .body .mdcaption{font:11.5px var(--sans);color:var(--faint);margin:-.4em 0 .8em}
 .card .body blockquote{margin:.4em 0;padding-left:10px;border-left:2px solid #d3d9d5;color:var(--mute)}
 .card .links{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px;padding-top:5px;border-top:1px solid #e6e9e5;font-size:10.5px;color:var(--faint)}
-.card .links em{font-style:normal;font:10px var(--sans);letter-spacing:.05em;text-transform:uppercase;margin-right:2px}
+.card .links em{font:10px var(--sans);letter-spacing:.05em;text-transform:uppercase;margin-right:2px}
 .xref{font:10.5px var(--mono);background:#edf1ef;border:1px solid #d5ddd8;border-radius:2px;padding:0 4px;color:var(--accent);cursor:pointer;white-space:nowrap}
 
 /* table */
@@ -357,10 +357,12 @@ const S = {
   view: "doc", tabL: "plan", tabR: "revue", sel: null, revision: null,
   bootstrap: null, items: [], doc: null, review: null, thread: null, hist: null,
   filterKind: "", filterStatus: "", q: "", sort: "id", desc: false,
-  selected: new Set(), cols: null, actors: [], dirty: false, pending: [], schema: null, pres: null, suspects: {}, filterDoc: "", q: ""
+  selected: new Set(), cols: null, actors: [], dirty: false, pending: [], schema: null, pres: null, suspects: {}, filterDoc: ""
 };
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+// Anti-ReDoS : découpe linéaire au lieu de /<[^>]+>/g (backtracking super-linéaire).
+const stripTags = (html) => html.split("<").map((s) => { const gt = s.indexOf(">"); return gt < 0 ? s : s.slice(gt + 1); }).join(" ");
 // Les onglets répondent dès le premier clic, même si le chargement initial
 // (bootstrap, document, schéma) n'est pas terminé : un clic trop tôt ne doit pas
 // être perdu. Sans cela, la vue restait sur le document — cause de l'instabilité
@@ -1483,7 +1485,7 @@ async function initGrid(rows) {
   try {
     const di = {};
     (S.doc && S.doc.sections || []).forEach((s2) => (s2.items || []).forEach((i) => (di[i.id] = i)));
-    (rows || []).forEach((r) => { const d = di[r.id]; if (d && !r.body_md && !r.body) r.body = String(d.body_html || d.body_md || "").replace(/<[^>]+>/g, " ").trim(); });
+    (rows || []).forEach((r) => { const d = di[r.id]; if (d && !r.body_md && !r.body) r.body = stripTags(String(d.body_html || d.body_md || "")).trim(); });
   } catch (e) {}
   const host = document.getElementById("agGridHost");
   if (!host) return;
@@ -2495,7 +2497,7 @@ async function loadDocsEditor() {
         page_break: pEl.querySelector('[data-p="page_break"]').checked,
         sections: g("sections").split("\n").map(l => l.trim()).filter(Boolean).map(l => {
           const [level, label, match] = l.split("|");
-          return { level: parseInt(level) || 1, label: (label || "").trim(), match: (match || "").trim() };
+          return { level: Number.parseInt(level) || 1, label: (label || "").trim(), match: (match || "").trim() };
         })
       });
     });
@@ -2683,7 +2685,7 @@ function openSectionMenu() {
     const name = m.querySelector("#sectName").value.trim();
     if (!name) { toast("Donnez un nom à la section", true); return; }
     const kind = m.querySelector("#sectKind").value || "requirement";
-    const ords = (S.items || []).map((x) => parseInt((((x.attrs || {}).ord) || "0"), 10) || 0);
+    const ords = (S.items || []).map((x) => Number.parseInt((((x.attrs || {}).ord) || "0"), 10) || 0);
     const ord = String((ords.length ? Math.max(...ords) : 0) + 10).padStart(3, "0");
     // SPIKE-72 : doc_view groupe par le CHAMP section de l item (pas un
     // attribut) — POST puis PATCH {section} comme le flux d insertion,

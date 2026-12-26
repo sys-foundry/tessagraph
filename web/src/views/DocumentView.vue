@@ -150,7 +150,7 @@ function cmpFor(id: string): CmpInfo | undefined {
         <input
           v-if="secEditing === sec.name"
           v-model="secDraft"
-          autofocus
+          :ref="(el) => (el as HTMLInputElement | null)?.focus()"
           class="secedit mt-6 w-full border-b border-accent bg-transparent pb-1 text-sm font-semibold uppercase tracking-wide text-ink-soft outline-none"
           @keydown.enter="saveSecEdit"
           @blur="saveSecEdit"

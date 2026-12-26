@@ -124,6 +124,7 @@ const statusClass = computed(() => {
       <span class="card-uid shrink-0 rounded bg-canvas px-1.5 py-0.5 font-mono text-[11px] text-ink-soft">{{ uidOf(item.id) }}</span>
       <span class="shrink-0 text-[10px] uppercase tracking-wide text-ink-soft">{{ item.kind }}</span>
       <input
+        aria-label="Titre de l'élément"
         class="item-title min-w-0 flex-1 bg-transparent font-semibold outline-none"
         :value="item.title"
         :readonly="item.readonly || !!cmp"
@@ -171,9 +172,10 @@ const statusClass = computed(() => {
       </div>
       <editor-content v-if="editor" :editor="editor" class="prose-sm tiptap-body" />
       <!-- Rationale : réaffiché sous le statement, éditable via PENDING. -->
-      <label v-if="!item.readonly" class="mt-2 block border-t border-line pt-2 text-[10px] font-semibold uppercase tracking-wide text-ink-soft">Rationale</label>
+      <label v-if="!item.readonly" :for="'rationale-' + item.id" class="mt-2 block border-t border-line pt-2 text-[10px] font-semibold uppercase tracking-wide text-ink-soft">Rationale</label>
       <textarea
         v-if="!item.readonly"
+        :id="'rationale-' + item.id"
         class="rationale mt-1 min-h-[2.2rem] w-full resize-y rounded border border-line bg-canvas px-2 py-1 text-xs outline-none focus:border-accent"
         placeholder="Justification…"
         :value="rationale"

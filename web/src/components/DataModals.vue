@@ -97,13 +97,13 @@ async function doImport(): Promise<void> {
         <h2 class="text-sm font-semibold">PDF Redline — {{ store.docId }}</h2>
         <button class="redline-close h-6 w-6 rounded text-ink-soft hover:bg-accent-soft" @click="store.redlineOpen = false">×</button>
       </div>
-      <label class="mt-3 block text-xs text-ink-soft">Depuis (baseline)</label>
-      <select v-model="from" class="redline-from mt-1 h-8 w-full rounded border border-line bg-surface px-2 text-sm">
+      <label for="redline-from" class="mt-3 block text-xs text-ink-soft">Depuis (baseline)</label>
+      <select id="redline-from" v-model="from" class="redline-from mt-1 h-8 w-full rounded border border-line bg-surface px-2 text-sm">
         <option v-for="b in baselines" :key="b.name" :value="b.name">{{ b.name }}</option>
         <option value="worktree">worktree (état courant)</option>
       </select>
-      <label class="mt-2 block text-xs text-ink-soft">Vers</label>
-      <select v-model="to" class="redline-to mt-1 h-8 w-full rounded border border-line bg-surface px-2 text-sm">
+      <label for="redline-to" class="mt-2 block text-xs text-ink-soft">Vers</label>
+      <select id="redline-to" v-model="to" class="redline-to mt-1 h-8 w-full rounded border border-line bg-surface px-2 text-sm">
         <option v-for="b in baselines" :key="b.name" :value="b.name">{{ b.name }}</option>
         <option value="worktree">worktree (état courant)</option>
       </select>
@@ -128,11 +128,14 @@ async function doImport(): Promise<void> {
       <input
         type="file"
         accept=".xlsx"
+        id="import-file"
+        aria-label="Fichier Excel à importer"
         class="import-file mt-3 block w-full rounded border border-line bg-canvas px-2 py-2 text-sm"
         @change="onFile"
       />
-      <label class="mt-2 block text-xs text-ink-soft">Nom de table</label>
+      <label for="import-name" class="mt-2 block text-xs text-ink-soft">Nom de table</label>
       <input
+        id="import-name"
         v-model="importName"
         class="import-name mt-1 h-8 w-full rounded border border-line bg-surface px-2 text-sm outline-none focus:border-accent"
         placeholder="ex. risques_fournisseurs"

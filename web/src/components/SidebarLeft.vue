@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref } from "vue";
 import { addWorkspaceNode, allNodeDocs, doctreePaths, loadCompare, moveDocToNode, openDoc, store, switchProject } from "../store";
 import { api, type TraceAnalysis, type BaselineRowDto } from "../api";
 import WorkspaceNode from "./WorkspaceNode.vue";
@@ -16,6 +16,7 @@ const baseOpen = ref(true);
 const addingNode = ref(false);
 const addingParent = ref("");
 const newNodeName = ref("");
+const newNodeInput = ref<HTMLInputElement | null>(null);
 const lastHover = ref("");
 const newName = ref("");
 const trace = ref<TraceAnalysis | null>(null);
@@ -49,6 +50,7 @@ function filterKind(kind: string): void {
 function startNode(parentId: string): void {
   addingParent.value = parentId;
   addingNode.value = true;
+  void nextTick(() => newNodeInput.value?.focus());
 }
 
 async function createNode(): Promise<void> {
@@ -103,6 +105,7 @@ async function addBaseline(): Promise<void> {
     <div class="sidehead shrink-0 border-b border-line px-4 py-3">
       <!-- v0.1.11 — sélecteur de projet + création (mode multi) -->
       <select
+        aria-label="Projet actif"
         class="projectselect mb-1 w-full rounded border border-line bg-surface px-2 py-1 text-[13px] font-semibold"
         :value="(store.projectGuard, store.projectId)"
         @change="switchProject(($event.target as HTMLSelectElement).value)"
@@ -141,7 +144,8 @@ async function addBaseline(): Promise<void> {
         <div v-if="addingNode" class="ml-4 flex items-center gap-1">
           <input
             v-model="newNodeName"
-            autofocus
+            ref="newNodeInput"
+            aria-label="Nom de l'espace"
             class="folder-name h-6 min-w-0 flex-1 rounded border border-line bg-surface px-2 text-xs outline-none focus:border-accent"
             placeholder="nom"
             @keydown.enter="createNode"
@@ -166,7 +170,7 @@ async function addBaseline(): Promise<void> {
             :class="{ 'bg-accent-soft font-medium text-accent': d.id === store.docId }"
             @click="openDoc(d.id)"
           >{{ d.id }} · {{ d.title }}</button>
-          <select class="docmove mr-1 h-5 w-20 shrink-0 rounded border border-line bg-surface text-[10px] text-ink-soft" :title="'Déplacer ' + d.id" @click.stop @change="moveDoc(d.id, $event)">
+          <select class="docmove mr-1 h-5 w-20 shrink-0 rounded border border-line bg-surface text-[10px] text-ink-soft" aria-label="Déplacer le document" :title="'Déplacer ' + d.id" @click.stop @change="moveDoc(d.id, $event)">
             <option value="">→ Non classés</option>
             <option v-for="p in paths" :key="p.id" :value="p.id">→ {{ p.label }}</option>
           </select>

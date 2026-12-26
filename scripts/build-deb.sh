@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 BIN=target/release/tessagraph
-[ -x "$BIN" ] || { echo "binaire release absent : $BIN" >&2; exit 1; }
+[[ -x "$BIN" ]] || { echo "binaire release absent : $BIN" >&2; exit 1; }
 
 DIR="dist/deb/tessagraph_${VERSION}-1_amd64"
 mkdir -p "$DIR/DEBIAN" "$DIR/usr/bin"
