@@ -9,7 +9,10 @@ on:
   schedule:
     - cron: '23 4 * * 2'  # chaque mardi 04:23 UTC
 
-permissions: read-all
+# contents: read au niveau racine (règle Sonar S8234 : read-all rejeté) ;
+# chaque job déclare ses permissions d'écriture propres ci-dessous.
+permissions:
+  contents: read
 
 jobs:
   scorecard:
