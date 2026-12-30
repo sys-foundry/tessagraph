@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { cancelPending, docSynthetic, pendingCount, refreshDoc, saveNow, store, toggleSplit, type ViewName, clipboard, pasteItem } from "../store";
+import { cancelPending, docSynthetic, pendingCount, refreshDoc, saveNow, store, toggleSplit, type ViewName, clipboard, pasteItem, openDoc, openItem } from "../store";
 import { api, type SearchHit } from "../api";
 
 /** Single slim topbar (44 px) — v0.1.5: the permanent sub-bar is
@@ -15,12 +15,7 @@ const title = computed(() => store.boot?.project.name ?? "Tessagraph");
 
 function pickDoc(e: Event): void {
   const id = (e.target as HTMLSelectElement).value;
-  if (id && id !== store.docId) {
-    store.docId = id;
-    store.selectedId = null;
-    store.folio = 0;
-    void refreshDoc();
-  }
+  if (id && id !== store.docId) void openDoc(id);
 }
 
 // ---- + Item ▾ / + Section: creation actually wired -----------------
@@ -58,8 +53,7 @@ async function submitSection(): Promise<void> {
   }
   try {
     const id = await api.createItem({ kind: newKind.value, title: `Section ${name}`, doc: store.docId });
-    const rev = store.items[0]?.revision ?? 1;
-    await api.patch(id, { actor: "local", base_revision: rev, section: name });
+    await api.patch(id, { actor: "local", base_revision: 1, section: name });
     store.status = `Section "${name}" created (${id})`;
     newSection.value = "";
     sectionOpen.value = false;
@@ -76,8 +70,13 @@ const searchOpen = ref(false);
 const searchBox = ref<HTMLElement | null>(null);
 let timer: ReturnType<typeof setTimeout> | undefined;
 
+// Only the answer to the last question is shown.
+let searchRun = 0;
+
 function onSearchInput(): void {
   if (timer) clearTimeout(timer);
+  const run = ++searchRun;
+  const project = store.projectId;
   const needle = q.value.trim();
   if (!needle) {
     hits.value = [];
@@ -85,26 +84,20 @@ function onSearchInput(): void {
     return;
   }
   timer = setTimeout(async () => {
-    try {
-      hits.value = (await api.search(needle)).rows ?? [];
-      searchOpen.value = true;
-    } catch {
-      hits.value = [];
-    }
+    const rows = await api.search(needle).then((r) => r.rows ?? [], () => []);
+    if (run !== searchRun || project !== store.projectId) return;
+    hits.value = rows;
+    searchOpen.value = true;
   }, 200);
 }
 
-function openHit(h: SearchHit): void {
+async function openHit(h: SearchHit): Promise<void> {
+  searchRun++;
   searchOpen.value = false;
   q.value = "";
   hits.value = [];
-  const item = store.items.find((i) => i.id === h.id);
-  if (item && item.doc !== store.docId) {
-    store.docId = item.doc;
-  }
   store.view = "document";
-  store.selectedId = h.id;
-  store.status = `Selection: ${h.id}`;
+  await openItem(h.id);
 }
 
 function onGlobalClick(e: MouseEvent): void {

@@ -1,18 +1,23 @@
 <script setup lang="ts">
-import { computed } from "vue";
-import { store, saveNow, pendingCount } from "../store";
-import { gridRows, gridAfterEdit, type GridRow } from "../grid";
+import { computed, ref, watch } from "vue";
+import { store, saveNow, pendingCount, loadAllBodies } from "../store";
+import { gridRows, gridAfterEdit, type GridEdit, type GridRow } from "../grid";
 
 const props = defineProps<{ side?: "main" | "second" | undefined }>();
+
+const docId = computed(() => (props.side === "second" ? store.split.docId : store.docId));
+
+/** The rows of a table are read-only: the file is their source. */
+const readonly = (cell: { model?: { readonly?: boolean } }): boolean => cell.model?.readonly ?? false;
 
 const columns = [
   { name: "uid", prop: "uid", size: 150, readonly: true },
   { name: "kind", prop: "kind", size: 105, readonly: true },
-  { name: "title", prop: "title", size: 240, readonly: false },
-  { name: "status", prop: "status", size: 90, readonly: false },
-  { name: "statement", prop: "statement", size: 200, readonly: false },
-  { name: "rationale", prop: "rationale", size: 120, readonly: false },
-  { name: "section", prop: "section", size: 90, readonly: false },
+  { name: "title", prop: "title", size: 240, readonly },
+  { name: "status", prop: "status", size: 90, readonly },
+  { name: "statement", prop: "statement", size: 200, readonly },
+  { name: "rationale", prop: "rationale", size: 120, readonly },
+  { name: "section", prop: "section", size: 90, readonly },
 ];
 
 /** v0.1.7 — scope: by default the grid shows only the current document
@@ -22,29 +27,40 @@ const columns = [
  * composite UID from `/api/uidmap`, falling back to `id`.
  * v0.1.9 — logic extracted into the store (`gridRows`/`gridAfterEdit`)
  * so it can be unit-tested (Vitest). */
-const source = computed<GridRow[]>(() => gridRows());
+const source = computed<GridRow[]>(() => {
+  void refusals.value;
+  return gridRows(docId.value);
+});
+/** Counts the refused edits: the rows are drawn again without them. */
+const refusals = ref(0);
+
+// "All items" also shows documents that were never opened.
+watch(
+  () => [store.gridScope, store.items.length, store.projectId],
+  () => {
+    if (store.gridScope !== "all") return;
+    loadAllBodies().catch((err: unknown) => {
+      store.status = `Statements not loaded: ${err instanceof Error ? err.message : String(err)}`;
+    });
+  },
+  { immediate: true },
+);
 
 /** afteredit: detail { val, prop, rowIndex } — local mirror + PENDING
  * (CSV `readonly` rows locked; statement -> body_md, rationale ->
  * attrs, other scalar fields -> pending). Each edit feeds the
  * `Save (N)` counter (Topbar + grid head banner). */
 function onAfterEdit(e: Event): void {
-  const detail = (e as CustomEvent).detail as
-    | { val: string; prop?: string; rowIndex?: number }
-    | undefined;
-  if (!detail) return;
-  gridAfterEdit(detail);
+  const detail = (e as CustomEvent<GridEdit | undefined>).detail;
+  if (detail && !gridAfterEdit(detail, docId.value)) refusals.value++;
 }
 
-function onSelection(e: Event): void {
-  const detail = (e as CustomEvent<{ rows?: Record<number, boolean> }>).detail;
-  const first = detail?.rows ? Number(Object.keys(detail.rows)[0]) : Number.NaN;
-  if (!Number.isNaN(first)) {
-    const item = source.value[first];
-    if (!item) return;
-    if (props.side === "second") store.split.selectedId = item.id;
-    else store.selectedId = item.id;
-  }
+/** The row whose cell takes the focus is the selected item. */
+function onFocus(e: Event): void {
+  const id = (e as CustomEvent<{ model?: { id?: string } } | undefined>).detail?.model?.id;
+  if (!id) return;
+  if (props.side === "second") store.split.selectedId = id;
+  else store.selectedId = id;
 }
 </script>
 
@@ -81,7 +97,7 @@ function onSelection(e: Event): void {
           @click="store.gridScope = 'all'"
         >All items</button>
       </div>
-      <span class="text-ink-soft">{{ store.docId }}</span>
+      <span class="text-ink-soft">{{ docId }}</span>
     </div>
     <div class="gridhost min-h-0 flex-1">
       <revo-grid
@@ -92,7 +108,7 @@ function onSelection(e: Event): void {
         :resize="true"
         :sortable="true"
         @afteredit="onAfterEdit"
-        @selectionChanged="onSelection"
+        @afterfocus="onFocus"
       />
     </div>
   </div>

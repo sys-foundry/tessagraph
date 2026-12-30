@@ -1639,6 +1639,7 @@ fn diagram_svg(app: &App, doc: &str, folio_no: usize) -> Result<String> {
 
 fn list_items(app: &App, raw_query: &str) -> Result<String> {
     let mut q = Query::default();
+    let mut bodies = false;
     for pair in raw_query.split('&').filter(|p| !p.is_empty()) {
         let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
         let v = urldecode(v);
@@ -1651,6 +1652,7 @@ fn list_items(app: &App, raw_query: &str) -> Result<String> {
             "desc" => q.desc = v == "1",
             "limit" => q.limit = v.parse().unwrap_or(200).min(2000),
             "offset" => q.offset = v.parse().unwrap_or(0),
+            "bodies" => bodies = v == "1",
             _ => {}
         }
     }
@@ -1701,6 +1703,9 @@ fn list_items(app: &App, raw_query: &str) -> Result<String> {
                 .collect(),
             // v0.1.0 — tabular provenance exposed to clients (CSV badge).
             readonly: project.items.get(&r.id).map(|i| i.table).unwrap_or(false),
+            body_md: bodies
+                .then(|| project.items.get(&r.id).map(|i| i.body.clone()))
+                .flatten(),
         })
         .collect();
     Ok(serde_json::to_string(&tessagraph_dto::GridItemsDto {
@@ -2124,6 +2129,18 @@ fn patch_item(app: &App, id: &str, patch: &Value) -> Result<String> {
                     json!(before.attrs.get(key).cloned().unwrap_or_default())
                 }
             };
+            // The same value is not a disagreement: two people agree, or a
+            // save whose answer was lost is sent again.
+            let same = match (&current, value) {
+                (Value::String(a), Value::String(b)) if field == "context" => {
+                    a.trim().eq_ignore_ascii_case(b.trim())
+                }
+                (Value::String(a), Value::String(b)) => a.trim() == b.trim(),
+                (a, b) => a == b,
+            };
+            if same {
+                continue;
+            }
             conflicts.push(json!({
                 "field": field,
                 "changed_at_revision": since,

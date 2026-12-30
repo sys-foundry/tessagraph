@@ -1,0 +1,352 @@
+/** What a save keeps, sends and shows: nothing typed is lost, nothing is sent
+ * twice, to another project or on behalf of someone who did not ask. */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { api, routing, type ItemDto } from "../api";
+import { gridAfterEdit, gridRows } from "../grid";
+import {
+  cancelPending,
+  clipboard,
+  doSwitchProject,
+  editField,
+  loadAllBodies,
+  loadCompare,
+  moveItem,
+  openDoc,
+  openItem,
+  openSplitDoc,
+  pushAttr,
+  pushLinks,
+  pushSectionRename,
+  refreshDoc,
+  saveDoctree,
+  saveNow,
+  store,
+} from "../store";
+
+type Patch = Record<string, unknown> & { base_revision: number };
+
+/** A server in memory, with revisions by item and by field. */
+const db = {
+  items: new Map<string, ItemDto & { body_md: string }>(),
+  fieldRevs: new Map<string, number>(),
+  patches: [] as { url: string; id: string; body: Patch }[],
+  /** Called before each answer: to wait, or to fail. */
+  gate: (async () => undefined) as (method: string, url: string) => Promise<Response | undefined>,
+};
+
+function item(id: string, doc: string, extra: Partial<ItemDto> = {}): ItemDto & { body_md: string } {
+  return {
+    id, uid: id, kind: "requirement", title: `title ${id}`, status: "draft", revision: 1, owner: "ana",
+    doc, section: "Scope", context: "", links: [], attrs: {}, body_md: `body ${id}`, ...extra,
+  };
+}
+
+const json = (value: unknown, status = 200): Response => new Response(JSON.stringify(value), { status });
+
+function patch(url: string, id: string, body: Patch): Response {
+  db.patches.push({ url, id, body });
+  const it = db.items.get(id);
+  if (!it) return json({ error: "unknown item" }, 404);
+  const conflicts: unknown[] = [];
+  const applied: string[] = [];
+  const fields: Record<string, unknown> = { ...body, ...Object.fromEntries(Object.entries(body.attrs ?? {}).map(([k, v]) => [`attr:${k}`, v])) };
+  for (const [name, value] of Object.entries(fields)) {
+    if (["actor", "base_revision", "attrs"].includes(name)) continue;
+    const field = name === "body_md" ? "body" : name;
+    const since = db.fieldRevs.get(`${id} ${field}`) ?? 0;
+    if (since > body.base_revision) conflicts.push({ field, changed_at_revision: since });
+    else if (field === "status" && value === "approved") conflicts.push({ field, reason: "transition refused" });
+    else {
+      if (name.startsWith("attr:")) it.attrs = { ...it.attrs, [name.slice(5)]: String(value) };
+      else Object.assign(it, { [name]: value });
+      applied.push(field);
+    }
+  }
+  if (!applied.length && conflicts.length) return json({ error: "conflict", message: "conflict", current: { conflicts } }, 409);
+  it.revision++;
+  for (const f of applied) db.fieldRevs.set(`${id} ${f}`, it.revision);
+  return json({ ok: true, id, revision: it.revision, applied, conflicts });
+}
+
+function answer(url: string, init: RequestInit = {}): Response {
+  const u = new URL(url, "http://x");
+  const path = u.pathname.replace(/^\/api\/p\/[^/]+/, "/api");
+  const last = decodeURIComponent(path.split("/").pop() ?? "");
+  if (init.method === "PATCH") return patch(url, last, JSON.parse(String(init.body)) as Patch);
+  if (path === "/api/projects") return json({ multi_project_mode: true, default_id: "p1", projects: [{ id: "p1", name: "P1" }, { id: "p2", name: "P2" }] });
+  if (path === "/api/bootstrap") return json({ project: { name: "P", key: "P" }, statuses: ["draft", "in_review", "approved"], docs: store.boot?.docs ?? [] });
+  if (path === "/api/items") {
+    const all = [...db.items.values()].map((i) => ({ ...i, body_md: u.searchParams.get("bodies") ? i.body_md : undefined }));
+    return json({ total: all.length, items: all });
+  }
+  if (path === "/api/item" && init.method === "POST") return json({ id: "NEW-1" });
+  if (path.startsWith("/api/item/")) return json(db.items.get(last));
+  if (path.endsWith("/redline")) return json({ added: [], removed: [], changed: [], counts: {} });
+  if (path.startsWith("/api/doc/")) {
+    const items = [...db.items.values()].filter((i) => i.doc === last);
+    const names = [...new Set(items.map((i) => i.section))];
+    return json({ doc: { id: last, title: last }, sections: names.map((name) => ({ name, items: items.filter((i) => i.section === name) })) });
+  }
+  return json({});
+}
+
+const card = (id: string): ItemDto | undefined => store.doc?.sections.flatMap((s) => s.items).find((i) => i.id === id);
+
+beforeEach(async () => {
+  cancelPending();
+  db.items = new Map([item("A1", "SRS"), item("A2", "SRS"), item("T1", "STP")].map((i) => [i.id, i]));
+  db.fieldRevs.clear();
+  db.patches = [];
+  db.gate = async () => undefined;
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
+    const early = await db.gate(init.method ?? "GET", url);
+    return early ?? answer(url, init);
+  });
+  routing.projectId = "p1";
+  store.projectId = "p1";
+  store.boot = {
+    statuses: ["draft", "in_review", "approved"],
+    docs: [{ id: "SRS", title: "S", kinds: ["requirement"] }, { id: "STP", title: "T", kinds: ["testcase"] }],
+  } as never;
+  store.bodies = {};
+  store.compare = null;
+  store.split.open = false;
+  store.split.doc = null;
+  store.gridScope = "doc";
+  await openDoc("SRS");
+});
+
+describe("saving", () => {
+  it("keeps what is typed while the save is under way", async () => {
+    editField("A1", "title", "first");
+    pushLinks("A1", "relates_to", "A2");
+    pushAttr("A1", { rationale: "one" });
+    db.gate = async (method) => {
+      if (method !== "PATCH") return undefined;
+      db.gate = async () => undefined;
+      editField("A1", "title", "second");
+      pushLinks("A1", "relates_to", "T1");
+      pushAttr("A1", { rationale: "two", note: "n" });
+      return undefined;
+    };
+    expect(await saveNow()).toBe(false);
+    expect(store.pending).toMatchObject([{ id: "A1", field: "title", value: "second", baseRevision: 2 }]);
+    expect(store.pendingLinks[0]?.links).toHaveLength(2);
+    expect(store.pendingAttrs[0]).toMatchObject({ attrs: { rationale: "two", note: "n" }, baseRevision: 2 });
+    expect(card("A1")?.title).toBe("second");
+    expect(await saveNow()).toBe(true);
+    expect(db.items.get("A1")).toMatchObject({ title: "second", attrs: { rationale: "two", note: "n" } });
+    expect(db.items.get("A1")?.links).toHaveLength(2);
+  });
+
+  it("keeps the refused fields of a save accepted in part, with the reason", async () => {
+    editField("A1", "title", "taken");
+    editField("A1", "status", "approved");
+    expect(await saveNow()).toBe(false);
+    expect(db.items.get("A1")).toMatchObject({ title: "taken", status: "draft" });
+    expect(store.pending).toMatchObject([{ field: "status", value: "approved", refused: "transition refused" }]);
+    expect(store.status).toContain("A1 status: transition refused");
+    // Another choice is a new edit, on what the author now sees.
+    editField("A1", "status", "in_review");
+    expect(await saveNow()).toBe(true);
+    expect(db.items.get("A1")?.status).toBe("in_review");
+  });
+
+  it("does not overwrite someone else's change without a word", async () => {
+    editField("A1", "title", "mine");
+    Object.assign(db.items.get("A1")!, { title: "theirs", revision: 4 });
+    db.fieldRevs.set("A1 title", 4);
+    await refreshDoc();
+    // Still shown, still based on the revision that was in front of them.
+    expect(card("A1")?.title).toBe("mine");
+    editField("A1", "title", "mine too");
+    expect(await saveNow()).toBe(false);
+    expect(db.items.get("A1")?.title).toBe("theirs");
+    expect(store.status).toContain("revision 4");
+    cancelPending();
+    expect(card("A1")?.title).toBe("theirs");
+  });
+
+  it("retires each saved item, whatever happens to the next ones", async () => {
+    editField("A1", "title", "a");
+    editField("A2", "title", "b");
+    let calls = 0;
+    db.gate = async (method) => {
+      if (method === "PATCH" && ++calls === 2) throw new TypeError("network down");
+      return undefined;
+    };
+    expect(await saveNow()).toBe(false);
+    expect(store.pending.map((e) => e.id)).toEqual(["A2"]);
+    expect(store.status).toContain("network down");
+    db.gate = async () => undefined;
+    expect(await saveNow()).toBe(true);
+    expect(db.patches.map((p) => p.id)).toEqual(["A1", "A2"]);
+  });
+
+  it("never sends a write twice when the answer is late", async () => {
+    vi.useFakeTimers();
+    try {
+      let sent = 0;
+      vi.stubGlobal("fetch", (_url: string, init: RequestInit) => {
+        sent++;
+        return new Promise((_ok, fail) => {
+          init.signal?.addEventListener("abort", () => fail(new DOMException("late", "AbortError")));
+        });
+      });
+      const done = api.addComment({ item: "A1" }).catch((e: Error) => e.name);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(await done).toBe("AbortError");
+      expect(sent).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops at the first item when the edits are discarded for another project", async () => {
+    pushLinks("A1", "relates_to", "T1");
+    pushLinks("A2", "relates_to", "T1");
+    clipboard.value = { id: "A1" };
+    let release = (): void => undefined;
+    db.gate = (method) =>
+      method === "PATCH" ? new Promise((ok) => (release = () => ok(undefined))) : Promise.resolve(undefined);
+    const saving = saveNow();
+    await vi.waitFor(() => expect(store.saving).toBe(true));
+    await new Promise((ok) => setTimeout(ok));
+    const switching = doSwitchProject("p2");
+    release();
+    await Promise.all([saving, switching]);
+    expect(db.patches.map((p) => p.url)).toEqual(["/api/p/p1/item/A1"]);
+    expect(routing.projectId).toBe("p2");
+    expect(clipboard.value).toBeNull();
+  });
+});
+
+describe("local values", () => {
+  it("cancelling shows the committed values again, for good", async () => {
+    pushLinks("A1", "relates_to", "A2");
+    editField("A1", "body_md", "typed");
+    pushAttr("A1", { rationale: "r" });
+    cancelPending();
+    expect(card("A1")).toMatchObject({ links: [], attrs: {}, body_md: "body A1" });
+    expect(store.bodies.A1).toBe("body A1");
+    pushLinks("A1", "relates_to", "T1");
+    expect(store.pendingLinks[0]?.links).toEqual([{ rel: "relates_to", to: "T1" }]);
+  });
+
+  it("typing the former value back leaves nothing to save", () => {
+    editField("A1", "title", "Edited");
+    editField("A1", "title", "title A1");
+    expect(store.pending).toHaveLength(0);
+  });
+
+  it("waiting edits survive a visit to another document", async () => {
+    editField("A1", "title", "waiting");
+    editField("A1", "body_md", "typed");
+    await openDoc("STP");
+    await openDoc("SRS");
+    expect(card("A1")).toMatchObject({ title: "waiting", body_md: "typed" });
+    expect(store.bodies.A1).toBe("typed");
+    cancelPending();
+    expect(card("A1")).toMatchObject({ title: "title A1", body_md: "body A1" });
+  });
+
+  it("the rows of a table are never queued", async () => {
+    db.items.set("R1", item("R1", "SRS", { readonly: true }));
+    await refreshDoc();
+    expect(editField("R1", "title", "x")).toBe(false);
+    pushAttr("R1", { ord: "1" });
+    pushLinks("R1", "relates_to", "A1");
+    expect([store.pending, store.pendingAttrs, store.pendingLinks]).toEqual([[], [], []]);
+  });
+
+  it("a moved card keeps its place among the ones without a number", async () => {
+    db.items.set("A3", item("A3", "SRS"));
+    await refreshDoc();
+    moveItem("A3", -1);
+    const order = (): string[] => store.doc!.sections[0]!.items.map((i) => i.id);
+    expect(order()).toEqual(["A1", "A3", "A2"]);
+    expect(store.pendingAttrs.map((p) => [p.id, p.attrs.ord])).toEqual([["A1", "1"], ["A3", "2"], ["A2", "3"]]);
+    await refreshDoc();
+    expect(order()).toEqual(["A1", "A3", "A2"]);
+  });
+});
+
+describe("two panels, several documents", () => {
+  it("shows the last document asked for, not the last one received", async () => {
+    let release = (): void => undefined;
+    db.gate = (_m, url) =>
+      url.endsWith("/doc/STP") ? new Promise((ok) => (release = () => ok(undefined))) : Promise.resolve(undefined);
+    const slow = openDoc("STP");
+    await openDoc("SRS");
+    release();
+    await slow;
+    expect([store.docId, store.doc?.id]).toEqual(["SRS", "SRS"]);
+  });
+
+  it("the second panel has its own statements, rows and sections", async () => {
+    store.split.open = true;
+    await openSplitDoc("STP");
+    expect(store.bodies.T1).toBe("body T1");
+    expect(gridRows("STP").map((r) => r.id)).toEqual(["T1"]);
+    pushSectionRename("Scope", "Purpose", "SRS");
+    expect(store.pending.map((e) => e.id)).toEqual(["A1", "A2"]);
+  });
+
+  it("opens the document that holds the item, by name or by kind", async () => {
+    db.items.set("TC1", item("TC1", "", { kind: "testcase" }));
+    await refreshDoc();
+    await openItem("TC1");
+    expect([store.docId, store.doc?.id, store.selectedId]).toEqual(["STP", "STP", "TC1"]);
+  });
+
+  it("a comparison names its document", async () => {
+    await loadCompare("rev-a");
+    expect(store.compare?.docId).toBe("SRS");
+    await openDoc("STP");
+    expect(store.compare).toBeNull();
+  });
+});
+
+describe("grid", () => {
+  it("queues each value of a pasted range, found by id", () => {
+    const taken = gridAfterEdit({
+      data: { 0: { title: "two" }, 1: { title: "one", section: "New" } },
+      models: { 0: { id: "A2" }, 1: { id: "A1" } },
+    });
+    expect(taken).toBe(true);
+    expect(store.pending.map((e) => [e.id, e.field, e.value])).toEqual([
+      ["A2", "title", "two"], ["A1", "title", "one"], ["A1", "section", "New"],
+    ]);
+  });
+
+  it("refuses an unknown status and a statement that is not there yet", async () => {
+    expect(gridAfterEdit({ val: "nope", prop: "status", rowIndex: 0 })).toBe(false);
+    store.gridScope = "all";
+    const edit = { val: "x", prop: "statement", rowIndex: 0, model: { id: "T1" } };
+    expect(gridAfterEdit(edit)).toBe(false);
+    await loadAllBodies();
+    expect(gridRows().find((r) => r.id === "T1")?.statement).toBe("body T1");
+    expect(gridAfterEdit(edit)).toBe(true);
+  });
+
+  it("follows the membership of the document, whatever the case", async () => {
+    db.items.set("B1", item("B1", "srs"));
+    db.items.set("B2", item("B2", ""));
+    await refreshDoc();
+    expect(gridRows().map((r) => r.id)).toEqual(["A1", "A2", "B1", "B2"]);
+  });
+});
+
+it("a refused filing is said, and the tree stays", async () => {
+  store.doctree = { nodes: [{ id: "w", name: "W", docs: [], children: [] }] };
+  db.gate = async (_m, url) => (url.endsWith("/doctree") ? json({ error: "disk full" }, 500) : undefined);
+  expect(await saveDoctree()).toBe(false);
+  expect(store.status).toContain("disk full");
+  expect(store.doctree.nodes).toHaveLength(1);
+});
+
+it("every export of a project names it", () => {
+  for (const url of [api.diagramPdfUrl("SRS", "a4"), api.redlineUrl("SRS", "a", "b"), api.diagramSvgUrl("SRS", 2)]) {
+    expect(url).toMatch(/^\/api\/p\/p1\/doc\/SRS\//);
+  }
+});

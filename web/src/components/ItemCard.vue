@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { store, pushEdit, applyLocal, pushAttr, moveItem, uidOf, type CmpInfo, trashItem, copyItem } from "../store";
-import { useEditor, EditorContent } from "@tiptap/vue-3";
+import { store, editField, pushAttr, moveItem, uidOf, type CmpInfo, trashItem, copyItem } from "../store";
+import { useEditor, EditorContent, type Editor } from "@tiptap/vue-3";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
 import { TableKit } from "@tiptap/extension-table";
@@ -13,7 +13,12 @@ const props = defineProps<{
   /** v0.1.7 — diff state (inline compare mode): added | removed |
    * changed (badges + word-by-word segments). Absent = normal editing. */
   cmp?: CmpInfo | undefined;
+  /** The card shows a past state: nothing in it can be edited. */
+  locked?: boolean | undefined;
 }>();
+
+/** Rows of a table and past states are read, not edited. */
+const readonly = computed(() => !!props.item.readonly || !!props.locked);
 
 const isSelected = computed(
   () => props.item.id === (props.side === "second" ? store.split.selectedId : store.selectedId),
@@ -26,8 +31,7 @@ function select(): void {
 const rationale = computed({
   get: () => props.item.attrs?.rationale ?? "",
   set: (v: string) => {
-    if (props.item.readonly) return;
-    pushAttr(props.item.id, { rationale: v });
+    if (!readonly.value) pushAttr(props.item.id, { rationale: v });
   },
 });
 
@@ -54,9 +58,14 @@ function cleanPaste(html: string): string {
   return doc.body.textContent ?? "";
 }
 
+/** The statement is Markdown on both sides: read as such, saved as such. */
+const markdown = (ed: Editor): string => ed.getMarkdown();
+
 const editor = useEditor({
   extensions: [StarterKit, Markdown, ...(TableKit ? [TableKit] : [])],
   content: props.item.body_md ?? "",
+  contentType: "markdown",
+  editable: !readonly.value,
   editorProps: {
     transformPastedHTML: cleanPaste,
   },
@@ -70,33 +79,24 @@ const editor = useEditor({
   onSelectionUpdate({ editor: ed }) {
     hasSel.value = !ed.state.selection.empty;
   },
-  onUpdate({ editor }) {
-    if (!editor || suppress) return;
-    const mdStore = (editor as unknown as {
-      storage?: { markdown?: { getMarkdown?: () => string } };
-      getMarkdown?: () => string;
-    });
-    const mdStore2 = mdStore.storage?.markdown;
-    const md = mdStore2?.getMarkdown
-      ? mdStore2.getMarkdown()
-      : mdStore.getMarkdown
-        ? mdStore.getMarkdown()
-        : editor.getText();
-    pushEdit(props.item.id, "body_md", md, props.item.revision);
+  onUpdate({ editor: ed }) {
+    if (!suppress && !readonly.value) editField(props.item.id, "body_md", markdown(ed as Editor));
   },
 });
 
-// Reload after Ctrl+S / import — never while editing, and without
-// stacking a phantom edit (the content comes from the server).
+watch(readonly, (locked) => editor.value?.setEditable(!locked, false));
+
+// The statement changed elsewhere: other panel, grid, cancelled edit, save.
+// What is being typed here is already the current value, up to the blanks
+// that the server trims, and is left alone.
 watch(
   () => props.item.body_md,
   (v) => {
     const ed = editor.value;
-    if (ed && v !== undefined && !ed.isFocused) {
-      suppress = true;
-      ed.commands.setContent(v);
-      suppress = false;
-    }
+    if (!ed || v === undefined || markdown(ed).trim() === v.trim()) return;
+    suppress = true;
+    ed.commands.setContent(v, { contentType: "markdown", emitUpdate: false });
+    suppress = false;
   },
 );
 
@@ -132,15 +132,15 @@ const statusClass = computed(() => {
         aria-label="Item title"
         class="item-title min-w-0 flex-1 bg-transparent font-semibold outline-none"
         :value="item.title"
-        :readonly="item.readonly || !!cmp"
-        @change="(e) => { const v = (e.target as HTMLInputElement).value; applyLocal(item.id, 'title', v); pushEdit(item.id, 'title', v, item.revision); }"
+        :readonly="readonly || !!cmp"
+        @input="editField(item.id, 'title', ($event.target as HTMLInputElement).value)"
         @click.stop
       />
-      <span class="ordtools shrink-0 gap-1">
-        <button class="h-6 w-6 rounded text-ink-soft hover:bg-accent-soft" title="Monter" @click.stop="moveItem(item.id, -1)">↑</button>
-        <button class="h-6 w-6 rounded text-ink-soft hover:bg-accent-soft" title="Descendre" @click.stop="moveItem(item.id, 1)">↓</button>
+      <span v-if="!locked && !cmp" class="ordtools shrink-0 gap-1">
+        <button v-if="!item.readonly" class="h-6 w-6 rounded text-ink-soft hover:bg-accent-soft" title="Move up" @click.stop="moveItem(item.id, -1)">↑</button>
+        <button v-if="!item.readonly" class="h-6 w-6 rounded text-ink-soft hover:bg-accent-soft" title="Move down" @click.stop="moveItem(item.id, 1)">↓</button>
         <button class="h-6 w-6 rounded text-ink-soft hover:bg-accent-soft" title="Copy item (Paste duplicates it)" @click.stop="copyItem(item.id)">⧉</button>
-        <button class="h-6 w-6 rounded text-ink-soft hover:bg-accent-soft" title="Move to trash (restorable)" @click.stop="trashConfirm(item.id)">🗑</button>
+        <button v-if="!item.readonly" class="h-6 w-6 rounded text-ink-soft hover:bg-accent-soft" title="Move to trash (restorable)" @click.stop="trashConfirm(item.id)">🗑</button>
       </span>
       <span class="ml-auto flex shrink-0 items-center gap-1">
         <span class="pill-rev rounded bg-canvas px-1.5 py-0.5 text-[10px] text-ink-soft">Rev. {{ item.revision }}</span>
@@ -168,25 +168,25 @@ const statusClass = computed(() => {
       <!-- BubbleMenu Oxynote-style: floating tools on selection, actually
            wired to editor.chain().focus()...run(). -->
       <div
-        v-if="editor && active && hasSel && !item.readonly"
+        v-if="editor && active && hasSel && !readonly"
         class="bubblemenu flex gap-1 rounded border border-line bg-surface px-2 py-1 shadow-lg"
       >
-        <button class="h-6 w-7 rounded text-xs font-bold hover:bg-accent-soft" title="Gras" @click="editor.chain().focus().toggleBold().run()">B</button>
-        <button class="h-6 w-7 rounded text-xs italic hover:bg-accent-soft" title="Italique" @click="editor.chain().focus().toggleItalic().run()">I</button>
-        <button class="h-6 w-7 rounded text-xs hover:bg-accent-soft" title="Titre" @click="editor.chain().focus().toggleHeading({ level: 2 }).run()">H2</button>
-        <button class="h-6 w-7 rounded text-xs hover:bg-accent-soft" title="Liste" @click="editor.chain().focus().toggleBulletList().run()">•—</button>
-        <button class="h-6 w-7 rounded text-xs hover:bg-accent-soft" title="Tableau" @click="editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()">▦</button>
+        <button class="h-6 w-7 rounded text-xs font-bold hover:bg-accent-soft" title="Bold" @click="editor.chain().focus().toggleBold().run()">B</button>
+        <button class="h-6 w-7 rounded text-xs italic hover:bg-accent-soft" title="Italic" @click="editor.chain().focus().toggleItalic().run()">I</button>
+        <button class="h-6 w-7 rounded text-xs hover:bg-accent-soft" title="Heading" @click="editor.chain().focus().toggleHeading({ level: 2 }).run()">H2</button>
+        <button class="h-6 w-7 rounded text-xs hover:bg-accent-soft" title="List" @click="editor.chain().focus().toggleBulletList().run()">•—</button>
+        <button class="h-6 w-7 rounded text-xs hover:bg-accent-soft" title="Table" @click="editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()">▦</button>
       </div>
       <editor-content v-if="editor" :editor="editor" class="prose-sm tiptap-body" />
       <!-- Rationale: shown again under the statement, editable via PENDING. -->
-      <label v-if="!item.readonly" :for="'rationale-' + item.id" class="mt-2 block border-t border-line pt-2 text-[10px] font-semibold uppercase tracking-wide text-ink-soft">Rationale</label>
+      <label v-if="!readonly" :for="'rationale-' + item.id" class="mt-2 block border-t border-line pt-2 text-[10px] font-semibold uppercase tracking-wide text-ink-soft">Rationale</label>
       <textarea
-        v-if="!item.readonly"
+        v-if="!readonly"
         :id="'rationale-' + item.id"
         class="rationale mt-1 min-h-[2.2rem] w-full resize-y rounded border border-line bg-canvas px-2 py-1 text-xs outline-none focus:border-accent"
-        placeholder="Justification…"
+        placeholder="Why this item…"
         :value="rationale"
-        @change="onRationale"
+        @input="onRationale"
         @click.stop
       />
       <p v-else-if="rationale" class="mt-2 border-t border-line pt-2 text-xs text-ink-soft">{{ rationale }}</p>

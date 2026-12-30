@@ -55,6 +55,10 @@ pub struct Project {
     pub items: BTreeMap<String, WorkItem>,
 }
 
+/// What git leaves out of a new project: what is built, and the index, which
+/// also holds the comments and the approvals of this machine.
+const GITIGNORE: &str = "target/\nout/\n.tessagraph/build/\n.tessagraph/index.sqlite*\n";
+
 impl Project {
     pub fn config_path(root: &Path) -> PathBuf {
         config_dir(root).join("config.yaml")
@@ -142,7 +146,7 @@ impl Project {
         install_templates(&root)?;
 
         if !root.join(".gitignore").exists() {
-            write_atomic(&root.join(".gitignore"), b"target/\nout/\n.tessagraph/build/\n")?;
+            write_atomic(&root.join(".gitignore"), GITIGNORE.as_bytes())?;
         }
 
         Project::load(&root)

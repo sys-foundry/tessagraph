@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { store, refreshDoc, refreshSplit, type ViewName } from "../store";
+import { store, openDoc, openSplitDoc, type ViewName } from "../store";
 
 /** Mini header of a panel (main or split-secondary):
  * document selector + view selector + close button (secondary). */
@@ -16,17 +16,9 @@ function onDoc(e: Event): void {
   const id = (e.target as HTMLSelectElement).value;
   if (!id) return;
   if (props.side === "main") {
-    if (id === store.docId) return;
-    store.docId = id;
-    store.selectedId = null;
-    store.folio = 0;
-    void refreshDoc();
-  } else {
-    if (id === store.split.docId) return;
-    store.split.docId = id;
-    store.split.selectedId = null;
-    store.split.folio = 0;
-    void refreshSplit();
+    if (id !== store.docId) void openDoc(id);
+  } else if (id !== store.split.docId) {
+    void openSplitDoc(id);
   }
 }
 

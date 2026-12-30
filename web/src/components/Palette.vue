@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick } from "vue";
-import { store, saveNow, toggleSplit, refreshDoc } from "../store";
+import { store, saveNow, toggleSplit, openDoc, openItem } from "../store";
 import { api, type SearchHit } from "../api";
 
 /** Command palette (Ctrl+K): global actions, documents,
@@ -23,12 +23,7 @@ const cmds = computed<Cmd[]>(() => {
   for (const d of store.boot?.docs ?? []) {
     out.push({
       label: `Open ${d.id} — ${d.title}`,
-      run: () => {
-        store.docId = d.id;
-        store.selectedId = null;
-        store.folio = 0;
-        void refreshDoc();
-      },
+      run: () => void openDoc(d.id),
     });
   }
   return out;
@@ -40,9 +35,13 @@ const filtered = computed<Cmd[]>(() => {
   return cmds.value.filter((c) => c.label.toLowerCase().includes(needle));
 });
 
+// Only the answer to the last question is shown.
+let searchRun = 0;
+
 watch(
   () => store.searchOpen,
   async (open) => {
+    searchRun++;
     if (!open) return;
     q.value = "";
     hits.value = [];
@@ -52,12 +51,15 @@ watch(
 );
 
 async function onInput(): Promise<void> {
+  const run = ++searchRun;
+  const project = store.projectId;
   const needle = q.value.trim();
   if (!needle) {
     hits.value = [];
     return;
   }
-  hits.value = (await api.search(needle).catch(() => ({ rows: [] }))).rows;
+  const rows = (await api.search(needle).catch(() => ({ rows: [] }))).rows;
+  if (run === searchRun && project === store.projectId) hits.value = rows;
 }
 
 function run(c: Cmd): void {
@@ -67,8 +69,7 @@ function run(c: Cmd): void {
 
 function openHit(h: SearchHit): void {
   close();
-  store.selectedId = h.id;
-  store.status = `Selected: ${h.id}`;
+  void openItem(h.id);
 }
 
 function runFirst(): void {

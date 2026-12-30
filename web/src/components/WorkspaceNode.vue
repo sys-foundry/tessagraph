@@ -36,10 +36,18 @@ async function createChild(): Promise<void> {
   newName.value = "";
   if (!name) return;
   await addWorkspaceNode(props.node.id, name);
-  open.value = true;
+}
+
+/** Files the document elsewhere; the list shows its place again if the
+ * server refuses. */
+async function moveDoc(docId: string, ev: Event): Promise<void> {
+  const select = ev.target as HTMLSelectElement;
+  if (!(await moveDocToNode(docId, select.value))) select.value = props.node.id;
 }
 
 function startCreate(): void {
+  // The name is typed inside the workspace: it has to be open.
+  open.value = true;
   creating.value = true;
   void nextTick(() => newNameInput.value?.focus());
 }
@@ -64,7 +72,7 @@ async function remove(): Promise<void> {
       <button
         v-show="hover"
         class="wsadd mr-0.5 h-4 w-4 shrink-0 rounded text-[11px] leading-none text-accent hover:bg-accent-soft"
-        title="Ajouter un sous-espace ici"
+        title="Add a sub-workspace here"
         @click.stop="startCreate"
       >+</button>
       <button
@@ -85,13 +93,14 @@ async function remove(): Promise<void> {
           class="docmove mr-1 h-5 w-20 shrink-0 rounded border border-line bg-surface text-[10px] text-ink-soft"
           :title="'Move ' + d"
           @click.stop
-          @change="moveDocToNode(d, ($event.target as HTMLSelectElement).value)"
+          :value="node.id"
+          @change="moveDoc(d, $event)"
         >
           <option value="">→ Unclassified</option>
           <option v-for="p in paths" :key="p.id" :value="p.id">→ {{ p.label }}</option>
         </select>
       </div>
-      <p v-if="node.docs.length === 0" class="py-0.5 text-[11px] text-ink-soft" :style="{ paddingLeft: `calc(${padDocs} + 28px)` }">vide</p>
+      <p v-if="node.docs.length === 0" class="py-0.5 text-[11px] text-ink-soft" :style="{ paddingLeft: `calc(${padDocs} + 28px)` }">empty</p>
       <div v-if="creating" class="flex items-center gap-1" :style="{ paddingLeft: padDocs }">
         <input
           v-model="newName"

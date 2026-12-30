@@ -38,8 +38,10 @@ async function download(): Promise<void> {
   }
   busy.value = true;
   err.value = "";
+  // Another document may be opened while the PDF is made.
+  const docId = store.docId;
   try {
-    const res = await fetch(api.redlineUrl(store.docId, from.value, to.value));
+    const res = await fetch(api.redlineUrl(docId, from.value, to.value));
     if (!res.ok) {
       const j = (await res.json().catch(() => null)) as { error?: string } | null;
       throw new Error(j?.error ?? `HTTP ${res.status}`);
@@ -48,7 +50,7 @@ async function download(): Promise<void> {
     if ((await blob.slice(0, 5).text()) !== "%PDF-") throw new Error("response is not a PDF");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `${store.docId}-redline.pdf`;
+    a.download = `${docId}-redline.pdf`;
     a.click();
     URL.revokeObjectURL(a.href);
     store.status = "Redline PDF downloaded";
@@ -84,7 +86,7 @@ async function doImport(): Promise<void> {
     importFile.value = null;
     importName.value = "";
   } catch (err) {
-    store.status = `Import impossible : ${err instanceof Error ? err.message : String(err)}`;
+    store.status = `Import failed: ${err instanceof Error ? err.message : String(err)}`;
   }
 }
 </script>
@@ -97,12 +99,12 @@ async function doImport(): Promise<void> {
         <h2 class="text-sm font-semibold">PDF Redline — {{ store.docId }}</h2>
         <button class="redline-close h-6 w-6 rounded text-ink-soft hover:bg-accent-soft" @click="store.redlineOpen = false">×</button>
       </div>
-      <label for="redline-from" class="mt-3 block text-xs text-ink-soft">Depuis (baseline)</label>
+      <label for="redline-from" class="mt-3 block text-xs text-ink-soft">From (baseline)</label>
       <select id="redline-from" v-model="from" class="redline-from mt-1 h-8 w-full rounded border border-line bg-surface px-2 text-sm">
         <option v-for="b in baselines" :key="b.name" :value="b.name">{{ b.name }}</option>
         <option value="worktree">worktree (current state)</option>
       </select>
-      <label for="redline-to" class="mt-2 block text-xs text-ink-soft">Vers</label>
+      <label for="redline-to" class="mt-2 block text-xs text-ink-soft">To</label>
       <select id="redline-to" v-model="to" class="redline-to mt-1 h-8 w-full rounded border border-line bg-surface px-2 text-sm">
         <option v-for="b in baselines" :key="b.name" :value="b.name">{{ b.name }}</option>
         <option value="worktree">worktree (current state)</option>
@@ -133,12 +135,12 @@ async function doImport(): Promise<void> {
         class="import-file mt-3 block w-full rounded border border-line bg-canvas px-2 py-2 text-sm"
         @change="onFile"
       />
-      <label for="import-name" class="mt-2 block text-xs text-ink-soft">Nom de table</label>
+      <label for="import-name" class="mt-2 block text-xs text-ink-soft">Table name</label>
       <input
         id="import-name"
         v-model="importName"
         class="import-name mt-1 h-8 w-full rounded border border-line bg-surface px-2 text-sm outline-none focus:border-accent"
-        placeholder="ex. risques_fournisseurs"
+        placeholder="e.g. supplier_risks"
       />
       <button class="import-submit mt-4 w-full rounded bg-accent px-3 py-2 text-sm text-white" @click="doImport">Import</button>
       <p class="mt-2 text-xs text-ink-soft">Imported items appear immediately, without a page reload.</p>

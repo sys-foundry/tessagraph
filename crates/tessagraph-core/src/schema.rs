@@ -48,10 +48,10 @@ impl AttrType {
     }
     pub fn label(&self) -> &'static str {
         match self {
-            AttrType::Text => "Texte",
-            AttrType::LongText => "Texte long",
-            AttrType::Number => "Nombre",
-            AttrType::Bool => "Oui / non",
+            AttrType::Text => "Text",
+            AttrType::LongText => "Long text",
+            AttrType::Number => "Number",
+            AttrType::Bool => "Yes / no",
             AttrType::Date => "Date",
             AttrType::Enum => "Closed list",
             AttrType::Ref => "Reference to an item",

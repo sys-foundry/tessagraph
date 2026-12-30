@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
-import { store, doSwitchProject, saveNow, cancelPending } from "../store";
+import { store, doSwitchProject, loadProjects, saveNow, switchProject } from "../store";
 import { api } from "../api";
 
 const newName = ref("");
@@ -28,12 +28,15 @@ function syncId(): void {
 }
 
 async function submitProject(): Promise<void> {
+  // The fields stay editable during the request: these are the ones sent.
+  const id = newId.value;
   creating.value = true;
   createErr.value = "";
   try {
-    await api.createProject(newId.value, newName.value.trim());
+    await api.createProject(id, newName.value.trim());
+    await loadProjects();
     store.projectModalOpen = false;
-    await doSwitchProject(newId.value);
+    switchProject(id);
   } catch (err) {
     createErr.value = err instanceof Error ? err.message : String(err);
   } finally {
@@ -41,19 +44,23 @@ async function submitProject(): Promise<void> {
   }
 }
 
+/** Why "Save and switch" could not save. */
+const notSaved = ref("");
+
 type Choice = "save" | "discard" | "stay";
-function guard(choice: Choice): void {
+async function guard(choice: Choice): Promise<void> {
   const target = store.projectGuard?.target ?? "";
+  notSaved.value = "";
   if (choice === "stay") {
     store.projectGuard = null;
     return;
   }
-  if (choice === "save") {
-    void saveNow().then(() => doSwitchProject(target));
+  // Edits that could not be saved keep the project, and the question, open.
+  if (choice === "save" && !(await saveNow())) {
+    notSaved.value = store.status;
     return;
   }
-  cancelPending();
-  void doSwitchProject(target);
+  if (store.projectGuard?.target === target) await doSwitchProject(target);
 }
 </script>
 
@@ -75,9 +82,9 @@ function guard(choice: Choice): void {
       />
       <input
         v-model="newId"
-        aria-label="Identifiant (slug)"
+        aria-label="Identifier (slug)"
         class="projid mb-2 w-full rounded border border-line bg-canvas px-2 py-1 font-mono text-xs"
-        placeholder="identifiant (slug)"
+        placeholder="identifier (slug)"
       />
       <p v-if="createErr" class="projerr mb-2 text-xs text-red-500">{{ createErr }}</p>
       <div class="flex justify-end gap-2">
@@ -95,6 +102,7 @@ function guard(choice: Choice): void {
     <div class="w-96 rounded-lg border border-line bg-surface p-4 shadow-xl">
       <h3 class="mb-2 text-sm font-semibold">Unsaved changes</h3>
       <p class="mb-3 text-xs text-ink-soft">Switching projects now would discard your edits. What do you want to do?</p>
+      <p v-if="notSaved" class="guard-status mb-3 text-xs text-warn">{{ notSaved }}</p>
       <div class="flex flex-wrap justify-end gap-2">
         <button class="guard-save rounded bg-accent px-2 py-1 text-xs text-white" @click="guard('save')">Save and switch</button>
         <button class="guard-discard rounded border border-line px-2 py-1 text-xs" @click="guard('discard')">Discard changes</button>

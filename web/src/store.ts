@@ -6,8 +6,8 @@
  * v0.1.6 — shared cache `bodies` (real grid bodies), `uidmap`
  * (composite UIDs), `doctree` (Oxynote-style tree), section renaming.
  */
-import { ref, reactive, computed } from "vue";
-import { api, routing, type PendingEdit, type ItemDto, type DocView, type BootstrapDto, type LinkDto, type LinkRelDto, type CompareDto, type CompareField, type CompareSegment } from "./api";
+import { ref, reactive, computed, toRaw } from "vue";
+import { api, routing, HttpError, type PatchConflictDto, type PendingEdit, type ItemDto, type DocView, type BootstrapDto, type LinkDto, type LinkRelDto, type CompareDto, type CompareField, type CompareSegment, type ProjectsDto } from "./api";
 
 /** v0.1.8 — last opened document, restored at boot: an F5 (typical
  * after filing a document) no longer switches the current document. */
@@ -31,19 +31,21 @@ export interface PendingLink {
   id: string;
   links: LinkDto[];
   baseRevision: number;
+  refused?: string;
 }
 
-/** Attributs en attente (rationale, ord, revue…). */
+/** Waiting attributes (rationale, ord, review…). */
 export interface PendingAttr {
   id: string;
   attrs: Record<string, string>;
   baseRevision: number;
+  refused?: string;
 }
 
 /** v0.1.8 — nested workspace of the tree (GET/PUT /api/doctree):
  * recursive tree — documents (`docs`) and sub-workspaces (`children`)
  * live under their workspace; filing is purely organizational and
- * ne perd jamais de document. */
+ * never loses a document. */
 export interface DoctreeNode {
   id: string;
   name: string;
@@ -53,6 +55,8 @@ export interface DoctreeNode {
 
 /** v0.1.7 — inline compare mode (JSON redline) in the Document View. */
 export interface CompareState {
+  /** Document that is compared: the other panel does not show it. */
+  docId: string;
   from: string;
   to: string;
   data: CompareDto | null;
@@ -161,135 +165,260 @@ export function uidOf(id: string): string {
 }
 
 
-/** Stacks an edit (deduped by id+field, the last one wins). */
-export function pushEdit(id: string, field: string, value: string, baseRevision: number): void {
-  store.pending = [
-    ...store.pending.filter((e) => !(e.id === id && e.field === field)),
-    { id, field, value, baseRevision },
-  ];
+// ===== Local mirror and PENDING queue =====
+//
+// An edit is shown at once in every view (the mirror) and waits in the queue
+// until Ctrl+S. The value that the server holds is remembered at the first
+// edit, so that cancelling, or typing it back, returns to it.
+
+const originals = new Map<string, { id: string; name: string; value: unknown }>();
+
+function remember(id: string, name: string, value: unknown): void {
+  const key = `${id}\n${name}`;
+  if (!originals.has(key)) originals.set(key, { id, name, value });
 }
 
-/** Attributs : fusion locale + file PENDING (un PATCH par objet au save). */
-export function pushAttr(id: string, patch: Record<string, string>): void {
-  const item = store.items.find((i) => i.id === id);
-  if (!item) return;
+/** Whether an edit of that field waits. */
+function waits(id: string, name: string): boolean {
+  if (name === "links") return store.pendingLinks.some((p) => p.id === id);
+  if (name.startsWith("attr:")) return store.pendingAttrs.some((p) => p.id === id && name.slice(5) in p.attrs);
+  return store.pending.some((e) => e.id === id && e.field === name);
+}
+
+/** Forgets the values whose edit no longer waits. */
+function prune(): void {
+  for (const [key, o] of originals) if (!waits(o.id, o.name)) originals.delete(key);
+}
+
+/** The documents that are loaded: main panel, then secondary panel. */
+function loadedDocs(): DocView[] {
+  return [store.doc, store.split.doc].filter((d): d is DocView => d !== null);
+}
+
+/** Every copy of an item in the store: grid row and cards. */
+function copies(id: string): ItemDto[] {
+  const row = store.items.find((i) => i.id === id);
+  const cards = loadedDocs().flatMap((d) => d.sections.flatMap((s) => s.items.filter((i) => i.id === id)));
+  return row ? [row, ...cards] : cards;
+}
+
+/** An item that may be edited: the rows of a table are read-only. */
+function editable(id: string): ItemDto | null {
+  const item = copies(id)[0];
+  if (!item) return null;
+  if (item.readonly) {
+    store.status = `${id} comes from a table: edit the file, or import it again`;
+    return null;
+  }
+  return item;
+}
+
+/** Base of an edit that replaces one already waiting: what its author first
+ * saw, unless the server refused it, in which case they have now seen why. */
+function baseOf(previous: { baseRevision: number; refused?: string } | undefined, revision: number): number {
+  return previous && !previous.refused ? Math.min(previous.baseRevision, revision) : revision;
+}
+
+/** Stacks an edit (deduped by id+field, the last one wins). */
+export function pushEdit(id: string, field: string, value: string, baseRevision: number): void {
+  const same = (e: PendingEdit): boolean => e.id === id && e.field === field;
+  const base = baseOf(store.pending.find(same), baseRevision);
+  store.pending = [...store.pending.filter((e) => !same(e)), { id, field, value, baseRevision: base }];
+}
+
+/** Current value of a scalar field, the statement included. */
+function valueOf(item: ItemDto, field: string): string {
+  if (field === "body_md") return store.bodies[item.id] ?? "";
+  return String((item as unknown as Record<string, unknown>)[field] ?? "");
+}
+
+/** Edits a scalar field: mirror and queue. Returns whether it was taken. */
+export function editField(id: string, field: string, value: string): boolean {
+  const item = editable(id);
+  if (!item) return false;
+  remember(id, field, valueOf(item, field));
+  applyLocal(id, field, value);
+  if (originals.get(`${id}\n${field}`)?.value === value) {
+    // Back to what the server holds: nothing left to save.
+    store.pending = store.pending.filter((e) => !(e.id === id && e.field === field));
+    prune();
+    return true;
+  }
+  pushEdit(id, field, value, item.revision);
+  return true;
+}
+
+/** Attributes: local merge + PENDING queue (one PATCH per item on save). */
+export function pushAttr(id: string, patch: Record<string, string>): boolean {
+  const item = editable(id);
+  if (!item) return false;
+  for (const key of Object.keys(patch)) remember(id, `attr:${key}`, item.attrs?.[key]);
   const existing = store.pendingAttrs.find((p) => p.id === id);
-  const merged = { ...(existing?.attrs ?? {}), ...patch };
+  // Only an edit that replaces every waiting key takes the new base.
+  const replaced = Object.keys(existing?.attrs ?? {}).every((k) => k in patch);
+  const previous = existing?.refused && !replaced ? { baseRevision: existing.baseRevision } : existing;
   applyLocalAttr(id, patch);
   store.pendingAttrs = [
     ...store.pendingAttrs.filter((p) => p.id !== id),
-    { id, attrs: merged, baseRevision: item.revision },
+    { id, attrs: { ...(existing?.attrs ?? {}), ...patch }, baseRevision: baseOf(previous, item.revision) },
+  ];
+  return true;
+}
+
+function queueLinks(item: ItemDto, links: LinkDto[]): void {
+  remember(item.id, "links", item.links ?? []);
+  const existing = store.pendingLinks.find((p) => p.id === item.id);
+  applyLocalLink(item.id, links);
+  store.pendingLinks = [
+    ...store.pendingLinks.filter((p) => p.id !== item.id),
+    { id: item.id, links, baseRevision: baseOf(existing, item.revision) },
   ];
 }
 
 /** Stacks a link `id --rel--> to`: immediate local mirror + PENDING. */
 export function pushLinks(id: string, rel: string, to: string): void {
-  const item = store.items.find((i) => i.id === id);
+  const item = editable(id);
   if (!item) return;
   const cur = item.links ?? [];
   if (cur.some((l) => l.rel === rel && l.to === to)) {
     store.status = "Link already present";
     return;
   }
-  applyLocalLink(id, [...cur, { rel, to }]);
-  store.pendingLinks = [
-    ...store.pendingLinks.filter((p) => p.id !== id),
-    { id, links: cur.concat({ rel, to }), baseRevision: item.revision },
-  ];
+  queueLinks(item, [...cur, { rel, to }]);
 }
 
 /** Removal of an outgoing link: same mechanism (full list sent).
  * Missing link -> no-op: no PENDING entry for a PATCH that would
  * change nothing (defect found by the test, fixed here). */
 export function removeLink(id: string, rel: string, to: string): void {
-  const item = store.items.find((i) => i.id === id);
+  const item = editable(id);
   if (!item) return;
   const cur = item.links ?? [];
   const links = cur.filter((l) => !(l.rel === rel && l.to === to));
   if (links.length === cur.length) return;
-  applyLocalLink(id, links);
-  store.pendingLinks = [
-    ...store.pendingLinks.filter((p) => p.id !== id),
-    { id, links, baseRevision: item.revision },
-  ];
+  queueLinks(item, links);
 }
 
 /** Immediate local mirror: the edit is visible in ALL views
  * (grid `store.items` AND the items of both documents' sections). */
 export function applyLocal(id: string, field: string, value: string): void {
-  const item = store.items.find((i) => i.id === id);
-  if (item && field in item) {
-    (item as unknown as Record<string, string>)[field] = value;
-  }
-  for (const doc of [store.doc, store.split.doc]) {
-    for (const sec of doc?.sections ?? []) {
-      const it = sec.items.find((i) => i.id === id);
-      if (it) (it as unknown as Record<string, string>)[field] = value;
-    }
-  }
+  if (field === "body_md") store.bodies[id] = value;
+  for (const item of copies(id)) (item as unknown as Record<string, string>)[field] = value;
 }
 
 /** Local mirror of links (Document ↔ Grid, two panels). */
 export function applyLocalLink(id: string, links: LinkDto[]): void {
-  const item = store.items.find((i) => i.id === id);
-  if (item) item.links = links;
-  for (const doc of [store.doc, store.split.doc]) {
-    for (const sec of doc?.sections ?? []) {
-      const it = sec.items.find((i) => i.id === id);
-      if (it) it.links = links;
-    }
+  for (const item of copies(id)) item.links = links;
+}
+
+/** Local mirror of attributes; `undefined` removes one. */
+export function applyLocalAttr(id: string, patch: Record<string, string | undefined>): void {
+  for (const item of copies(id)) {
+    const merged = { ...(item.attrs ?? {}), ...patch };
+    item.attrs = Object.fromEntries(
+      Object.entries(merged).filter((e): e is [string, string] => e[1] !== undefined),
+    );
   }
 }
 
-/** Local mirror of attributes. */
-export function applyLocalAttr(id: string, patch: Record<string, string>): void {
-  const item = store.items.find((i) => i.id === id);
-  if (item) item.attrs = { ...(item.attrs ?? {}), ...patch };
-  for (const doc of [store.doc, store.split.doc]) {
-    for (const sec of doc?.sections ?? []) {
-      const it = sec.items.find((i) => i.id === id);
-      if (it) it.attrs = { ...(it.attrs ?? {}), ...patch };
-    }
-  }
-}
-
-/** Reordering: swaps `attrs.ord` with the neighbour (up / down). */
+/** Reordering: exchanges a card with its neighbour (up / down). The server
+ * sorts a section by `attrs.ord`, the items without one last: every card down
+ * to the moved ones gets its number, or the others would fall behind. */
 export function moveItem(id: string, dir: -1 | 1): void {
-  for (const doc of [store.doc, store.split.doc]) {
-    if (!doc) continue;
-    for (const sec of doc.sections) {
-      const idx = sec.items.findIndex((i) => i.id === id);
-      const j = idx + dir;
-      if (idx < 0 || j < 0 || j >= sec.items.length) continue;
-      const a = sec.items[idx]!;
-      const b = sec.items[j]!;
-      const ordA = a.attrs?.ord ?? String(idx).padStart(3, "0");
-      const ordB = b.attrs?.ord ?? String(j).padStart(3, "0");
-      pushAttr(a.id, { ord: ordB });
-      pushAttr(b.id, { ord: ordA });
-      // Immediate local reorder.
-      sec.items.splice(idx, 1, b);
-      sec.items.splice(j, 1, a);
-      return;
-    }
+  for (const sec of loadedDocs().flatMap((d) => d.sections)) {
+    const idx = sec.items.findIndex((i) => i.id === id);
+    const a = sec.items[idx];
+    const b = sec.items[idx + dir];
+    if (!a || !b) continue;
+    const last = Math.max(idx, idx + dir);
+    const next = [...sec.items];
+    next.splice(idx, 1, b);
+    next.splice(idx + dir, 1, a);
+    const numbered = next.filter((i, n) => n <= last || i.attrs?.ord !== undefined);
+    if (!numbered.every((i) => editable(i.id))) return;
+    numbered.forEach((i, n) => {
+      const ord = String(n + 1);
+      if (i.attrs?.ord !== ord) pushAttr(i.id, { ord });
+    });
+    orderSections();
+    return;
+  }
+}
+
+/** Order of the cards while a reordering waits: the server only sorts them
+ * once it is saved. */
+function orderSections(): void {
+  const moved = new Set(store.pendingAttrs.filter((p) => "ord" in p.attrs).map((p) => p.id));
+  const rank = (i: ItemDto): number => {
+    const ord = i.attrs?.ord?.trim() ?? "";
+    return /^\d+$/.test(ord) ? Number(ord) : Number.POSITIVE_INFINITY;
+  };
+  for (const sec of loadedDocs().flatMap((d) => d.sections)) {
+    if (!sec.items.some((i) => moved.has(i.id))) continue;
+    sec.items = [...sec.items].sort((x, y) => (rank(x) === rank(y) ? 0 : rank(x) - rank(y)));
   }
 }
 
 /** v0.1.6 — In-place section renaming: the `section` field queued in
- * PENDING for ALL the section's items (one Ctrl+S persists everything). */
-export function pushSectionRename(section: string, name: string): void {
-  for (const doc of [store.doc, store.split.doc]) {
-    for (const sec of doc?.sections ?? []) {
-      if (sec.name !== section) continue;
-      for (const it of sec.items) {
-        applyLocal(it.id, "section", name);
-        pushEdit(it.id, "section", name, it.revision);
-      }
-    }
-  }
+ * PENDING for ALL the section's items (one Ctrl+S persists everything), in
+ * the document where it was asked and nowhere else. */
+export function pushSectionRename(section: string, name: string, docId: string = store.docId): void {
+  const doc = loadedDocs().find((d) => d.id === docId);
+  const items = (doc?.sections ?? []).filter((s) => s.name === section).flatMap((s) => s.items);
+  for (const it of items) if (!it.readonly) editField(it.id, "section", name);
 }
 
-/** Coalescing: one PATCH per item, fields merged. */
+/** Shows the waiting edits again over what was just loaded. */
+function applyPending(fresh: Map<string, ItemDto>): void {
+  // What was just read replaces what was remembered; a grid row comes
+  // without its statement, which then stays as remembered.
+  const read = (id: string, name: string): boolean =>
+    fresh.has(id) && (name !== "body_md" || fresh.get(id)?.body_md !== undefined);
+  for (const [key, o] of originals) if (read(o.id, o.name)) originals.delete(key);
+  const put = (id: string, name: string, value: unknown): void => {
+    if (read(id, name)) originals.set(`${id}\n${name}`, { id, name, value });
+  };
+  for (const e of store.pending) {
+    const item = fresh.get(e.id) as Record<string, unknown> | undefined;
+    put(e.id, e.field, String(item?.[e.field] ?? ""));
+    applyLocal(e.id, e.field, e.value);
+  }
+  for (const p of store.pendingLinks) {
+    put(p.id, "links", fresh.get(p.id)?.links ?? []);
+    applyLocalLink(p.id, p.links);
+  }
+  for (const p of store.pendingAttrs) {
+    for (const key of Object.keys(p.attrs)) put(p.id, `attr:${key}`, fresh.get(p.id)?.attrs?.[key]);
+    applyLocalAttr(p.id, p.attrs);
+  }
+  orderSections();
+}
+
+/** What one PATCH carries: the edits of an item made on the same revision. */
+interface Batch {
+  id: string;
+  base: number;
+  edits: PendingEdit[];
+  links: PendingLink | null;
+  attrs: PendingAttr | null;
+}
+
+/** Coalescing: one PATCH per item and revision, fields merged. */
+function batches(): Batch[] {
+  const out = new Map<string, Batch>();
+  const of = (id: string, base: number): Batch => {
+    const key = `${id}\n${base}`;
+    const batch = out.get(key) ?? { id, base, edits: [], links: null, attrs: null };
+    out.set(key, batch);
+    return batch;
+  };
+  for (const e of store.pending.map(toRaw)) of(e.id, e.baseRevision).edits.push(e);
+  for (const p of store.pendingLinks.map(toRaw)) of(p.id, p.baseRevision).links = p;
+  for (const p of store.pendingAttrs.map(toRaw)) of(p.id, p.baseRevision).attrs = p;
+  return [...out.values()];
+}
+
+/** Edits of the queue by item, the last value of each field. */
 export function coalesce(): Map<string, { base: number; fields: Record<string, string> }> {
   const byId = new Map<string, { base: number; fields: Record<string, string> }>();
   for (const e of store.pending) {
@@ -300,88 +429,198 @@ export function coalesce(): Map<string, { base: number; fields: Record<string, s
   return byId;
 }
 
-/** Sending the queue (Ctrl+S / button) — on failure, PENDING is kept. */
-export async function saveNow(): Promise<void> {
-  if (store.saving) return;
-  if (store.pending.length + store.pendingLinks.length + store.pendingAttrs.length === 0) return;
-  store.saving = true;
-  const batch = [...store.pending];
-  const batchLinks = [...store.pendingLinks];
-  const batchAttrs = [...store.pendingAttrs];
-  try {
-    // ONE PATCH per item: scalars + links + attributes merged
-    // (two successive calls would move the revision in between).
-    const linkById = new Map(batchLinks.map((pl) => [pl.id, pl]));
-    const attrById = new Map(batchAttrs.map((pa) => [pa.id, pa]));
-    const ids = new Set([...coalesce().keys(), ...linkById.keys(), ...attrById.keys()]);
-    for (const id of ids) {
-      const scalar = coalesce().get(id);
-      const pl = linkById.get(id);
-      const pa = attrById.get(id);
-      const base = pl?.baseRevision ?? pa?.baseRevision ?? scalar?.base ?? 0;
-      await api.patch(id, {
-        actor: "local",
-        base_revision: base,
-        ...(scalar ? scalar.fields : {}),
-        ...(pl ? { links: pl.links } : {}),
-        ...(pa ? { attrs: pa.attrs } : {}),
-      });
+/** Takes out of the queue what the server accepted, and only that: a refused
+ * field stays with its reason, a value typed during the save stays on the
+ * revision that the save produced. `revision` is null when all is refused. */
+function settle(batch: Batch, revision: number | null, refused: Map<string, string>): void {
+  const { id } = batch;
+  const accepted = (name: string): boolean => revision !== null && !refused.has(name);
+  const onServer = (name: string, value: unknown): void => {
+    if (accepted(name)) originals.set(`${id}\n${name}`, { id, name, value });
+  };
+
+  store.pending = store.pending.map(toRaw).flatMap((e) => {
+    const sent = batch.edits.find((s) => s.id === e.id && s.field === e.field);
+    if (!sent) return [e];
+    const name = e.field === "body_md" ? "body" : e.field;
+    onServer(name === "body" ? "body_md" : name, sent.value);
+    if (!accepted(name)) return [e === sent ? { ...e, refused: refused.get(name) ?? "refused" } : e];
+    return e === sent ? [] : [{ ...e, baseRevision: revision ?? e.baseRevision }];
+  });
+
+  store.pendingLinks = store.pendingLinks.map(toRaw).flatMap((p) => {
+    const sent = batch.links;
+    if (!sent || p.id !== id) return [p];
+    onServer("links", sent.links);
+    if (!accepted("links")) return [p === sent ? { ...p, refused: refused.get("links") ?? "refused" } : p];
+    return p === sent ? [] : [{ ...p, baseRevision: revision ?? p.baseRevision }];
+  });
+
+  store.pendingAttrs = store.pendingAttrs.map(toRaw).flatMap((p) => {
+    const sent = batch.attrs;
+    if (!sent || p.id !== id) return [p];
+    const left: Record<string, string> = {};
+    let why = "";
+    for (const [key, value] of Object.entries(p.attrs)) {
+      const name = `attr:${key}`;
+      if (!(key in sent.attrs)) {
+        left[key] = value;
+        continue;
+      }
+      onServer(name, sent.attrs[key]);
+      if (!accepted(name)) {
+        left[key] = value;
+        why ||= refused.get(name) ?? "refused";
+      } else if (sent.attrs[key] !== value) {
+        left[key] = value;
+      }
     }
-    store.pending = store.pending.filter((e) => !batch.some((b) => b.id === e.id && b.field === e.field));
-    store.pendingLinks = store.pendingLinks.filter((p) => !batchLinks.some((b) => b.id === p.id));
-    store.pendingAttrs = store.pendingAttrs.filter((p) => !batchAttrs.some((b) => b.id === p.id));
-    store.status = `Saved: ${batch.length + batchLinks.length + batchAttrs.length} edit(s)`;
-    await refreshDoc();
-    if (store.split.open) await refreshSplit();
-  } catch (err) {
-    // PENDING kept: the user can retry (zero-loss rule).
-    store.status = `Failed: ${err instanceof Error ? err.message : String(err)} — edits kept`;
-  } finally {
-    store.saving = false;
-  }
+    if (Object.keys(left).length === 0) return [];
+    return [
+      {
+        id,
+        attrs: left,
+        baseRevision: why ? p.baseRevision : (revision ?? p.baseRevision),
+        ...(why && p === sent ? { refused: why } : {}),
+      },
+    ];
+  });
+  prune();
 }
 
+function reason(c: PatchConflictDto): string {
+  return c.reason ?? `changed by someone else in revision ${c.changed_at_revision ?? "?"}`;
+}
+
+const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/** Changes when the queue is emptied: a save under way then stops. */
+let queueRun = 0;
+let running: Promise<boolean> | null = null;
+
+/** Sending the queue (Ctrl+S / button). Resolves to true when nothing is left
+ * to save; whatever was not accepted stays in PENDING (zero-loss rule). */
+export function saveNow(): Promise<boolean> {
+  if (running) return running;
+  if (pendingTotal() === 0) return Promise.resolve(true);
+  store.saving = true;
+  running = drain().finally(() => {
+    running = null;
+    store.saving = false;
+  });
+  return running;
+}
+
+async function drain(): Promise<boolean> {
+  const run = queueRun;
+  let saved = 0;
+  let refusals = 0;
+  let failure = "";
+  const kept: string[] = [];
+  for (const batch of batches()) {
+    if (run !== queueRun) return false; // discarded meanwhile
+    const size = batch.edits.length + (batch.links ? 1 : 0) + (batch.attrs ? 1 : 0);
+    const names = [
+      ...batch.edits.map((e) => (e.field === "body_md" ? "body" : e.field)),
+      ...(batch.links ? ["links"] : []),
+      ...Object.keys(batch.attrs?.attrs ?? {}).map((k) => `attr:${k}`),
+    ];
+    let conflicts: PatchConflictDto[];
+    let revision: number | null = null;
+    try {
+      // ONE PATCH per item: scalars + links + attributes merged.
+      const out = await api.patch(batch.id, {
+        actor: "local",
+        base_revision: batch.base,
+        ...Object.fromEntries(batch.edits.map((e) => [e.field, e.value])),
+        ...(batch.links ? { links: batch.links.links } : {}),
+        ...(batch.attrs ? { attrs: batch.attrs.attrs } : {}),
+      });
+      conflicts = out.conflicts ?? [];
+      revision = out.revision ?? batch.base + 1;
+    } catch (err) {
+      if (!(err instanceof HttpError)) {
+        // The server cannot be reached: the rest waits as it is.
+        failure = messageOf(err);
+        break;
+      }
+      const why = err.message;
+      conflicts = err.conflicts.length ? err.conflicts : names.map((field) => ({ field, reason: why }));
+    }
+    if (run !== queueRun) return false;
+    const refused = new Map(conflicts.map((c) => [c.field, reason(c)]));
+    settle(batch, revision, refused);
+    if (revision !== null) saved += size;
+    refusals += refused.size;
+    for (const [field, why] of refused) kept.push(`${batch.id} ${field}: ${why}`);
+  }
+  if (saved > 0 || refusals > 0) {
+    // The revisions have moved: the views follow, waiting edits on top.
+    await reload().catch((err: unknown) => {
+      failure ||= `saved, but the document could not be reloaded: ${messageOf(err)}`;
+    });
+    if (run !== queueRun) return false;
+  }
+  if (failure) store.status = `Failed: ${failure} — edits kept`;
+  else if (kept.length) store.status = `Not saved, edits kept — ${kept.join(" · ")}`;
+  else store.status = `Saved: ${saved} edit(s)`;
+  return pendingTotal() === 0;
+}
+
+function pendingTotal(): number {
+  return store.pending.length + store.pendingLinks.length + store.pendingAttrs.length;
+}
+
+/** Empties the queue and shows again what the server holds. */
 export function cancelPending(): void {
-  const n = store.pending.length + store.pendingLinks.length + store.pendingAttrs.length;
+  const n = pendingTotal();
+  const reordered = store.pendingAttrs.some((p) => "ord" in p.attrs);
+  queueRun++;
   store.pending = [];
   store.pendingLinks = [];
   store.pendingAttrs = [];
+  for (const { id, name, value } of originals.values()) {
+    if (name === "links") applyLocalLink(id, value as LinkDto[]);
+    else if (name.startsWith("attr:")) applyLocalAttr(id, { [name.slice(5)]: value as string | undefined });
+    else applyLocal(id, name, String(value ?? ""));
+  }
+  originals.clear();
   store.status = `Edits discarded (${n})`;
+  if (reordered) void reload().catch(() => undefined);
 }
 
-/** Real bodies (markdown) — shared Document ↔ Grid cache (v0.1.6).
- * v0.1.15: bodies come from the DocView (sections ALREADY loaded with
- * body_md) — NO per-item GET at boot anymore: on the load corpus
- * (20,000 items), the storm of individual requests (~2 s/item server-side,
- * 404s during the initial indexing) saturates the server and breaks
- * the boot. Bounded fallback: individual GET for the rare document items
- * whose body the DocView would not carry. */
-async function loadBodies(): Promise<void> {
-  const next: Record<string, string> = { ...store.bodies };
-  const missing: string[] = [];
-  for (const doc of [store.doc, store.split.doc]) {
-    for (const sec of doc?.sections ?? []) {
-      for (const it of sec.items as (ItemDto & { body_md?: string })[]) {
-        if (typeof it.body_md === "string") next[it.id] = it.body_md;
-        else missing.push(it.id);
-      }
-    }
-  }
-  await Promise.all(
-    missing.slice(0, 32).map(async (id) => {
-      try {
-        next[id] = (await api.item(id)).body_md ?? "";
-      } catch {
-        next[id] = "";
-      }
-    }),
-  );
-  store.bodies = next;
+/** Forgets the waiting edits of an item that is no longer there. */
+function forget(id: string): void {
+  store.pending = store.pending.filter((e) => e.id !== id);
+  store.pendingLinks = store.pendingLinks.filter((p) => p.id !== id);
+  store.pendingAttrs = store.pendingAttrs.filter((p) => p.id !== id);
+}
+
+/** Statements of a document, in the cache that the cards and the grid read. */
+function cacheBodies(items: ItemDto[]): void {
+  const bodies = { ...store.bodies };
+  for (const it of items) if (it.body_md !== undefined) bodies[it.id] = it.body_md;
+  store.bodies = bodies;
+}
+
+let bodiesRun = 0;
+
+/** Statements of every item, for the grid that shows them all. They are not
+ * part of the start: a large project would wait for them. */
+export async function loadAllBodies(): Promise<void> {
+  const run = ++bodiesRun;
+  const project = routing.projectId;
+  const grid = await api.itemsAll(true);
+  if (run !== bodiesRun || project !== routing.projectId) return;
+  cacheBodies(grid.items);
+  applyPending(new Map(grid.items.map((i) => [i.id, i])));
 }
 
 /** Composite UIDs (reloaded at boot AND after each Ctrl+S / creation). */
 export async function loadUidmap(): Promise<void> {
-  store.uidmap = await api.uidmap().catch(() => ({}) as Record<string, string>);
+  const project = routing.projectId;
+  const map = await api.uidmap().catch(() => ({}) as Record<string, string>);
+  if (project === routing.projectId) store.uidmap = map;
 }
 
 /** v0.1.8 — nested workspaces (GET /api/doctree, recursive `nodes`
@@ -397,8 +636,12 @@ function normalizeNode(raw: unknown): DoctreeNode {
 }
 
 export async function loadDoctree(): Promise<void> {
+  const project = routing.projectId;
   const t = await api.doctree().catch(() => null);
-  store.doctree = { nodes: (t?.nodes ?? []).map(normalizeNode) };
+  // Without an answer the tree on screen stays: showing an empty one would
+  // make the next filing save it as such.
+  if (!t || project !== routing.projectId) return;
+  store.doctree = { nodes: (t.nodes ?? []).map(normalizeNode) };
 }
 
 /** All paths of the tree (the documents' selector):
@@ -438,18 +681,22 @@ export function findNode(id: string, ns: DoctreeNode[] = store.doctree.nodes): D
   return null;
 }
 
-/** Persisting the tree (PUT /api/doctree) then reloading. */
-export async function saveDoctree(): Promise<void> {
+/** Persisting the tree (PUT /api/doctree) then reloading. Returns whether it
+ * was saved; when it was not, the status says why. */
+export async function saveDoctree(): Promise<boolean> {
+  let failure = "";
   try {
     await api.putDoctree({ nodes: store.doctree.nodes });
   } catch (err) {
-    store.status = `Doctree rejected: ${err instanceof Error ? err.message : String(err)}`;
+    failure = messageOf(err);
   }
   await loadDoctree();
+  if (failure) store.status = `Workspaces not saved: ${failure}`;
+  return !failure;
 }
 
 /** New workspace: under `parentId`, or at the root when empty. */
-export async function addWorkspaceNode(parentId: string, name: string): Promise<void> {
+export async function addWorkspaceNode(parentId: string, name: string): Promise<boolean> {
   const node: DoctreeNode = {
     id: `ws-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`,
     name,
@@ -459,11 +706,11 @@ export async function addWorkspaceNode(parentId: string, name: string): Promise<
   const parent = parentId ? findNode(parentId) : null;
   if (parent) parent.children = [...parent.children, node];
   else store.doctree.nodes = [...store.doctree.nodes, node];
-  await saveDoctree();
+  return saveDoctree();
 }
 
 /** Moves a document into a workspace (id) or "Unclassified" (""). */
-export async function moveDocToNode(docId: string, targetId: string): Promise<void> {
+export async function moveDocToNode(docId: string, targetId: string): Promise<boolean> {
   const strip = (ns: DoctreeNode[]): void => {
     for (const n of ns) {
       n.docs = n.docs.filter((d) => d !== docId);
@@ -475,7 +722,7 @@ export async function moveDocToNode(docId: string, targetId: string): Promise<vo
     const target = findNode(targetId);
     if (target) target.docs = [...target.docs, docId];
   }
-  await saveDoctree();
+  return saveDoctree();
 }
 
 /** Removes a workspace: its documents move up to the parent (or to root
@@ -495,28 +742,63 @@ export async function removeWorkspaceNode(id: string): Promise<void> {
     return out;
   };
   store.doctree.nodes = cut(store.doctree.nodes, null);
-  await saveDoctree();
-  store.status = "Workspace removed — documents and sub-workspaces moved up (nothing is lost)";
+  if (await saveDoctree()) {
+    store.status = "Workspace removed — documents and sub-workspaces moved up (nothing is lost)";
+  }
 }
 
 /** v0.1.8 — opens a document (sidebar, palette...) and remembers the last
  * one opened (restored at boot, stable F5). */
 export async function openDoc(id: string): Promise<void> {
+  if (store.compare && store.compare.docId !== id) exitCompare();
   store.docId = id;
   store.selectedId = null;
   store.folio = 0;
-  await refreshDoc();
+  await refreshDoc().catch((err: unknown) => {
+    store.status = `Cannot open ${id}: ${messageOf(err)}`;
+  });
 }
 
-/** Titre d'un document (repli : son id). */
+/** Opens a document in the secondary panel. */
+export async function openSplitDoc(id: string): Promise<void> {
+  store.split.docId = id;
+  store.split.selectedId = null;
+  store.split.folio = 0;
+  await refreshSplit().catch((err: unknown) => {
+    store.status = `Cannot open ${id}: ${messageOf(err)}`;
+  });
+}
+
+/** Whether a document holds an item: the item names it, in any case, or names
+ * none and is of a kind that the document collects (same rule as the server). */
+export function docHolds(docId: string, item: ItemDto): boolean {
+  if (item.doc) return item.doc.toLowerCase() === docId.toLowerCase();
+  return store.boot?.docs.find((d) => d.id === docId)?.kinds?.includes(item.kind) ?? false;
+}
+
+/** Shows an item in the document that holds it. */
+export async function openItem(id: string): Promise<void> {
+  const item = store.items.find((i) => i.id === id);
+  if (item && !docHolds(store.docId, item)) {
+    const doc = store.boot?.docs.find((d) => !d.synthetic && docHolds(d.id, item));
+    if (doc) await openDoc(doc.id);
+  }
+  store.selectedId = id;
+  store.status = `Selection: ${id}`;
+}
+
+/** Title of a document (its id when it has none). */
 export function docTitle(id: string): string {
   return store.boot?.docs.find((d) => d.id === id)?.title ?? id;
 }
 
 /** v0.1.7 — enables the inline compare mode (baseline -> worktree). */
 export async function loadCompare(from: string): Promise<void> {
-  const data = await api.redlineJson(store.docId, from, "worktree");
-  store.compare = { from, to: "worktree", data, baselineView: false };
+  const docId = store.docId;
+  const project = routing.projectId;
+  const data = await api.redlineJson(docId, from, "worktree");
+  if (docId !== store.docId || project !== routing.projectId) return;
+  store.compare = { docId, from, to: "worktree", data, baselineView: false };
 }
 
 /** Exits the compare mode. */
@@ -524,37 +806,66 @@ export function exitCompare(): void {
   store.compare = null;
 }
 
+// An answer is shown only if it is still the one that was asked last, for the
+// document and the project on screen.
+let mainRun = 0;
+let splitRun = 0;
+
 /** Loading / reloading of the main document (after Ctrl+S, nav) —
  * the grid (shared mirror) is reloaded along with it, so the base
  * revisions stay correct from one save to the next. v0.1.6: bodies +
- * uidmap follow (real grid statement, up-to-date UIDs). */
+ * uidmap follow (real grid statement, up-to-date UIDs). The waiting edits
+ * are shown over what was loaded. */
 export async function refreshDoc(): Promise<void> {
-  if (!store.docId) return;
+  const docId = store.docId;
+  if (!docId) return;
+  const run = ++mainRun;
+  const project = routing.projectId;
   // v0.1.8 — the current document survives an F5 (stable grid).
   try {
-    localStorage.setItem(DOC_KEY, store.docId);
+    localStorage.setItem(DOC_KEY, docId);
   } catch {
     /* storage unavailable: fall back to the first document */
   }
-  store.doc = await api.docView(store.docId);
-  const grid = await api.itemsAll();
+  const [doc, grid] = await Promise.all([api.docView(docId), api.itemsAll()]);
+  if (run !== mainRun || docId !== store.docId || project !== routing.projectId) return;
+  const cards = doc.sections.flatMap((s) => s.items);
+  cacheBodies(cards);
+  store.doc = doc;
   store.items = grid.items;
-  await Promise.all([loadBodies(), loadUidmap()]);
+  applyPending(new Map([...grid.items, ...cards].map((i) => [i.id, { ...i }])));
+  await loadUidmap();
 }
 
 /** Loading / reloading of the secondary panel's document (split). */
 export async function refreshSplit(): Promise<void> {
-  if (!store.split.docId) return;
-  store.split.doc = await api.docView(store.split.docId);
+  const docId = store.split.docId;
+  if (!docId) return;
+  const run = ++splitRun;
+  const project = routing.projectId;
+  const doc = await api.docView(docId);
+  if (run !== splitRun || docId !== store.split.docId || project !== routing.projectId) return;
+  const cards = doc.sections.flatMap((s) => s.items);
+  cacheBodies(cards);
+  store.split.doc = doc;
+  applyPending(new Map(cards.map((i) => [i.id, { ...i }])));
+}
+
+/** Both panels. */
+async function reload(): Promise<void> {
+  await refreshDoc();
+  if (store.split.open) await refreshSplit();
 }
 
 /** Full store reload WITHOUT a page reload (after an Excel import:
  * bootstrap, current document, grid mirror, split). */
 export async function refreshAll(): Promise<void> {
   store.boot = await api.bootstrap();
-  if (!store.docId) store.docId = store.boot.docs[0]?.id ?? "";
-  await refreshDoc();
-  if (store.split.open) await refreshSplit();
+  // A document that went to the trash is no longer open.
+  const known = (id: string): boolean => !!store.boot?.docs.some((d) => d.id === id);
+  if (!known(store.docId)) store.docId = store.boot.docs[0]?.id ?? "";
+  if (!known(store.split.docId)) store.split.docId = store.docId;
+  await reload();
   await loadDoctree();
 }
 
@@ -570,13 +881,12 @@ export function toggleSplit(): void {
     if (!store.split.docId) {
       store.split.docId = store.boot?.docs.find((d) => d.id !== store.docId)?.id ?? store.docId;
     }
-    store.split.selectedId = null;
-    store.split.folio = 0;
     store.split.open = true;
-    void refreshSplit();
+    void openSplitDoc(store.split.docId);
     store.status = "Split View: two panels, one PENDING queue";
   } else {
     store.split.open = false;
+    store.split.doc = null;
     if (store.savedSides) {
       store.leftOpen = store.savedSides.left;
       store.rightOpen = store.savedSides.right;
@@ -594,25 +904,29 @@ const PROJECT_KEY = "tessagraph.projectId";
  * retry (replays on a healthy socket proved they repair the wedge), then
  * an honest error status if it persists. */
 export async function boot(forceProject?: string): Promise<void> {
+  const run = ++bootRun;
   try {
-    await bootInner(forceProject);
+    await bootInner(run, forceProject);
   } catch (err1) {
+    if (run !== bootRun) return;
     store.status = "Reloading…";
     try {
-      await bootInner(forceProject);
+      await bootInner(run, forceProject);
     } catch {
-      store.status = `Loading error: ${String(err1).slice(0, 80)}`;
+      if (run === bootRun) store.status = `Loading error: ${String(err1).slice(0, 80)}`;
     }
   }
 }
 
-async function bootInner(forceProject?: string): Promise<void> {
+/** The last start wins: a project chosen while another one loads. */
+let bootRun = 0;
+
+async function bootInner(run: number, forceProject?: string): Promise<void> {
   // v0.1.11 — project list (unscoped) + persisted selection; all following
   // requests go under /api/p/<projectId>/....
   store.status = "";
-  const prj = await api.projects();
-  store.projects = prj.projects;
-  store.multiProjectMode = prj.multi_project_mode;
+  const prj = await loadProjects();
+  if (run !== bootRun) return;
   const savedProj = (() => {
     try {
       return localStorage.getItem(PROJECT_KEY) ?? "";
@@ -624,7 +938,9 @@ async function bootInner(forceProject?: string): Promise<void> {
     forceProject ??
     (prj.projects.some((p) => p.id === savedProj) ? savedProj : prj.default_id);
   routing.projectId = store.projectId;
-  store.boot = await api.bootstrap();
+  const info = await api.bootstrap();
+  if (run !== bootRun) return;
+  store.boot = info;
   // v0.1.8 — restores the last opened document if it still exists: the
   // "current document" grid shows the same document as before the F5.
   const saved = (() => {
@@ -637,9 +953,19 @@ async function bootInner(forceProject?: string): Promise<void> {
   store.docId = store.boot.docs.some((d) => d.id === saved) ? saved : store.boot.docs[0]?.id ?? "";
   store.split.docId = store.boot.docs[1]?.id ?? store.docId;
   await refreshDoc(); // v0.1.15: doc + exhaustive grid mirror (itemsAll) loaded ONCE here
-  store.linkRels = (await api.linkrels().catch(() => null))?.rows ?? [];
-  await Promise.all([loadDoctree()]);
+  const rels = (await api.linkrels().catch(() => null))?.rows ?? [];
+  await loadDoctree();
+  if (run !== bootRun) return;
+  store.linkRels = rels;
   store.status = "Ready";
+}
+
+/** Projects of the server, for the selector. */
+export async function loadProjects(): Promise<ProjectsDto> {
+  const prj = await api.projects();
+  store.projects = prj.projects;
+  store.multiProjectMode = prj.multi_project_mode;
+  return prj;
 }
 
 /** v0.1.11 — synthetic document (e.g. TRC): read-only on the UI side. */
@@ -651,21 +977,32 @@ export const docSynthetic = computed(
  * loss): non-empty queue -> modal (save / discard / stay). */
 export function switchProject(id: string): void {
   if (id === store.projectId || !id) return;
-  if (store.pending.length + store.pendingLinks.length + store.pendingAttrs.length > 0) {
+  if (pendingTotal() > 0 || running) {
     store.projectGuard = { target: id };
     return;
   }
   void doSwitchProject(id);
 }
 
-/** Effective switch: resets PENDING/split/compare, full scoped re-boot. */
+/** Effective switch: resets PENDING/split/compare, full scoped re-boot.
+ * Nothing of the former project stays, neither edits nor clipboard. */
 export async function doSwitchProject(id: string): Promise<void> {
   cancelPending();
   store.projectGuard = null;
+  // The request under way still belongs to the former project.
+  await running?.catch(() => false);
   store.split.open = false;
+  store.split.doc = null;
   store.compare = null;
   store.view = "document";
   store.docId = "";
+  store.selectedId = null;
+  store.doc = null;
+  store.items = [];
+  store.bodies = {};
+  store.uidmap = {};
+  store.doctree = { nodes: [] };
+  clipboard.value = null;
   store.projectId = id;
   routing.projectId = id;
   try {
@@ -679,19 +1016,25 @@ export async function doSwitchProject(id: string): Promise<void> {
 
 /** Global shortcuts Ctrl+S / Ctrl+K / Alt+S — wired in App.vue. */
 export const pendingCount = computed(
-  () => store.pending.length + store.pendingLinks.length + store.pendingAttrs.length,
+  () => pendingTotal(),
 );
 
 // ===== v0.1.20 — item clipboard + trash =====
-export const clipboard = ref<{ id: string; mode: "copy" | "cut" } | null>(null);
+export const clipboard = ref<{ id: string } | null>(null);
 
 export async function copyItem(id: string): Promise<void> {
-  clipboard.value = { id, mode: "copy" };
+  clipboard.value = { id };
   store.status = `${id} copied — "Paste" will duplicate it`;
 }
 
 export async function trashItem(id: string): Promise<void> {
-  await api.trashMove("item", id);
+  try {
+    await api.trashMove("item", id);
+  } catch (err) {
+    store.status = `Cannot move ${id} to trash: ${messageOf(err)}`;
+    return;
+  }
+  forget(id);
   await refreshAll();
   store.status = `${id} moved to trash (restorable)`;
 }
@@ -702,28 +1045,30 @@ export async function restoreFromTrash(kind: "item" | "doc", id: string): Promis
   store.status = `${id} restored`;
 }
 
-export async function cutItem(id: string): Promise<void> {
-  clipboard.value = { id, mode: "cut" };
-  await trashItem(id);
-  store.status = `${id} cut — "Paste" will recreate it (trash keeps the original)`;
-}
-
 export async function pasteItem(): Promise<void> {
   const c = clipboard.value;
   if (!c) {
     store.status = "Clipboard empty";
     return;
   }
-  const nid = await api.duplicateItem(c.id);
-  if (c.mode === "cut") clipboard.value = null;
-  store.selectedId = nid;
-  await refreshAll();
-  store.status = `Pasted from ${c.id} -> ${nid}`;
+  try {
+    const nid = await api.duplicateItem(c.id);
+    await refreshAll();
+    store.selectedId = nid;
+    store.status = `Pasted from ${c.id} -> ${nid}`;
+  } catch (err) {
+    store.status = `Cannot paste: ${messageOf(err)}`;
+  }
 }
 
 /** v0.1.20 — trash a document (restorable from the sidebar). */
 export async function trashDoc(id: string): Promise<void> {
-  await api.trashMove("doc", id);
+  try {
+    await api.trashMove("doc", id);
+  } catch (err) {
+    store.status = `Cannot move ${id} to trash: ${messageOf(err)}`;
+    return;
+  }
   await refreshAll();
   store.status = `${id} moved to trash (restorable)`;
 }

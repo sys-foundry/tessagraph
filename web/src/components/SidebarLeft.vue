@@ -1,15 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from "vue";
-import { addWorkspaceNode, allNodeDocs, doctreePaths, loadCompare, moveDocToNode, openDoc, store, switchProject, doSwitchProject, restoreFromTrash, trashDoc } from "../store";
+import { computed, nextTick, ref, watch } from "vue";
+import { addWorkspaceNode, allNodeDocs, doctreePaths, loadCompare, moveDocToNode, openDoc, loadProjects, store, switchProject, doSwitchProject, restoreFromTrash, trashDoc } from "../store";
 import { api, type TraceAnalysis, type BaselineRowDto } from "../api";
 import WorkspaceNode from "./WorkspaceNode.vue";
 import { t } from "../i18n";
 
 /** Oxynote-style left sidebar — v0.1.8 "Workspaces": RECURSIVE tree of
- * espaces/sous-espaces (composant WorkspaceNode, /api/doctree format
- * `nodes`, backward compatible with the legacy `folders`), moving a
- * document vers n'importe quel chemin de l'arbre, suppression sans perte ;
- * baseline click -> inline compare mode in the Document View
+ * workspaces (component WorkspaceNode, /api/doctree format `nodes`,
+ * backward compatible with the legacy `folders`), moving a document to any
+ * path of the tree, removal without loss; baseline click -> inline compare mode in the Document View
  * (v0.1.7). */
 const wsOpen = ref(true);
 const kindsOpen = ref(true);
@@ -25,7 +24,7 @@ const baselines = ref<BaselineRowDto[]>([]);
 const trashOpen = ref(false);
 const trashRows = ref<{ id: string; title: string; kind: string }[]>([]);
 
-const projectName = computed(() => store.boot?.project?.name ?? "Projet");
+const projectName = computed(() => store.boot?.project?.name ?? "Project");
 const kindCounts = computed(() => Object.entries(store.boot?.kind_counts ?? {}));
 const paths = computed(() => doctreePaths());
 const unclassified = computed(() => {
@@ -34,18 +33,42 @@ const unclassified = computed(() => {
 });
 
 async function reloadBaselines(): Promise<void> {
+  const project = store.projectId;
   const r = await api.baselines().catch(() => null);
-  if (r) baselines.value = r.rows;
+  if (r && project === store.projectId) baselines.value = r.rows;
 }
 
-onMounted(async () => {
-  trace.value = await api.trace().catch(() => null);
-  await reloadBaselines();
+async function reloadTrash(): Promise<void> {
+  const project = store.projectId;
   const r = await api.trashList().catch(() => null);
-  if (r) trashRows.value = r.items ?? [];
-});
+  if (r && project === store.projectId) trashRows.value = r.items ?? [];
+}
 
-/** v0.1.20 — restores an item from the trash. */
+async function reloadTrace(): Promise<void> {
+  const project = store.projectId;
+  const r = await api.trace().catch(() => null);
+  if (r && project === store.projectId) trace.value = r;
+}
+
+// The sidebar stays in place when the project changes: its lists do not.
+watch(
+  () => store.projectId,
+  (id) => {
+    trace.value = null;
+    baselines.value = [];
+    trashRows.value = [];
+    if (id) void Promise.all([reloadTrace(), reloadBaselines(), reloadTrash()]);
+  },
+  { immediate: true },
+);
+// A save, an import or the trash of another view may change them.
+watch(
+  () => store.items,
+  () => {
+    if (store.projectId) void Promise.all([reloadTrace(), reloadTrash()]);
+  },
+);
+
 /** Restore from the sidebar (items and documents). */
 function restoreRow(kind: string, id: string): void {
   if (kind === "item" || kind === "doc") void restoreTrash(kind, id);
@@ -55,17 +78,16 @@ function restoreRow(kind: string, id: string): void {
 async function restoreTrash(kind: "item" | "doc", id: string): Promise<void> {
   try {
     await restoreFromTrash(kind, id);
-    const r = await api.trashList().catch(() => null);
-    if (r) trashRows.value = r.items ?? [];
+    await reloadTrash();
   } catch (err) {
-    store.status = `Restauration impossible : ${err instanceof Error ? err.message : String(err)}`;
+    store.status = `Cannot restore: ${err instanceof Error ? err.message : String(err)}`;
   }
 }
 
 /** v0.1.20 — trash a document, with confirmation. */
 function trashDocConfirm(id: string): void {
   if (window.confirm(`Move document ${id} to trash? (it can be restored)`)) {
-    void trashDoc(id).then(() => void api.trashList().catch(() => null));
+    void trashDoc(id).then(reloadTrash);
   }
 }
 
@@ -80,7 +102,7 @@ async function deleteProject(): Promise<void> {
     const rest = store.projects.filter((p) => p.id !== id);
     if (rest[0]) await doSwitchProject(rest[0].id);
   } catch (err) {
-    store.status = `Suppression impossible : ${err instanceof Error ? err.message : String(err)}`;
+    store.status = `Cannot delete: ${err instanceof Error ? err.message : String(err)}`;
   }
 }
 
@@ -92,11 +114,8 @@ async function createBlankProject(): Promise<void> {
   const name = (window.prompt("Project display name", id) ?? "").trim() || id;
   try {
     await api.createProject(id, name);
-    const prj = await api.projects();
-    store.projects = prj.projects;
-    store.multiProjectMode = prj.multi_project_mode;
-    await switchProject(id);
-    store.status = `Project "${name}" created`;
+    await loadProjects();
+    switchProject(id);
   } catch (err) {
     store.status = `Cannot create: ${err instanceof Error ? err.message : String(err)}`;
   }
@@ -116,18 +135,25 @@ function startNode(parentId: string): void {
 }
 
 async function createNode(): Promise<void> {
+  // Enter closes the field, which then loses the focus: once is enough.
+  if (!addingNode.value) return;
   const name = newNodeName.value.trim();
   addingNode.value = false;
   if (!name) return;
-  await addWorkspaceNode(addingParent.value, name);
+  // On failure the name is kept for another try, and the status says why.
+  if (!(await addWorkspaceNode(addingParent.value, name))) return;
   store.status = `Workspace "${name}" added`;
   newNodeName.value = "";
 }
 
 /** Moves a document (select -> any path of the tree). */
 async function moveDoc(docId: string, ev: Event): Promise<void> {
-  const target = (ev.target as HTMLSelectElement).value;
-  await moveDocToNode(docId, target);
+  const select = ev.target as HTMLSelectElement;
+  const target = select.value;
+  if (!(await moveDocToNode(docId, target))) {
+    select.value = "";
+    return;
+  }
   store.status = target
     ? `${docId} moved to "${paths.value.find((p) => p.id === target)?.label ?? target}"`
     : `${docId} moved out to "Unclassified"`;
@@ -138,16 +164,16 @@ async function activateCompare(name: string): Promise<void> {
   try {
     await loadCompare(name);
     store.view = "document";
-    store.status = `Comparaison : ${name} → worktree`;
+    store.status = `Comparison: ${name} → worktree`;
   } catch (err) {
-    store.status = `Comparaison impossible : ${err instanceof Error ? err.message : String(err)}`;
+    store.status = `Cannot compare: ${err instanceof Error ? err.message : String(err)}`;
   }
 }
 
 async function addBaseline(): Promise<void> {
   const name = newName.value.trim();
   if (!name) {
-    store.status = "Baseline : indiquer un nom";
+    store.status = "Baseline: enter a name";
     return;
   }
   try {
@@ -156,7 +182,7 @@ async function addBaseline(): Promise<void> {
     store.status = `Baseline "${name}" created`;
     await reloadBaselines();
   } catch (err) {
-    store.status = `Baseline impossible : ${err instanceof Error ? err.message : String(err)}`;
+    store.status = `Cannot create the baseline: ${err instanceof Error ? err.message : String(err)}`;
   }
 }
 </script>
@@ -167,7 +193,7 @@ async function addBaseline(): Promise<void> {
     <div class="sidehead shrink-0 border-b border-line px-4 py-3">
       <!-- v0.1.11 — project selector + creation (multi mode) -->
       <select
-        aria-label="Projet actif"
+        aria-label="Active project"
         class="projectselect mb-1 w-full rounded border border-line bg-surface px-2 py-1 text-[13px] font-semibold"
         :value="(store.projectGuard, store.projectId)"
         @change="switchProject(($event.target as HTMLSelectElement).value)"
@@ -213,27 +239,27 @@ async function addBaseline(): Promise<void> {
           :depth="0"
           @hovered="lastHover = $event"
         />
-        <p v-if="store.doctree.nodes.length === 0" class="pl-4 text-[11px] text-ink-soft">aucun espace</p>
+        <p v-if="store.doctree.nodes.length === 0" class="pl-4 text-[11px] text-ink-soft">no workspace</p>
         <div v-if="addingNode" class="ml-4 flex items-center gap-1">
           <input
             v-model="newNodeName"
             ref="newNodeInput"
-            aria-label="Nom de l'espace"
+            aria-label="Workspace name"
             class="folder-name h-6 min-w-0 flex-1 rounded border border-line bg-surface px-2 text-xs outline-none focus:border-accent"
-            placeholder="nom"
+            placeholder="name"
             @keydown.enter="createNode"
             @keydown.escape="addingNode = false"
             @blur="createNode"
           />
         </div>
         <div v-else class="flex items-center gap-1">
-          <button class="addfolder ml-4 rounded px-2 py-0.5 text-[11px] text-accent hover:bg-accent-soft" data-testid="ws-add-space" @click="startNode('')">+ Espace</button>
+          <button class="addfolder ml-4 rounded px-2 py-0.5 text-[11px] text-accent hover:bg-accent-soft" data-testid="ws-add-space" @click="startNode('')">+ Workspace</button>
           <button
             class="addfolder rounded px-2 py-0.5 text-[11px] text-accent hover:bg-accent-soft"
             data-testid="ws-add-folder"
             :title="lastHover ? 'Sub-workspace in ' + (paths.find((p) => p.id === lastHover)?.label ?? lastHover) : 'Workspace at root (hover a workspace to nest it)'"
             @click="startNode(lastHover)"
-          >+ Dossier</button>
+          >+ Folder</button>
         </div>
         <!-- Unclassified documents, below workspaces -->
         <p class="mt-2 pl-2 text-[11px] font-semibold uppercase tracking-wide text-ink-soft">Unclassified</p>
@@ -294,7 +320,7 @@ async function addBaseline(): Promise<void> {
           :title="'Compare ' + b.name + ' → worktree'"
           @click="activateCompare(b.name)"
         >◇ {{ b.name }}</button>
-        <p v-if="baselines.length === 0" class="px-2 text-xs text-ink-soft">aucune</p>
+        <p v-if="baselines.length === 0" class="px-2 text-xs text-ink-soft">none</p>
         <div class="flex items-center gap-1 px-1">
           <input v-model="newName" aria-label="Baseline name" class="baseline-name h-6 min-w-0 flex-1 rounded border border-line bg-surface px-2 text-xs outline-none focus:border-accent" placeholder="name (e.g. rev-a)" @keydown.enter="addBaseline" />
           <button class="subbtn shrink-0 text-accent" @click="addBaseline">+ Baseline</button>

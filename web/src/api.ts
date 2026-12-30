@@ -9,7 +9,7 @@ export interface BootstrapDto {
   kinds: { kind: string; label: string; prefix: string }[];
   statuses: string[];
   workflow: Record<string, string[]>;
-  docs: { id: string; title: string; kind?: string; synthetic?: boolean }[];
+  docs: { id: string; title: string; kinds?: string[]; synthetic?: boolean }[];
   attr_keys: string[];
   total: number;
   kind_counts: Record<string, number>;
@@ -45,6 +45,8 @@ export interface ItemDto {
   doc: string;
   section: string;
   context: string;
+  /** Statement: always in a document, on request in the grid. */
+  body_md?: string;
   readonly?: boolean;
   links?: LinkDto[];
   attrs?: Record<string, string>;
@@ -117,10 +119,23 @@ export interface ImportResultDto {
   table: string;
 }
 
+/** A field that the server did not take, and why. */
+export interface PatchConflictDto {
+  field: string;
+  reason?: string;
+  changed_at_revision?: number;
+  current?: unknown;
+}
+
+/** A save can be accepted in part: `applied` and `conflicts` name fields. */
 export interface PatchOutcomeDto {
   ok: boolean;
+  id: string;
+  revision: number;
+  applied: string[];
+  conflicts: PatchConflictDto[];
   status?: string;
-  message?: string;
+  note?: string;
 }
 
 export interface CreateItemResultDto {
@@ -153,7 +168,10 @@ export interface PendingEdit {
   id: string;
   field: string;
   value: string;
+  /** Revision that the author of the edit had in front of them. */
   baseRevision: number;
+  /** Why the server did not take it, once a save was tried. */
+  refused?: string;
 }
 
 export interface PatchBody {
@@ -197,12 +215,13 @@ async function withSlot<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-/** v0.1.11 — guarded fetch: timeout (abort) then ONE replay on a
- * healthy socket — only on the abort we trigger ourselves (never on a
- * network error: no accidental double POST). `retries = 0` for
- * non-idempotent POSTs (project creation: a 409 on replay would be worse
- * than a visible error). */
-async function fetchGuarded(url: string, init?: RequestInit, retries = 1, timeoutMs = 4_000): Promise<Response> {
+/** v0.1.11 — guarded fetch: timeout (abort), then ONE replay on a healthy
+ * socket. Only reads are replayed: a write whose answer is late may well
+ * have been done, and sending it again would do it twice. */
+async function fetchGuarded(url: string, init?: RequestInit, timeoutMs?: number): Promise<Response> {
+  const reads = (init?.method ?? "GET") === "GET";
+  const retries = reads ? 1 : 0;
+  timeoutMs ??= reads ? 4_000 : 60_000;
   return withSlot(async () => {
     for (let attempt = 0; ; attempt++) {
       const ctrl = new AbortController();
@@ -224,8 +243,34 @@ const jfetch = (path: string, init?: RequestInit): Promise<Response> =>
   fetchGuarded(`${base()}${path.startsWith("/") ? "" : "/"}${path}`, init);
 
 async function json<T>(resp: Response): Promise<T> {
-  if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
+  if (!resp.ok) throw new HttpError(resp.status, await resp.text());
   return (await resp.json()) as T;
+}
+
+/** An answer of the server that is not a success. */
+export class HttpError extends Error {
+  readonly status: number;
+  /** Fields that the server refused, when it says so. */
+  readonly conflicts: PatchConflictDto[];
+
+  constructor(status: number, body: string) {
+    let detail = body;
+    let conflicts: PatchConflictDto[] = [];
+    try {
+      const parsed = JSON.parse(body) as {
+        error?: string;
+        message?: string;
+        current?: { conflicts?: PatchConflictDto[] };
+      };
+      detail = parsed.message ?? parsed.error ?? body;
+      conflicts = parsed.current?.conflicts ?? [];
+    } catch {
+      /* not JSON: the text is the message */
+    }
+    super(`HTTP ${status}: ${detail}`);
+    this.status = status;
+    this.conflicts = conflicts;
+  }
 }
 
 export interface ProjectInfoDto {
@@ -250,7 +295,7 @@ export const api = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id, name }),
-    }, 0).then((r) => json<ProjectInfoDto>(r)),
+    }).then((r) => json<ProjectInfoDto>(r)),
 
   bootstrap: () => jfetch("/bootstrap").then((r) => json<BootstrapDto>(r)),
   docView: (id: string) =>
@@ -270,14 +315,16 @@ export const api = {
   /** v0.1.15 — exhaustive grid: the server paginates /items (default 200,
    * max 2,000 per call); we loop `offset` until `total` is exhausted so
    * the Grid View shows ALL items (RevoGrid virtualizes the
-   * rows). The 2,000/call bound is respected (never bypassed). */
-  itemsAll: async (): Promise<GridItemsDto> => {
+   * rows). The 2,000/call bound is respected (never bypassed). The
+   * statements come only with `bodies`. */
+  itemsAll: async (bodies = false): Promise<GridItemsDto> => {
     const PAGE = 2_000;
-    const first = await jfetch(`/items?limit=${PAGE}`).then((r) => json<GridItemsDto>(r));
+    const query = `limit=${PAGE}${bodies ? "&bodies=1" : ""}`;
+    const first = await jfetch(`/items?${query}`).then((r) => json<GridItemsDto>(r));
     const out = [...first.items];
     const total = first.total ?? out.length;
     while (out.length < total) {
-      const page = await jfetch(`/items?limit=${PAGE}&offset=${out.length}`).then((r) => json<GridItemsDto>(r));
+      const page = await jfetch(`/items?${query}&offset=${out.length}`).then((r) => json<GridItemsDto>(r));
       if (!page.items.length) break;
       out.push(...page.items);
     }
@@ -342,7 +389,7 @@ export const api = {
       body: JSON.stringify(payload),
     });
     const text = await resp.text();
-    if (!resp.ok) throw new Error(`HTTP ${resp.status} : ${text}`);
+    if (!resp.ok) throw new HttpError(resp.status, text);
     let id = "";
     try {
       id = (JSON.parse(text) as CreateItemResultDto).id ?? "";
@@ -360,20 +407,25 @@ export const api = {
   },
 
   traceImpactUrl: (id: string) => `${base()}/trace/impact?id=${encodeURIComponent(id)}`,
-  diagramSvgUrl: (id: string) => `${base()}/doc/${encodeURIComponent(id)}/diagram.svg`,
+  diagramSvgUrl: (id: string, folio = 1) => `${base()}/doc/${encodeURIComponent(id)}/diagram.svg?folio=${folio}`,
+  /** Number of folios of a diagram: the server writes it on the drawing. */
+  diagramFolios: (id: string, folio = 1) =>
+    jfetch(`doc/${encodeURIComponent(id)}/diagram.svg?folio=${folio}`)
+      .then((r) => (r.ok ? r.text() : ""))
+      .then((svg) => Number(/data-folios="(\d+)"/.exec(svg)?.[1] ?? 1)),
   diagramPdfUrl: (id: string, format: "a3" | "a4") =>
-    `/api/doc/${encodeURIComponent(id)}/diagram.pdf?format=${format}`,
+    `${base()}/doc/${encodeURIComponent(id)}/diagram.pdf?format=${format}`,
   docPdfUrl: (id: string) => `${base()}/doc/${encodeURIComponent(id)}/export.pdf`,
   docXlsxUrl: (id: string) => `${base()}/doc/${encodeURIComponent(id)}/export.xlsx`,
   redlineUrl: (id: string, from: string, to: string) =>
-    `/api/doc/${encodeURIComponent(id)}/redline.pdf?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+    `${base()}/doc/${encodeURIComponent(id)}/redline.pdf?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
 
   /** v0.1.7 — JSON redline (Oxynote-style inline diff in the Document View).
    * v0.1.15 — guard widened to 120 s: on a large document (167 items and
    * more) the server computation exceeds the default 4 s timeout, and the
    * modal/baseline click let the compare die silently. */
   redlineJson: (id: string, from: string, to: string) =>
-    fetchGuarded(`${base()}/doc/${encodeURIComponent(id)}/redline?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, undefined, 1, 120_000).then((r) => json<CompareDto>(r)),
+    fetchGuarded(`${base()}/doc/${encodeURIComponent(id)}/redline?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, undefined, 120_000).then((r) => json<CompareDto>(r)),
 
   /** PATCH of an item (PENDING queue drained by the store, never on blur). */
   patch: (id: string, body: PatchBody) =>
@@ -411,15 +463,16 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ kind, id }),
     }).then((r) => json<Record<string, unknown>>(r)),
-  /** Duplication (paste): new id, same type/title/attrs + body. */
+  /** Duplication (paste): new id, same document/type/title/attrs + body. */
   duplicateItem: async (id: string): Promise<string> => {
     const it = await api.item(id);
     const nid = await api.createItem({
       kind: it.kind ?? "requirement",
       title: `${it.title ?? id} (copy)`,
+      doc: it.doc,
       attrs: it.attrs ?? {},
     });
-    if (it.body_md) await api.patch(nid, { actor: "paste", base_revision: it.revision ?? 1, body_md: it.body_md });
+    if (it.body_md) await api.patch(nid, { actor: "paste", base_revision: 1, body_md: it.body_md });
     return nid;
   },
   deleteProject: (id: string) =>

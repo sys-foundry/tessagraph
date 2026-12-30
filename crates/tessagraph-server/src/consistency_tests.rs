@@ -117,6 +117,19 @@ fn simultaneous_edits_of_two_fields_both_survive() {
 }
 
 #[test]
+fn a_save_sent_again_is_not_a_conflict() {
+    let app = app();
+    let patch = json!({"title": "Once", "context": "aeb", "body_md": "B\n", "base_revision": 1});
+    for _ in 0..2 {
+        crate::patch_item(&app, "REQ-0001", &patch).unwrap();
+    }
+    assert_eq!(item(&app, "REQ-0001")["revision"], 2);
+    let other = json!({"title": "Other", "base_revision": 1});
+    assert!(crate::patch_item(&app, "REQ-0001", &other).is_err());
+    std::fs::remove_dir_all(&app.root).unwrap();
+}
+
+#[test]
 fn trash_follows_the_real_files_and_keeps_the_discussions() {
     let app = app();
     app.index
@@ -228,6 +241,9 @@ fn totals_and_bodies_match_the_document_view() {
     let grid = items(&app, "doc=srs&limit=2");
     assert_eq!(grid["items"].as_array().unwrap().len(), 2);
     assert_eq!(grid["total"], 3);
+    assert!(grid["items"][0].get("body_md").is_none());
+    let grid = items(&app, "bodies=1");
+    assert_eq!(grid["items"][0]["body_md"], "Body of REQ-0001.");
     assert_eq!(item(&app, "REQ-0009")["body_md"], "Text of the row");
     assert_eq!(item(&app, "REQ-0002")["body_md"], "Body of REQ-0002.");
     std::fs::remove_dir_all(&app.root).unwrap();

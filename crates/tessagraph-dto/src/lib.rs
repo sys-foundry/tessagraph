@@ -299,6 +299,9 @@ pub struct GridItemDto {
     /// v0.1.0 — item from a CSV/TOML table (`tables/`): read-only.
     #[serde(default)]
     pub readonly: bool,
+    /// Statement, only on request (`?bodies=1`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_md: Option<String>,
 }
 
 /// Grid response: page rows + total across all filters.

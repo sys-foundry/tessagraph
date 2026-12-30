@@ -31,12 +31,14 @@ const titleDraft = ref("");
 const titleEditing = ref(false);
 
 function startTitleEdit(): void {
-  if (docSynthetic.value) return;
+  if (docSynthetic.value || locked.value) return;
   titleDraft.value = doc.value?.title ?? "";
   titleEditing.value = true;
 }
 
 async function saveTitle(): Promise<void> {
+  // Enter closes the field, which then loses the focus: once is enough.
+  if (!titleEditing.value) return;
   titleEditing.value = false;
   const t = titleDraft.value.trim();
   if (!t || t === doc.value?.title || isSecond.value) return;
@@ -56,8 +58,7 @@ const secEditing = ref("");
 const secDraft = ref("");
 
 function startSecEdit(name: string): void {
-  if (docSynthetic.value) return;
-  if (isSecond.value) return;
+  if (docSynthetic.value || locked.value || isSecond.value) return;
   secEditing.value = name;
   secDraft.value = name;
 }
@@ -68,12 +69,16 @@ function saveSecEdit(): void {
   if (!old) return;
   const name = secDraft.value.trim();
   if (!name || name === old) return;
-  pushSectionRename(old, name);
+  pushSectionRename(old, name, docId.value);
   store.status = `Section "${old}" -> "${name}" (PENDING — Ctrl+S)`;
 }
 
 // ---- v0.1.7: inline compare mode (JSON redline, Oxynote style) ----
-const compare = computed(() => store.compare);
+/** The comparison belongs to the main panel and to the document it was asked
+ * for: the other panel shows its own document, untouched. */
+const compare = computed(() => (!isSecond.value && store.compare?.docId === docId.value ? store.compare : null));
+/** Past state: the whole page is read-only. */
+const locked = computed(() => compare.value?.baselineView ?? false);
 const cmpCounts = computed(() => compare.value?.data?.counts ?? null);
 const changedMap = computed(() => {
   const m = new Map<string, CompareChanged>();
@@ -142,7 +147,6 @@ function cmpFor(id: string): CmpInfo | undefined {
       />
       <h1 v-else class="doctitle cursor-pointer text-2xl font-bold" :title="isSecond ? '' : 'Click to edit the title'" @click="!isSecond && startTitleEdit()">
         {{ doc?.title ?? "" }}
-      
       <!-- v0.1.11 — synthetic document: explicit read-only -->
       <span v-if="docSynthetic && !isSecond" class="synthetic-badge mr-2 rounded border border-line bg-surface px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-ink-soft">Read-only</span></h1>
       <p class="text-xs text-ink-soft">{{ docId }} — reading width, in-place editing</p>
@@ -167,7 +171,7 @@ function cmpFor(id: string): CmpInfo | undefined {
         <template v-for="it in sec.items" :key="it.id">
           <!-- In "Baseline state" view, items added since the baseline
                are hidden (they did not exist yet). -->
-          <ItemCard v-if="!compare?.baselineView || !addedSet.has(it.id)" :item="it" :side="props.side" :cmp="cmpFor(it.id)" />
+          <ItemCard v-if="!compare?.baselineView || !addedSet.has(it.id)" :item="it" :side="props.side" :cmp="cmpFor(it.id)" :locked="locked" />
         </template>
       </section>
 
@@ -183,13 +187,9 @@ function cmpFor(id: string): CmpInfo | undefined {
 </template>
 
 <style scoped>
-/* Document white page — parity with the exported PDF (paper). */
+/* White page — parity with the exported PDF (paper), dark ink on it whatever
+ * the theme of the system. */
 .docpage {
   background: #ffffff;
-}
-@media (prefers-color-scheme: dark) {
-  .docpage {
-    background: #1e293b;
-  }
 }
 </style>
