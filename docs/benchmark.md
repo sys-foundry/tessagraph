@@ -10,13 +10,13 @@ x86-64. **Data**: generated objects of seven kinds, with two lines of text each.
 
 | Measure | 100,000 objects | 1,000,000 objects |
 |---|---|---|
-| First index of all files | 5.9 s | 60 s |
-| Next index, nothing changed | 0.4 s | 5.0 s |
-| Size of the index | 75 MB | 752 MB |
-| First object of the list | 0.2 ms | 0.3 ms |
-| 100 objects with a given status | 1.1 ms | 1.2 ms |
-| 100 objects with a common word | 1.0 ms | 1.1 ms |
-| 100 objects of a given kind | 21 ms | 166 ms |
+| First index of all files | 5.7 s | 64 s |
+| Next index, nothing changed | 0.5 s | 6.5 s |
+| Size of the index | 80 MB | 794 MB |
+| First object of the list | 0.4 ms | 0.3 ms |
+| 100 objects with a given status | 1.1 ms | 1.8 ms |
+| 100 objects with a common word | 0.8 ms | 1.3 ms |
+| 100 objects of a given kind | 20 ms | 177 ms |
 
 Peak memory stays near 640 MB for a million objects.
 
@@ -31,13 +31,19 @@ longer. The web interface uses another engine, Tantivy, for its search.
 
 | Measure | 20,000 objects | 100,000 objects | 1,000,000 objects |
 |---|---|---|---|
-| Rules, computed in the index | 0.2 s | 4.7 s | Stopped after 4 minutes |
-| Coverage, computed in the index | 0.2 s | 4.7 s | Not measured |
+| Rules, computed in the index | 0.02 s | 0.12 s | 0.9 s |
+| Coverage, computed in the index | 0.01 s | 0.03 s | 0.2 s |
 
-`tessagraph check` reads the files instead of the index: 2.1 s for 20,000 objects.
+These two lines measure the index, which `bench` queries directly. The `check` and
+`gate` commands read the files instead, and are much slower on a large project:
 
-**This is the current limit.** Up to about a hundred thousand objects, rules and
-coverage answer in seconds. Beyond that, they do not scale yet.
+| Command | 20,000 objects | 100,000 objects |
+|---|---|---|
+| `tessagraph check` | 2.4 s | 65 s |
+| `tessagraph gate` | 5.7 s | 2 min 37 s |
+
+**This is the current limit.** The time of these commands grows faster than the
+number of objects. They are comfortable up to a few tens of thousands of objects.
 
 ## Reproduce
 
