@@ -49,7 +49,10 @@ impl TraceState {
         // Fold away the node's existing edges then re-lay the ones from
         // the item's current state — incremental, without invalidating other
         // nodes (node ids stay stable).
-        let existing: Vec<_> = self.graph.edges(from).map(|e| e.id()).collect();
+        // Removing an edge moves the last one into its place: from the highest
+        // index down, the ones still to remove never move.
+        let mut existing: Vec<_> = self.graph.edges(from).map(|e| e.id()).collect();
+        existing.sort_unstable_by(|a, b| b.cmp(a));
         for e in existing {
             self.graph.remove_edge(e);
         }
@@ -101,6 +104,7 @@ impl TraceState {
 }
 
 pub fn analysis(app: &App) -> Result<String> {
+    crate::cached_project(app)?;
     let st = app.trace.lock().unwrap_or_else(|e| e.into_inner());
     Ok(serde_json::to_string(&st.analysis_dto())?)
 }
@@ -116,6 +120,7 @@ pub fn impact(app: &App, raw_query: &str) -> Result<String> {
     if id.is_empty() {
         anyhow::bail!("missing `id` parameter");
     }
+    crate::cached_project(app)?;
     let st = app.trace.lock().unwrap_or_else(|e| e.into_inner());
     let g = &st.graph;
     let start = st
@@ -177,6 +182,33 @@ mod tests {
             g.add_edge(f, t, String::from("covers"));
         }
         g
+    }
+
+    #[test]
+    fn a_removed_link_leaves_the_graph_whatever_its_edge_index() {
+        let mk = |id: &str, to: &[&str]| WorkItem {
+            id: id.into(),
+            links: to
+                .iter()
+                .map(|t| tessagraph_core::model::Link {
+                    rel: "covers".into(),
+                    to: t.to_string(),
+                })
+                .collect(),
+            ..WorkItem::new("base", tessagraph_core::model::Kind::requirement(), "base")
+        };
+        let mut st = TraceState {
+            graph: DiGraph::new(),
+            nodes: HashMap::new(),
+        };
+        for id in ["C", "A", "B"] {
+            st.refresh_item(&mk(id, &[]));
+        }
+        st.refresh_item(&mk("A", &["C"]));
+        st.refresh_item(&mk("B", &["A", "C"]));
+        st.refresh_item(&mk("A", &[]));
+        st.refresh_item(&mk("B", &[]));
+        assert_eq!(st.graph.edge_count(), 0);
     }
 
     #[test]

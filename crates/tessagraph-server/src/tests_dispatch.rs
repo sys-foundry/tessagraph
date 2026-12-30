@@ -11,7 +11,6 @@
 
 use crate::{App, Index};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 use tessagraph_core::store::Project;
 
 fn build_app(tag: &str) -> App {
@@ -27,16 +26,7 @@ fn build_app(tag: &str) -> App {
     )
     .expect("seed");
     let project = Project::load(&root).expect("load");
-    App {
-        root: project.root.clone(),
-        index: Mutex::new(Index::open_memory(&project.root).expect("index")),
-        load_lock: Mutex::new(()),
-        hub: Default::default(),
-        schema: Mutex::new(project.schema.clone()),
-        trace: Mutex::new(crate::trace::TraceState::from_project(&project)),
-        search: Mutex::new(crate::search::SearchState::from_project(&project).expect("search")),
-        project_cache: std::sync::Mutex::new(Some(Arc::new(project.clone()))),
-    }
+    App::new(Index::open_memory(&project.root).expect("index"), project).expect("app state")
 }
 
 #[test]

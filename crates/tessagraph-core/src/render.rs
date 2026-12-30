@@ -805,6 +805,21 @@ fn display_body(p: &Project, body: &str) -> String {
     relabel_text(body, &labels)
 }
 
+/// Document identifier of an item: its own context, or the default one of the
+/// document it is shown in.
+pub fn item_document_id(p: &Project, item: &crate::model::WorkItem, doc_context: &str) -> String {
+    let context = match item.context.trim() {
+        "" => doc_context.trim(),
+        own => own,
+    };
+    document_id(
+        &p.config.prefix(item.kind),
+        &item.pid,
+        &item.id,
+        &context.to_ascii_uppercase(),
+    )
+}
+
 pub fn document_id(prefix: &str, pid: &str, id: &str, context: &str) -> String {
     let number = if pid.trim().is_empty() {
         id.rsplit('-').next().unwrap_or("").to_string()

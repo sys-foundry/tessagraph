@@ -4,7 +4,6 @@
 
 use crate::{baselines_json, bootstrap, suspects_json, workflow_json, App};
 use std::path::PathBuf;
-use std::sync::Mutex;
 use tessagraph_core::store::Project;
 use tessagraph_index::Index;
 
@@ -21,16 +20,7 @@ fn app_for(tag: &str) -> App {
     )
     .expect("write item");
     let project = Project::load(&root).expect("load");
-    App {
-        root: project.root.clone(),
-        index: Mutex::new(Index::open_memory(&project.root).expect("index")),
-        load_lock: Mutex::new(()),
-        hub: Default::default(),
-        schema: Mutex::new(project.schema.clone()),
-        trace: Mutex::new(crate::trace::TraceState::from_project(&project)),
-        search: Mutex::new(crate::search::SearchState::from_project(&project).expect("search")),
-        project_cache: std::sync::Mutex::new(Some(std::sync::Arc::new(project.clone()))),
-    }
+    App::new(Index::open_memory(&project.root).expect("index"), project).expect("app state")
 }
 
 #[test]
@@ -171,16 +161,7 @@ fn app_for_tables(tag: &str) -> App {
     let project = Project::load(&root).expect("load");
     let mut index = Index::open_memory(&project.root).expect("index");
     index.sync().expect("sync index");
-    App {
-        root: project.root.clone(),
-        index: Mutex::new(index),
-        load_lock: Mutex::new(()),
-        hub: Default::default(),
-        schema: Mutex::new(project.schema.clone()),
-        trace: Mutex::new(crate::trace::TraceState::from_project(&project)),
-        search: Mutex::new(crate::search::SearchState::from_project(&project).expect("search")),
-        project_cache: std::sync::Mutex::new(Some(std::sync::Arc::new(project.clone()))),
-    }
+    App::new(index, project).expect("app state")
 }
 
 #[test]
@@ -249,6 +230,7 @@ fn resolve_request_urls_scopees_et_erreurs() {
         dir: Some(base.clone()),
         default_id: "proj-a".to_string(),
         projects: std::sync::RwLock::new(Default::default()),
+        allowed_hosts: Vec::new(),
     };
     // Scoped URL: rewritten into the internal route, app = the right project.
     let (app, rew) =
@@ -501,16 +483,7 @@ fn app_avec_document(tag: &str) -> App {
     )
     .expect("write item");
     let project = Project::load(&root).expect("load");
-    App {
-        root: project.root.clone(),
-        index: Mutex::new(Index::open_memory(&project.root).expect("index")),
-        load_lock: Mutex::new(()),
-        hub: Default::default(),
-        schema: Mutex::new(project.schema.clone()),
-        trace: Mutex::new(crate::trace::TraceState::from_project(&project)),
-        search: Mutex::new(crate::search::SearchState::from_project(&project).expect("search")),
-        project_cache: std::sync::Mutex::new(Some(std::sync::Arc::new(project.clone()))),
-    }
+    App::new(Index::open_memory(&project.root).expect("index"), project).expect("app state")
 }
 
 #[test]
@@ -723,14 +696,11 @@ fn caches_partages_voient_l_objet_apres_creation() {
     .expect("write item 2");
     // The typed item_create response carries the id: petgraph trace
     // and tantivy search see the item immediately.
-    crate::caches_after_create(&app, r#"{"id":"REQ-0002"}"#);
+    crate::caches_after_create(&app);
     let imp = crate::trace::impact(&app, "id=REQ-0002").expect("impact");
     assert!(imp.contains("REQ-0002"), "item missing from the graph: {imp}");
     let hits = crate::search::search_all(&app, "q=Secondary").expect("search");
     assert!(hits.contains("REQ-0002"), "item missing from search: {hits}");
-    // Response without a usable id: full rebuild, no panic
-    // (rare path of caches_after_create).
-    crate::caches_after_create(&app, "{}");
 }
 
 #[test]
@@ -841,13 +811,20 @@ fn scan_projets_config_legacy_nom_quotes_et_ignores() {
     std::fs::remove_dir_all(&base).ok();
 }
 
+fn local() -> crate::Listen {
+    crate::Listen {
+        host: std::net::Ipv4Addr::LOCALHOST.into(),
+        port: 0,
+        allowed_hosts: Vec::new(),
+    }
+}
+
 #[test]
 fn serve_projects_refuse_un_repertoire_sans_projet_valide() {
     let base = std::env::temp_dir().join(format!("tsg-serve-{}", nanos_unique()));
     std::fs::create_dir_all(&base).expect("mkdir base");
     // Empty directory: bail before any port opening.
-    let err = crate::serve_projects(base.clone(), std::net::Ipv4Addr::LOCALHOST.into(), 0)
-        .expect_err("empty directory accepted");
+    let err = crate::serve_projects(base.clone(), local()).expect_err("empty directory accepted");
     assert!(
         format!("{err:#}").contains("no valid project"),
         "explicit message expected: {err:#}"
@@ -855,7 +832,7 @@ fn serve_projects_refuse_un_repertoire_sans_projet_valide() {
     // Only subdirectories that are not projects.
     std::fs::create_dir_all(base.join("not-a-project")).expect("mkdir");
     assert!(
-        crate::serve_projects(base.clone(), std::net::Ipv4Addr::LOCALHOST.into(), 0).is_err(),
+        crate::serve_projects(base.clone(), local()).is_err(),
         "directory without a valid project accepted"
     );
     std::fs::remove_dir_all(&base).ok();

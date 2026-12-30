@@ -291,6 +291,9 @@ pub struct GridItemDto {
     pub owner: String,
     pub doc: String,
     pub section: String,
+    /// Identifier context of the item (`AEB`, `MUT`…).
+    #[serde(default)]
+    pub context: String,
     pub attrs: BTreeMap<String, String>,
     pub links: Vec<LinkDto>,
     /// v0.1.0 — item from a CSV/TOML table (`tables/`): read-only.
@@ -317,6 +320,9 @@ pub struct ItemFullDto {
     pub owner: String,
     pub doc: String,
     pub section: String,
+    /// Identifier context of the item (`AEB`, `MUT`…).
+    #[serde(default)]
+    pub context: String,
     pub attrs: BTreeMap<String, String>,
     pub links: Vec<LinkDto>,
     /// v0.1.0 — item from a CSV/TOML table (`tables/`): read-only.

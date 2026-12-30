@@ -364,6 +364,15 @@ impl WorkItem {
 
     /// Parse `---` front matter + Markdown body.
     pub fn parse(text: &str) -> Result<Self> {
+        let (yaml, body) = Self::split(text)?;
+        let mut item: WorkItem = crate::yaml::from_str(yaml).context("invalid front matter")?;
+        item.body = body.to_string();
+        item.normalize();
+        Ok(item)
+    }
+
+    /// The front matter of an item file and its body.
+    pub fn split(text: &str) -> Result<(&str, &str)> {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let rest = text
             .strip_prefix("---")
@@ -386,12 +395,10 @@ impl WorkItem {
         }
         let (fm_end, body_start) = end.context("front matter is not terminated by `---`")?;
 
-        let yaml = &rest[..fm_end];
-        let body = rest[body_start..].trim_start_matches('\n').to_string();
-        let mut item: WorkItem = crate::yaml::from_str(yaml).context("invalid front matter")?;
-        item.body = body.trim_end().to_string();
-        item.normalize();
-        Ok(item)
+        Ok((
+            &rest[..fm_end],
+            rest[body_start..].trim_start_matches('\n').trim_end(),
+        ))
     }
 
     /// Serialize back to the on-disk representation.

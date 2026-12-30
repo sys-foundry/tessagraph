@@ -6,10 +6,9 @@
 //! same validation as the route) — the HTTP shell only reads the
 //! bounded body and serialises the errors.
 
-use crate::{import_xlsx_core, search::SearchState, trace::TraceState, validate_table_name, App};
+use crate::{import_xlsx_core, validate_table_name, App};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use tessagraph_core::store::Project;
 use tessagraph_index::{Index, Query};
 
@@ -33,16 +32,7 @@ fn app_for(root: &Path) -> anyhow::Result<App> {
     let project = Project::load(root)?;
     let mut index = Index::open_memory(&project.root)?;
     index.sync()?;
-    Ok(App {
-        root: project.root.clone(),
-        index: Mutex::new(index),
-        load_lock: Mutex::new(()),
-        hub: Default::default(),
-        schema: Mutex::new(project.schema.clone()),
-        trace: Mutex::new(TraceState::from_project(&project)),
-        search: Mutex::new(SearchState::from_project(&project)?),
-        project_cache: std::sync::Mutex::new(None),
-    })
+    App::new(index, project)
 }
 
 fn classeur_valide() -> anyhow::Result<Vec<u8>> {

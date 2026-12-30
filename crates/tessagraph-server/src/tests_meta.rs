@@ -13,7 +13,6 @@
 use crate::{App, Index};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::Mutex;
 use tessagraph_core::store::Project;
 
 fn nanos_unique() -> u128 {
@@ -32,16 +31,7 @@ fn app_for(tag: &str) -> App {
     )
     .expect("write item");
     let project = Project::load(&root).expect("load");
-    App {
-        root: project.root.clone(),
-        index: Mutex::new(Index::open_memory(&project.root).expect("index")),
-        load_lock: Mutex::new(()),
-        hub: Default::default(),
-        schema: Mutex::new(project.schema.clone()),
-        trace: Mutex::new(crate::trace::TraceState::from_project(&project)),
-        search: Mutex::new(crate::search::SearchState::from_project(&project).expect("search")),
-        project_cache: std::sync::Mutex::new(Some(std::sync::Arc::new(project.clone()))),
-    }
+    App::new(Index::open_memory(&project.root).expect("index"), project).expect("app state")
 }
 
 #[test]

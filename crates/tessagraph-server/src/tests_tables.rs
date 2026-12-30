@@ -2,9 +2,8 @@
 //! Markdown requirement must appear in petgraph (impact analysis) and in
 //! tantivy (search), exactly like a `.md` item.
 
-use crate::{search::SearchState, trace::TraceState, App};
+use crate::App;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use tessagraph_core::store::Project;
 use tessagraph_index::Index;
 
@@ -37,16 +36,7 @@ fn app_for(root: &std::path::Path) -> App {
         project.items.contains_key("SIG-0001"),
         "CSV signal missing from the in-memory model"
     );
-    App {
-        root: project.root.clone(),
-        index: Mutex::new(Index::open_memory(&project.root).unwrap()),
-        load_lock: Mutex::new(()),
-        hub: Default::default(),
-        schema: Mutex::new(project.schema.clone()),
-        trace: Mutex::new(TraceState::from_project(&project)),
-        search: Mutex::new(SearchState::from_project(&project).unwrap()),
-        project_cache: std::sync::Mutex::new(None),
-    }
+    App::new(Index::open_memory(&project.root).unwrap(), project).expect("app state")
 }
 
 #[test]

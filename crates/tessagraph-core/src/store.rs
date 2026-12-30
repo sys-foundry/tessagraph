@@ -238,7 +238,8 @@ impl Project {
             format!("{prefix}-{ctx}-")
         };
         let mut max = 0u32;
-        for id in self.items.keys() {
+        let retired = self.retired();
+        for id in self.items.keys().chain(retired.iter().map(|i| &i.id)) {
             if let Some(rest) = id.strip_prefix(&head) {
                 if let Ok(n) = rest.parse::<u32>() {
                     max = max.max(n);
@@ -252,21 +253,68 @@ impl Project {
         }
     }
 
+    /// Items kept in `trash/`. Their identifiers stay taken: a link to one of
+    /// them must never lead to another item, and it can still be restored.
+    fn retired(&self) -> Vec<WorkItem> {
+        let trash = self.root.join("trash");
+        let mut out = Vec::new();
+        for path in item_files(&trash.join("item"), true).unwrap_or_default() {
+            let item = fs::read_to_string(&path)
+                .ok()
+                .and_then(|text| WorkItem::parse(&text).ok());
+            // Even unreadable, the file still holds its identifier.
+            let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+            out.push(item.unwrap_or_else(|| WorkItem::new(name, Kind::Requirement(), "")));
+        }
+        for entry in fs::read_dir(trash.join("table")).into_iter().flatten().flatten() {
+            let source = entry.path().display().to_string();
+            if crate::tables::is_table(&source) {
+                let rows = fs::read_to_string(entry.path())
+                    .ok()
+                    .and_then(|text| crate::tables::parse(&source, &text).ok());
+                out.extend(rows.into_iter().flatten());
+            }
+        }
+        out
+    }
+
+    /// Hold this while an identifier is chosen and its item written: two
+    /// processes that read the same tree would choose the same one. The lock
+    /// ends with the returned file.
+    pub fn lock(root: &Path) -> Result<fs::File> {
+        let dir = config_dir(root).join("build");
+        fs::create_dir_all(&dir)?;
+        let path = dir.join("new-item.lock");
+        let file = fs::File::create(&path).with_context(|| format!("cannot open {}", path.display()))?;
+        match file.lock() {
+            // Some network file systems have no locks: nothing better to do.
+            Err(e) if e.kind() != std::io::ErrorKind::Unsupported => {
+                Err(e).with_context(|| format!("cannot lock {}", path.display()))
+            }
+            _ => Ok(file),
+        }
+    }
+
     /// Next project-global identifier: `PR-0001`, widening past the declared
     /// width instead of ever reusing or truncating a number.
     pub fn next_pid(&self) -> String {
         let prefix = self.config.id_prefix().to_string();
-        let width = self.config.id_width.max(1);
         let head = format!("{prefix}-");
         let mut max = 0u64;
-        for item in self.items.values() {
+        for item in self.items.values().chain(&self.retired()) {
             if let Some(rest) = item.pid.strip_prefix(&head) {
                 if let Ok(n) = rest.parse::<u64>() {
                     max = max.max(n);
                 }
             }
         }
-        format!("{head}{:0width$}", max + 1, width = width)
+        self.pid(max + 1)
+    }
+
+    /// The project identifier that carries a number.
+    pub fn pid(&self, number: u64) -> String {
+        let width = self.config.id_width.max(1);
+        format!("{}-{number:0width$}", self.config.id_prefix())
     }
 
     /// The counter part of a project identifier (`PR-10000` → `10000`).
@@ -386,7 +434,7 @@ pub fn install_templates(root: &Path) -> Result<()> {
 
 /// Collect item files. Depth is unbounded: `items/REQ/000/REQ-0001.md` and
 /// `items/REQ-0001.md` are both valid.
-fn item_files(dir: &Path, _recursive: bool) -> Result<Vec<PathBuf>> {
+pub fn item_files(dir: &Path, _recursive: bool) -> Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     if !dir.is_dir() {
         return Ok(out);
@@ -442,6 +490,26 @@ mod tests {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         std::env::temp_dir().join(format!("tsg-store-{tag}-{nanos}"))
+    }
+
+    #[test]
+    fn trashed_identifiers_stay_taken() {
+        let root = racine("retired");
+        let p = Project::init(&root, "Test", "TST").unwrap();
+        std::fs::create_dir_all(root.join("trash/item")).unwrap();
+        std::fs::create_dir_all(root.join("trash/table")).unwrap();
+        let mut gone = WorkItem::new("REQ-0004", Kind::Requirement(), "x");
+        gone.pid = "TST-0007".into();
+        std::fs::write(root.join("trash/item/REQ-0004.md"), gone.to_text().unwrap()).unwrap();
+        std::fs::write(root.join("trash/item/TC-0002.md"), "unreadable").unwrap();
+        std::fs::write(
+            root.join("trash/table/t.csv"),
+            "id,kind,title\nREQ-0009,requirement,A\n",
+        )
+        .unwrap();
+        assert_eq!(p.next_id(Kind::Requirement(), ""), "REQ-0010");
+        assert_eq!(p.next_id(Kind::Testcase(), ""), "TC-0003");
+        assert_eq!(p.next_pid(), "TST-0008");
     }
 
     #[test]
@@ -615,7 +683,7 @@ mod tests {
 /// v0.1.21 — crash-safe writes via craft-atomic: staging in the same
 /// directory + rename + fsync of the file then the directory; a crash
 /// never truncates an artifact (durability defect fixed).
-pub(crate) fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use craft_atomic::WriteOptions;
     WriteOptions::default().atomic_write(path, bytes)
 }

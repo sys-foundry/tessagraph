@@ -74,6 +74,7 @@ fn setup_multi(extra: &[&str]) -> (u16, PathBuf) {
         dir: Some(base.clone()),
         default_id: "proj-a".to_string(),
         projects: std::sync::RwLock::new(Default::default()),
+        allowed_hosts: Vec::new(),
     };
     std::thread::spawn(move || {
         let _ = serve_registry(server, Arc::new(reg));
@@ -172,6 +173,7 @@ fn mono_projet_refuse_creation_et_sert_par_defaut() {
         multi: false,
         dir: None,
         default_id: "solo".to_string(),
+        allowed_hosts: Vec::new(),
         projects: std::sync::RwLock::new(
             [(
                 "solo".to_string(),
@@ -216,4 +218,37 @@ fn trc_marque_synthetique() {
         "DocView TRC without synthetic"
     );
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A web page open in the same browser: neither its writes nor its own names
+/// reach the project.
+#[test]
+fn autres_sites_refuses() {
+    let (port, base) = setup_multi(&[]);
+    let send = |method: &str, path: &str, host: &str, origin: &str| -> u16 {
+        let body = r#"{"item":"PROJA-90001","body":"injected"}"#;
+        let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        write!(
+            s,
+            "{method} {path} HTTP/1.1\r\nHost: {host}\r\n{origin}Content-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .expect("write");
+        let mut buf = String::new();
+        s.read_to_string(&mut buf).expect("read");
+        buf.split_whitespace()
+            .nth(1)
+            .and_then(|c| c.parse().ok())
+            .expect("status")
+    };
+    let own = format!("localhost:{port}");
+    let same = format!("Origin: http://{own}\r\n");
+    let evil = "Origin: https://evil.example\r\n";
+    assert_eq!(send("POST", "/api/comments", &own, evil), 403);
+    assert_eq!(send("POST", "/api/projects", &own, evil), 403);
+    assert_eq!(send("GET", "/api/bootstrap", "evil.example", ""), 403);
+    let (_, threads) = http(port, "GET", "/api/comments?id=PROJA-90001", None);
+    assert!(!threads.contains("injected"), "{threads}");
+    assert_eq!(send("POST", "/api/comments", &own, &same), 200);
+    std::fs::remove_dir_all(&base).ok();
 }

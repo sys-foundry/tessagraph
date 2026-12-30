@@ -2,10 +2,9 @@
 //! 409 (`TableLocked`) to any PATCH, with an explicit message, and the API
 //! exposes the provenance (`readonly: true`). No project file moves.
 
-use crate::{item_json, patch_item, search::SearchState, trace::TraceState, App};
+use crate::{item_json, patch_item, App};
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use tessagraph_core::store::Project;
 use tessagraph_index::Index;
 
@@ -33,16 +32,7 @@ fn app_for(root: &Path) -> anyhow::Result<App> {
     let project = Project::load(root)?;
     let mut index = Index::open_memory(&project.root)?;
     index.sync()?;
-    Ok(App {
-        root: project.root.clone(),
-        index: Mutex::new(index),
-        load_lock: Mutex::new(()),
-        hub: Default::default(),
-        schema: Mutex::new(project.schema.clone()),
-        trace: Mutex::new(TraceState::from_project(&project)),
-        search: Mutex::new(SearchState::from_project(&project)?),
-        project_cache: std::sync::Mutex::new(None),
-    })
+    App::new(index, project)
 }
 
 #[test]

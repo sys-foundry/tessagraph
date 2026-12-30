@@ -1,0 +1,274 @@
+//! What every client sees stays in step with the files, whoever writes them:
+//! another request, the command line, an editor or a refused import.
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
+use crate::{cached_project, App};
+use serde_json::{json, Value};
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tessagraph_core::store::Project;
+use tessagraph_index::Index;
+use tiny_http::{Method, TestRequest};
+
+fn md(id: &str, title: &str, extra: &str) -> String {
+    format!("---\nid: {id}\nkind: requirement\ntitle: {title}\nstatus: draft\nrevision: 1\n{extra}---\n\nBody of {id}.\n")
+}
+
+fn write_item(root: &Path, id: &str, title: &str, extra: &str) {
+    std::fs::write(root.join(format!("items/{id}.md")), md(id, title, extra)).unwrap();
+}
+
+fn app() -> App {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let root = std::env::temp_dir().join(format!(
+        "tsg-consistency-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    Project::init(&root, "Test", "TST").unwrap();
+    std::fs::create_dir_all(root.join(".tessagraph/docs")).unwrap();
+    write_item(&root, "REQ-0001", "Braking", "owner: ana\n");
+    let project = Project::load(&root).unwrap();
+    let mut index = Index::open(&root.join(Index::DEFAULT_PATH), &project.root).unwrap();
+    index.sync().unwrap();
+    App::new(index, project).unwrap()
+}
+
+fn send(app: &App, method: Method, path: &str, body: &Value) {
+    let body: &'static str = Box::leak(body.to_string().into_boxed_str());
+    let request = TestRequest::new()
+        .with_method(method)
+        .with_path(path)
+        .with_body(body);
+    crate::handle_inner(app, request.into(), None).unwrap();
+}
+
+fn items(app: &App, query: &str) -> Value {
+    serde_json::from_str(&crate::list_items(app, query).unwrap()).unwrap()
+}
+
+fn item(app: &App, id: &str) -> Value {
+    serde_json::from_str(&crate::item_json(app, id, true).unwrap()).unwrap()
+}
+
+#[test]
+fn an_edit_made_outside_the_server_reaches_every_view() {
+    let app = app();
+    write_item(&app.root, "REQ-0001", "Emergency", "context: AEB\n");
+    write_item(
+        &app.root,
+        "REQ-0002",
+        "Second",
+        "links:\n  - rel: derived_from\n    to: REQ-0001\n",
+    );
+    std::thread::sleep(std::time::Duration::from_millis(1_050));
+    assert_eq!(cached_project(&app).unwrap().items["REQ-0001"].title, "Emergency");
+    let grid = items(&app, "");
+    assert_eq!(grid["total"], 2);
+    assert_eq!(grid["items"][0]["title"], "Emergency");
+    assert_eq!(grid["items"][0]["context"], "AEB");
+    assert_eq!(item(&app, "REQ-0001")["context"], "AEB");
+    assert!(crate::search::search_all(&app, "q=Emergency")
+        .unwrap()
+        .contains("REQ-0001"));
+    assert!(crate::trace::impact(&app, "id=REQ-0001")
+        .unwrap()
+        .contains("REQ-0002"));
+
+    // A file caught half written: the last valid state is served, writes refuse.
+    std::fs::write(app.root.join("items/REQ-0002.md"), "---\nid: REQ").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1_050));
+    assert_eq!(items(&app, "")["total"], 2);
+    assert!(crate::patch_item(&app, "REQ-0001", &json!({"title": "x"})).is_err());
+
+    // And an item removed outside disappears.
+    std::fs::remove_file(app.root.join("items/REQ-0002.md")).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1_050));
+    assert_eq!(items(&app, "")["total"], 1);
+    std::fs::remove_dir_all(&app.root).unwrap();
+}
+
+#[test]
+fn simultaneous_edits_of_two_fields_both_survive() {
+    let app = app();
+    let patches = [
+        json!({"title": "New title", "base_revision": 1}),
+        json!({"owner": "ben", "base_revision": 1}),
+        json!({"section": "2. Safety", "base_revision": 1}),
+        json!({"body_md": "New body", "base_revision": 1}),
+    ];
+    std::thread::scope(|s| {
+        for patch in &patches {
+            let app = &app;
+            s.spawn(move || send(app, Method::Patch, "/api/item/REQ-0001", patch));
+        }
+    });
+    let saved = &Project::load(&app.root).unwrap().items["REQ-0001"];
+    assert_eq!(
+        (saved.title.as_str(), saved.owner.as_str(), saved.section.as_str()),
+        ("New title", "ben", "2. Safety")
+    );
+    assert_eq!(saved.body.trim(), "New body");
+    assert_eq!(saved.revision, 5);
+    // The answer has left: a reader sees the edit at once.
+    assert_eq!(item(&app, "REQ-0001")["body_md"], "New body");
+    std::fs::remove_dir_all(&app.root).unwrap();
+}
+
+#[test]
+fn trash_follows_the_real_files_and_keeps_the_discussions() {
+    let app = app();
+    app.index
+        .lock()
+        .unwrap()
+        .add_comment("REQ-0001", "ana", "why?", None)
+        .unwrap();
+    // An item outside the default place, a document, a table and its metadata.
+    std::fs::create_dir_all(app.root.join("items/brakes")).unwrap();
+    std::fs::write(
+        app.root.join("items/brakes/REQ-0002.md"),
+        md("REQ-0002", "Deep", ""),
+    )
+    .unwrap();
+    std::fs::write(
+        app.root.join(".tessagraph/docs/SRS.yaml"),
+        "id: SRS\ntitle: Kept\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(app.root.join("tables")).unwrap();
+    std::fs::write(
+        app.root.join("tables/io.csv"),
+        "id,kind,title\nREQ-0009,requirement,Row\n",
+    )
+    .unwrap();
+    std::fs::write(app.root.join("tables/io.meta.yaml"), "title: IO\n").unwrap();
+    crate::refresh_app_states(&app).unwrap();
+
+    assert!(
+        crate::trash_move(&app, "item", "REQ-0009").is_err(),
+        "a table row"
+    );
+    let entries = [("item", "REQ-0002"), ("doc", "SRS"), ("table", "io")];
+    for (kind, id) in entries {
+        crate::trash_move(&app, kind, id).unwrap();
+    }
+    assert_eq!(items(&app, "")["total"], 1);
+    let list = crate::trash_list(&app).unwrap();
+    assert_eq!(list["items"].as_array().unwrap().len(), 3, "{list}");
+    for (kind, id) in entries {
+        crate::trash_restore(&app, kind, id).unwrap();
+    }
+    assert_eq!(items(&app, "")["total"], 3);
+    assert!(app.root.join("tables/io.meta.yaml").is_file());
+    assert_eq!(app.index.lock().unwrap().threads("REQ-0001").unwrap().len(), 1);
+
+    // Restoring what would break the project leaves it in the trash.
+    crate::trash_move(&app, "table", "io").unwrap();
+    write_item(&app.root, "REQ-0009", "Same id", "");
+    assert!(crate::trash_restore(&app, "table", "io").is_err());
+    assert!(app.root.join("trash/table/io.csv").is_file());
+    assert_eq!(items(&app, "")["total"], 3);
+    std::fs::remove_dir_all(&app.root).unwrap();
+}
+
+#[test]
+fn a_title_edit_keeps_the_rest_of_the_document() {
+    let app = app();
+    std::fs::write(
+        app.root.join(".tessagraph/docs/SRS.yaml"),
+        "id: SRS\ntitle: Old\nstatus: approved\nattrs:\n  context: AEB\nparts:\n  - type: heading\n    title: Scope\n",
+    )
+    .unwrap();
+    let before: Value = serde_json::from_str(&crate::doc_spec_json(&app, "SRS").unwrap()).unwrap();
+    crate::save_doc_spec(&app, "SRS", r#"{"id":"SRS","title":"New"}"#).unwrap();
+    let after: Value = serde_json::from_str(&crate::doc_spec_json(&app, "SRS").unwrap()).unwrap();
+    assert_eq!(after["spec"]["title"], "New");
+    for key in ["status", "attrs", "parts", "cards"] {
+        assert_eq!(after["spec"][key], before["spec"][key], "{key}");
+    }
+    std::fs::remove_dir_all(&app.root).unwrap();
+}
+
+#[test]
+fn a_refused_import_leaves_the_former_table() {
+    let app = app();
+    let csv = app.root.join("tables/io.csv");
+    std::fs::create_dir_all(app.root.join("tables")).unwrap();
+    let former = "id,kind,title\nREQ-0009,requirement,Row\n";
+    std::fs::write(&csv, former).unwrap();
+    crate::refresh_app_states(&app).unwrap();
+    let project = Project::load(&app.root).unwrap();
+    let doc = project.config.doc("SRS").unwrap().clone();
+    // This workbook holds the ids of the project: they would exist twice.
+    let duplicate = tessagraph_core::xlsx::export_doc(&project, &doc).unwrap();
+    for body in [b"PK not a workbook".as_slice(), &duplicate] {
+        assert!(crate::import_xlsx_core(&app, "io", body).is_err());
+        assert_eq!(std::fs::read_to_string(&csv).unwrap(), former);
+    }
+    let huge = vec![b'P'; 10 * 1024 * 1024 + 1];
+    assert!(crate::import_xlsx_route(&app, "name=io", &huge).is_err());
+    assert_eq!(std::fs::read_to_string(&csv).unwrap(), former);
+    assert_eq!(items(&app, "")["total"], 2);
+    std::fs::remove_dir_all(&app.root).unwrap();
+}
+
+#[test]
+fn totals_and_bodies_match_the_document_view() {
+    let app = app();
+    std::fs::create_dir_all(app.root.join("tables")).unwrap();
+    std::fs::write(
+        app.root.join("tables/io.csv"),
+        "id,kind,title,body\nREQ-0009,requirement,Row,Text of the row\n",
+    )
+    .unwrap();
+    write_item(&app.root, "REQ-0002", "a---b", "");
+    crate::refresh_app_states(&app).unwrap();
+    // The three are in the document through their kind alone.
+    let grid = items(&app, "doc=srs&limit=2");
+    assert_eq!(grid["items"].as_array().unwrap().len(), 2);
+    assert_eq!(grid["total"], 3);
+    assert_eq!(item(&app, "REQ-0009")["body_md"], "Text of the row");
+    assert_eq!(item(&app, "REQ-0002")["body_md"], "Body of REQ-0002.");
+    std::fs::remove_dir_all(&app.root).unwrap();
+}
+
+#[test]
+fn live_events_are_sent_as_they_were_framed() {
+    use std::io::Read;
+    let hub = crate::Hub::default();
+    let (_id, rx, _) = hub.subscribe_at("ana".into(), None);
+    hub.publish(r#"{"type":"edit"}"#.into());
+    let mut stream = crate::SseStream {
+        rx,
+        buf: Vec::new(),
+        pos: 0,
+        primed: true,
+    };
+    let mut out = [0u8; 256];
+    let n = stream.read(&mut out).unwrap();
+    assert_eq!(
+        std::str::from_utf8(&out[..n]).unwrap(),
+        "id: 1\ndata: {\"type\":\"edit\"}\n\n"
+    );
+}
+
+#[test]
+fn events_are_numbered_in_the_order_they_are_sent() {
+    let hub = crate::Hub::default();
+    let (_id, rx, _) = hub.subscribe_at("ana".into(), None);
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| (0..50).for_each(|_| hub.publish("{}".into())));
+        }
+    });
+    let ids = |frames: Vec<String>| -> Vec<u64> {
+        frames
+            .iter()
+            .map(|f| f[4..f.find('\n').unwrap()].parse().unwrap())
+            .collect()
+    };
+    let expected: Vec<u64> = (1..=400).collect();
+    assert_eq!(ids(rx.try_iter().collect()), expected);
+    assert_eq!(ids(hub.since(0)), expected);
+}

@@ -4,10 +4,9 @@
 //! valid PDFs, documented optimistic locking (two PATCHes on the same revision).
 #![allow(clippy::unwrap_used)]
 
-use crate::{diagram_pdf_bytes, item_json, patch_item, search::SearchState, trace::TraceState, App};
+use crate::{diagram_pdf_bytes, item_json, patch_item, App};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use tessagraph_core::store::Project;
 use tessagraph_index::Index;
 use tessagraph_typst::folio::PaperFormat;
@@ -40,16 +39,7 @@ fn corpus() -> PathBuf {
 
 fn app_for(root: &Path) -> App {
     let project = Project::load(root).unwrap();
-    App {
-        root: project.root.clone(),
-        index: Mutex::new(Index::open_memory(&project.root).unwrap()),
-        load_lock: Mutex::new(()),
-        hub: Default::default(),
-        schema: Mutex::new(project.schema.clone()),
-        trace: Mutex::new(TraceState::from_project(&project)),
-        search: Mutex::new(SearchState::from_project(&project).unwrap()),
-        project_cache: std::sync::Mutex::new(None),
-    }
+    App::new(Index::open_memory(&project.root).unwrap(), project).expect("app state")
 }
 
 /// Recursive set (relative path, size) of files under the root —
