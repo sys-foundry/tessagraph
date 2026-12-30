@@ -674,11 +674,11 @@ impl Index {
                 "SELECT i.id,
                    (SELECT COUNT(*) FROM links l JOIN items t ON t.id = l.dst
                      WHERE l.uid = i.uid AND t.kind = 'testcase' AND l.rel IN ({fwd_list})) +
-                   (SELECT COUNT(*) FROM items t JOIN links l ON l.uid = t.uid
+                   (SELECT COUNT(*) FROM links l CROSS JOIN items t ON t.uid = l.uid
                      WHERE t.kind = 'testcase' AND l.rel IN ({bwd_list}) AND l.dst = i.id) AS n_tests,
                    (SELECT COUNT(*) FROM links l JOIN items t ON t.id = l.dst
                      WHERE l.uid = i.uid AND t.kind = 'testcase' AND l.rel IN ({fwd_list}) AND t.status = 'verified') +
-                   (SELECT COUNT(*) FROM items t JOIN links l ON l.uid = t.uid
+                   (SELECT COUNT(*) FROM links l CROSS JOIN items t ON t.uid = l.uid
                      WHERE t.kind = 'testcase' AND l.rel IN ({bwd_list}) AND l.dst = i.id AND t.status = 'verified') AS n_verified
                  FROM items i
                  WHERE i.kind = 'requirement' AND i.status IN ('approved','implemented','verified')
@@ -719,6 +719,8 @@ impl Index {
     }
 
     pub fn coverage(&self, cfg: &Config) -> Result<Coverage> {
+        // CROSS JOIN keeps this order in SQLite: from the links to the item, not
+        // through every test case for each requirement.
         let fwd = sql_list(&cfg.rels_between(Kind::Requirement(), Kind::Testcase()));
         let bwd = sql_list(&cfg.rels_between(Kind::Testcase(), Kind::Requirement()));
         let sql = format!(
@@ -728,9 +730,9 @@ impl Index {
              FROM (
                SELECT i.uid,
                  (SELECT COUNT(*) FROM links l JOIN items t ON t.id = l.dst WHERE l.uid = i.uid AND t.kind='testcase' AND l.rel IN ({fwd})) +
-                 (SELECT COUNT(*) FROM items t JOIN links l ON l.uid = t.uid WHERE t.kind='testcase' AND l.rel IN ({bwd}) AND l.dst = i.id) AS n_tests,
+                 (SELECT COUNT(*) FROM links l CROSS JOIN items t ON t.uid = l.uid WHERE t.kind='testcase' AND l.rel IN ({bwd}) AND l.dst = i.id) AS n_tests,
                  (SELECT COUNT(*) FROM links l JOIN items t ON t.id = l.dst WHERE l.uid = i.uid AND t.kind='testcase' AND l.rel IN ({fwd}) AND t.status='verified') +
-                 (SELECT COUNT(*) FROM items t JOIN links l ON l.uid = t.uid WHERE t.kind='testcase' AND l.rel IN ({bwd}) AND l.dst = i.id AND t.status='verified') AS n_verified
+                 (SELECT COUNT(*) FROM links l CROSS JOIN items t ON t.uid = l.uid WHERE t.kind='testcase' AND l.rel IN ({bwd}) AND l.dst = i.id AND t.status='verified') AS n_verified
                FROM items i
                WHERE i.kind='requirement' AND i.status <> 'obsolete'
                  AND EXISTS (SELECT 1 FROM attrs a WHERE a.uid=i.uid AND a.key='priority' AND a.value='must')
