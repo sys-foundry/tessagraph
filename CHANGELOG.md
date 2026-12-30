@@ -25,4 +25,4 @@ First public release.
 - Debian 13 package, with SHA-512 checksums.
 - Experimental: copy of the index to PostgreSQL, automation entry point.
 
-[0.1.0]: https://github.com/sys-foundry/tessagraph/releases/tag/v0.1.0
+[0.1.0]: https://github.com/sys-foundry/tessagraph/releases
