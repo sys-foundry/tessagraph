@@ -1,8 +1,11 @@
 // Tessagraph — requirements / architecture document.
 #import "tessagraph.typ": *
+#import "/.tessagraph/build/cards.typ": render-card
 
 #let docid = sys.inputs.at("doc", default: "SRS")
-#let data = json("/.almcraft/build/" + docid + ".json")
+#let is-draft = sys.inputs.at("draft", default: "0") == "1"
+#let draft-at = sys.inputs.at("draft_at", default: "")
+#let data = json("/.tessagraph/build/" + docid + ".json")
 
 #let byid = {
   let index = (:)
@@ -14,12 +17,15 @@
 
 #show: frame.with(
   docid: docid,
+  draft: is-draft,
+  branding: brand-from-inputs(),
   doctitle: data.doc.title,
   project: data.project.name,
   key: data.project.key,
 )
 
 #cover(
+  draft: is-draft,
   project: data.project.name,
   key: data.project.key,
   docid: docid,
@@ -35,15 +41,60 @@
   ),
 )
 
+#let toc-depth = int(sys.inputs.at("toc_depth", default: "3"))
+#let want-tot = sys.inputs.at("table_of_tables", default: "") == "1" and int(sys.inputs.at("table_count", default: "0")) > 0
+#let want-tof = sys.inputs.at("table_of_figures", default: "") == "1" and int(sys.inputs.at("figure_count", default: "0")) > 0
+
 #pagebreak()
-#outline(title: [Contents], indent: 1.15em, depth: 2)
+// Table of contents: page numbers follow the part numbering, so an appendix
+// entry reads `A3`, not `9` — you can cite `Appendix A, A3` unambiguously.
+#show outline.entry: it => {
+  let parts = part-map()
+  let lab = page-label(parts, it.element.location().page())
+  let short = if lab.text == "" { "—" } else { lab.text.split(" ").at(0) }
+  link(it.element.location(), box(width: 100%)[
+    #h(12pt * (it.level - 1))
+    #it.body()
+    #box(width: 1fr, fill: none)[#h(1fr)#text(font: font-sans, size: 7.6pt, fill: ink-faint, short)]
+  ])
+}
+
+#block(above: 0pt)[#heading(level: 1, outlined: false, numbering: none)[Contents]]
+#outline(title: none, indent: 1.15em, depth: toc-depth)
+
+#if want-tot [
+  #pagebreak(weak: true)
+  #heading(level: 1, outlined: false, numbering: none)[List of tables]
+  #outline(title: none, target: figure.where(kind: table), indent: 1.15em)
+]
+
+#if want-tof [
+  #pagebreak(weak: true)
+  #heading(level: 1, outlined: false, numbering: none)[List of figures]
+  #outline(title: none, target: figure.where(kind: image), indent: 1.15em)
+]
+
 #pagebreak()
 
-#for section in data.sections [
-  #heading(level: 1, outlined: true)[#section.name]
-  #for id in section.ids [
-    #item-card(byid.at(id))
-    #eval("#h(0pt)<" + id.replace("-", "_") + ">", mode: "markup")
-    #v(8pt)
+#for part in data.parts [
+  #if part.page_break and part.id != data.parts.at(0).id [
+    #pagebreak()
+  ]
+  #metadata((prefix: part.page_prefix, kind: part.kind, id: part.id)) <tessagraph-mark>
+  #if part.label != "" [
+    #block(above: 4pt, below: 9pt)[
+      #text(font: font-sans, size: 7pt, tracking: 0.16em, fill: accent)[#upper(part.label)]
+      #v(3pt)
+      #line(length: 100%, stroke: 0.7pt + rule)
+    ]
+  ]
+  #for sec in part.sections [
+    #heading(level: sec.level, outlined: true)[#if sec.number != "" [#sec.number #h(4pt)]#sec.label]
+    #for id in sec.items [
+      #render-card(byid.at(id), doc: docid)
+      #eval("#h(0pt)<" + id + ">", mode: "markup")
+      #v(9pt) // SPIKE-33: spacing between cards reduced
+    ]
   ]
 ]
+#metadata(()) <tessagraph-end>

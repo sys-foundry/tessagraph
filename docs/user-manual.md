@@ -1,154 +1,308 @@
-# Tessagraph — user manual
+# User manual
 
-Covers the 0.1.x line: the `tessagraph` binary (CLI plus local server) and
-the embedded web UI.
+This manual covers the 0.1 series: the `tessagraph` command and its web
+interface. If you are new, start with [Getting started](getting-started.md).
 
-## 1. Installation
+- [Installation](#installation)
+- [Command reference](#command-reference)
+- [Web interface](#web-interface)
+- [Serving projects](#serving-projects)
+- [Printed documents](#printed-documents)
+- [Baselines and release gate](#baselines-and-release-gate)
+- [Reviews](#reviews)
+- [Excel exchange](#excel-exchange)
+- [PostgreSQL](#postgresql)
+- [Spell check](#spell-check)
+- [Automation](#automation)
+- [Troubleshooting](#troubleshooting)
+
+## Installation
 
 ### Debian 13 package
 
-Every release attaches `tessagraph_<version>_amd64.deb` (see the releases
-page for the exact file name) and `SHA512SUMS`. Download both into the same
-folder, check the package, then install it:
+Each release carries `tessagraph_<version>_amd64.deb` and `SHA512SUMS`. Download
+both from the [releases page](https://github.com/sys-foundry/tessagraph/releases)
+into the same folder, check the package, then install it:
 
 ```bash
 sha512sum --check SHA512SUMS
-sudo apt install ./tessagraph_<version>_amd64.deb
+sudo apt install ./tessagraph_*_amd64.deb
 ```
 
 The package is built and tested on Debian 13 (trixie), amd64. It installs
-`/usr/bin/tessagraph` and the Typst version it was tested with, in
-`/usr/lib/tessagraph/typst`, so PDF rendering works right away. Set
-`TESSAGRAPH_TYPST=/path/to/typst` to use another one. Uninstall:
-`sudo apt remove tessagraph`.
+`/usr/bin/tessagraph` and its own copy of Typst in `/usr/lib/tessagraph/typst`,
+so PDF documents work right away. To remove it: `sudo apt remove tessagraph`.
 
 ### From source
 
-```bash
-cargo install --git https://github.com/sys-foundry/tessagraph
-```
-
-Current stable Rust (workspace edition 2021).
-
-## 2. Quick start
+You need git, a C compiler, `pkg-config`, the OpenSSL headers, current stable
+Rust and Node.js 22. On Debian or Ubuntu, the system part is:
 
 ```bash
-# create a project (the key prefixes ids and file names)
-tessagraph init my-project --key DEMO
-
-# create and link two requirements
-tessagraph --root my-project new requirement "First requirement"
-tessagraph --root my-project new requirement "Second requirement" --doc SRS --section 1.1
-tessagraph --root my-project link REQ-0002 derived_from REQ-0001
-
-# start the web UI (default port 7801)
-tessagraph --root my-project serve --port 8080
+sudo apt install build-essential git libssl-dev pkg-config
 ```
 
-Open http://localhost:8080 in a browser. `--root` is a global flag (default:
-the current directory), so it works before or after the subcommand.
+Then build the web interface and the program:
 
-The server listens on `127.0.0.1` only, because the API has no authentication.
-`--host <address>` exposes it: use it behind an authenticating proxy.
+```bash
+git clone https://github.com/sys-foundry/tessagraph
+cd tessagraph
+bash scripts/build-web.sh
+```
 
-Multi-project: `tessagraph serve --projects-dir ./projects --port 8080` —
-every valid subdirectory becomes an independent project, served under
-`/api/p/<id>/...`.
+The result is `target/release/tessagraph`, a single file of about 55 MB that you
+can copy to a folder on your `PATH`. To print documents you also need
+[Typst](https://github.com/typst/typst/releases) on your `PATH`, or its location
+in `TESSAGRAPH_TYPST`.
 
-## 3. Command reference
+> [!NOTE]
+> `cargo install --git` leaves out the web interface: `serve` then answers
+> "web asset not found". Use the script above.
 
-| Command | What it does |
+## Command reference
+
+`tessagraph --help` and `tessagraph <command> --help` give every option.
+`--root <folder>` selects the project and defaults to the current folder.
+
+### Objects and links
+
+| Command | Purpose |
 |---|---|
-| `init [name] [--key KEY]` | create a repository |
-| `new <kind> <title> [--doc] [--section] [--owner] [--context] [-a k=v]` | create a work item (`requirement`, `arch`, `testcase`, `risk`, `defect`, `change`, `sop`) |
-| `list [--kind] [--status] [--doc]`, `show <id>` | list items; show one with its body and traceability |
-| `link <from> <rel> <to>`, `unlink <from> <rel> <to>` | add or remove a traceability link |
-| `check`, `links check`, `acr check`, `stats`, `gate` | validation, metamodel and acronym audits, statistics |
-| `query`, `index` | query the derived index; rebuild it |
-| `testrun record <case> [--verdict] [-r "2=38 ms\|OK"]`, `testrun list` | record or list test executions |
-| `render [doc] [--all] [-o out] [--draft] [--repair-templates]` | render documents to PDF with Typst |
-| `render-redline <doc> --from A --to B -o out.pdf` | redline PDF between two baselines or VCS revisions (`worktree` for the current state) |
-| `render-diagram <doc> -o out.pdf [--format a3\|a4]` | traceability diagram as ISO 7200 folios (SVG + PDF) |
-| `baseline`, `doc`, `collection` | freeze and verify snapshots, document structure, collections |
-| `review [-o out/dossier-review.pdf] [--signer] [--role] [--verify DIGEST] [--seal]` | signed review dossier; verify a digest or its seal |
-| `export-xlsx <doc> [-o]`, `import-xlsx <file> [--out]` | Excel round-trip |
-| `serve [--port] [--projects-dir]` | local server with the embedded web UI |
-| `pg-sync`, `pg-query`, `pg-govern` | PostgreSQL backend for team deployments |
-| `spell` | dictionary check of item bodies (section 6) |
-| `mcp --automation-read-root R --automation-write-root W` | automation entry point, experimental (section 7) |
+| `init [name] [--key KEY]` | Create a project in the `--root` folder |
+| `new <kind> <title>` | Create an object. Options: `--doc`, `--section`, `--owner`, `--context`, `-a key=value` |
+| `list`, `show <id>` | List objects, with `--kind`, `--status` and `--doc` filters; show one with its links |
+| `status <id> <status>` | Move an object to another workflow status |
+| `link <from> <relation> <to>`, `unlink …` | Add or remove a link |
+| `testrun record <case>`, `testrun list` | Record a test execution, for example `--verdict failed -r "2=38 ms\|OK"`; list them |
+| `pid list`, `pid migrate` | Show project-wide identifiers; give one to the objects that have none |
 
-`tessagraph --help` and `tessagraph <command> --help` are authoritative.
+The built-in kinds are `requirement`, `arch`, `testcase`, `risk`, `defect`,
+`change` and `sop`. You can [declare others](configuration.md#object-types-schemayaml).
 
-## 4. The web UI
+### Checks and analysis
 
-- **Topbar and contextual sub-bar**: the available commands change with the
-  active view; the `Ctrl+K` palette filters commands by label and view.
-- **Three views**: Document (TipTap editor), Grid (RevoGrid, cell editing),
-  Diagrams (paginated ISO A3/A4 SVG with zoom controls).
-- **Split View** (`Alt+S`): two independent panels (document, view or
-  selection) with `A → B` linking between selections.
-- **Save**: every edit stacks in one `PENDING` queue; `Ctrl+S` flushes it as
-  one coalesced PATCH per object, and the status bar reports what was saved.
-- **Approvals, Baselines, Redline**: review queue and threads, baseline freeze
-  (project or document), revision PDF between two references.
-- **Data**: Excel export of the current document; Excel import re-ingested as
-  `tables/<name>.csv` (fresh ids required, a duplicate is refused); objects
-  coming from `tables/` are read-only (`409 locked-table`) — editing goes
-  through the source file.
-- **PDF**: document export, A3/A4 diagrams and redlines are served by the
-  binary itself — no CDN, no external service.
+| Command | Purpose |
+|---|---|
+| `check [--strict]` | Apply the rules. Exit code 1 on an error, or on a warning with `--strict` |
+| `links check` | Check the types and the number of links of each relation. Exit code 1 on a deviation |
+| `acr check`, `acr list` | Audit [acronyms](acronyms.md); list them |
+| `matrix [--from kind] [--to kind] [--format csv]` | Print the traceability matrix |
+| `suspects [--json]` | List objects whose evidence failed or whose links are broken |
+| `stats` | Count objects by status, and show coverage |
+| `gate [--baseline name]` | Release decision: rules, coverage, and drift from a baseline |
 
-## 5. PDF rendering
+### Documents and baselines
+
+| Command | Purpose |
+|---|---|
+| `render [doc] [--all] [--draft] [-o folder]` | Print documents as PDF |
+| `render-redline <doc> --from A --to B -o file.pdf` | Print the differences between two states |
+| `render-diagram <doc> -o file.pdf [--format a3\|a4]` | Print the traceability diagram, as PDF and SVG |
+| `doc list`, `show`, `import`, `add`, `move`, `remove`, `release` | Manage the structure of a document |
+| `collection list`, `show`, `new`, `query`, `members`, `release` | Manage named sets of objects |
+| `baseline create`, `list`, `show`, `diff`, `verify`, `restore` | Freeze, compare and restore a state |
+| `review` | Print the sealed review file |
+| `export-xlsx <doc>`, `import-xlsx <file> --out <table>` | Exchange with Excel |
+| `ui [--doc id] [--out file.html]` | Write a read-only copy of the project in one HTML file |
+
+### Index and server
+
+| Command | Purpose |
+|---|---|
+| `serve [--port] [--host] [--allow-host] [--projects-dir]` | Start the web interface |
+| `index sync`, `index rebuild`, `index status` | Maintain the local index |
+| `query [--kind] [--status] [--text] [--sql]` | Search the index |
+| `pg-sync`, `pg-query`, `pg-govern` | Experimental [PostgreSQL](#postgresql) commands |
+| `bench` | Generate objects and [measure speed](benchmark.md) |
+| `spell`, `mcp` | [Spell check](#spell-check) and [automation](#automation) |
+
+## Web interface
+
+![Split view: a specification on the left, a grid on the right](images/split-view.png)
+
+The interface has three views of the same objects:
+
+- **Document**: read and edit the specification section by section.
+- **Grid**: one row per object, with editable cells and filters.
+- **Diagrams**: the links, drawn on A3 or A4 sheets.
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl+S` | Save all pending changes |
+| `Ctrl+K` | Open the command and search palette |
+| `Alt+S` | Open or close the split view |
+
+**Saving.** Changes wait in one queue; the `Save` button shows how many there
+are. Saving sends one update per object. If somebody changed the same field in
+the meantime, the server refuses and nothing is overwritten:
+[Editing](editing.md) explains how.
+
+**Side panel.** Properties and links of the selected object, its comments and
+approvals, and its history.
+
+**Data menu.** PDF of the document, of the diagrams and of a redline; Excel
+export and import.
+
+Objects that come from a [table](configuration.md#tables) are read-only in the
+interface: edit the CSV or TOML file.
+
+## Serving projects
 
 ```bash
-tessagraph --root my-project render --all -o my-project/out
-tessagraph --root my-project render SRS --draft -o my-project/out
-tessagraph --root my-project render-diagram SRS -o out/SRS-diagram.pdf --format a4
-tessagraph --root my-project render-redline SRS --from baseline-A --to worktree -o out/redline.pdf
+tessagraph --root my-project serve                  # one project, port 7801
+tessagraph serve --projects-dir ./projects          # several projects
 ```
 
-Drafts are watermarked, suffixed `-draft` and stamped with the moment they
-were taken: they are for publication review only. Templates live in the
-project's `templates/`; `--repair-templates` reinstalls the bundled ones.
+With `--projects-dir`, each subfolder that holds a valid project becomes
+available in the project selector. Its API is under `/api/p/<id>/`.
 
-## 6. Spell check
+### Exposing the server
+
+The server listens on `127.0.0.1`, so only your machine can reach it. **The API
+has no authentication**: whoever can reach the port can read and change the
+project.
+
+`--host <address>` makes it listen elsewhere. Do this only behind a reverse proxy
+that authenticates users and provides HTTPS, and block direct access to the port
+with a firewall. Names in comments and approvals are typed by the user; they do
+not prove who wrote them.
+
+The server answers only to `localhost`, to plain IP addresses and to the names
+that you allow, and it refuses changes sent by a page of another site. Give the
+public name of your proxy with `--allow-host`:
 
 ```bash
-cd my-project
+tessagraph serve --allow-host alm.example.org
+```
+
+## Printed documents
+
+```bash
+tessagraph render --all                     # out/<KEY>-<DOC>.pdf
+tessagraph render SRS --draft               # watermarked, with the suffix -draft
+tessagraph render-diagram SRS -o out/SRS-diagram.pdf --format a4
+tessagraph render-redline SRS --from v1.0 --to worktree -o out/redline.pdf
+```
+
+`render-diagram` and `render-redline` need the document structure. If it does not
+exist yet, create it with `tessagraph doc import SRS`. For a redline, a state is
+a baseline name, a git or jj revision, or `worktree`.
+
+The templates are in the `templates/` folder of the project. `tessagraph.typ`
+holds the visual identity: colours, fonts and cover page. To put back the
+original templates, run `render --repair-templates`; this **overwrites** your own
+changes to them.
+
+## Baselines and release gate
+
+```bash
+tessagraph baseline create v1.0
+tessagraph baseline verify v1.0             # exit code 1 if something moved
+tessagraph baseline restore v1.0
+tessagraph gate --baseline v1.0
+```
+
+A baseline covers the project, or one document or collection with `--scope`. It
+stores the hash of each object and the current git or jj revision. Restoring
+reads the files from that revision, so commit before you create a baseline.
+`restore` refuses to discard uncommitted changes unless you add `--force`.
+
+`gate` fails, with exit code 1, when a rule reports an error, when a requirement
+with `priority: must` is not verified, or when the project has moved since the
+given baseline. In a CI job:
+
+```bash
+tessagraph check --strict && tessagraph gate
+```
+
+## Reviews
+
+In the web interface, comment on an object, then mark it reviewed, approved or
+rejected. `tessagraph review` prints the result with a digest and a seal:
+
+```bash
+tessagraph review --signer "A. Reviewer" --role "Quality manager"
+tessagraph review --verify <digest> --seal <seal>
+```
+
+The seal uses a key kept in `.tessagraph/signing.key`. Git ignores this file.
+Back it up: without it, old seals can no longer be verified. The seal shows that
+the content has not changed since it was sealed with this key. It is not a
+qualified electronic signature.
+
+> [!WARNING]
+> Comments, approvals and history are in `.tessagraph/index.sqlite`, not in git.
+> Back up this file and do not delete it. `tessagraph index rebuild` refreshes
+> the index and keeps them.
+
+## Excel exchange
+
+```bash
+tessagraph export-xlsx SRS -o out/srs.xlsx
+tessagraph import-xlsx new-items.xlsx --out tables/new-items.csv
+```
+
+The export has one row per object, with one `attr.<name>` column per attribute.
+The import writes a [table](configuration.md#tables) in `tables/`. It needs the
+`id`, `title` and `kind` columns.
+
+The import adds **new** objects. If an identifier already exists elsewhere in the
+project, the import is refused and nothing changes, so an exported file cannot be
+edited and imported again over the same objects.
+
+## PostgreSQL
+
+The PostgreSQL commands are experimental. They copy the index to a database and
+query it. The web interface does not use PostgreSQL.
+
+```bash
+tessagraph pg-sync  --url 'postgres://user@db.example.org/tessagraph'
+tessagraph pg-query --url 'postgres://user@db.example.org/tessagraph' --kind requirement
+```
+
+The connection is encrypted and the server certificate is verified. For a server
+on the same machine, add `?sslmode=disable` to the address. For a test server
+with a self-signed certificate, set `TESSAGRAPH_PG_VERIFY=0`.
+
+> [!CAUTION]
+> `pg-govern` is a demonstration: it writes sample accounts, a comment and an
+> approval, then shows that the audit table refuses changes. Run it on a test
+> database only.
+
+## Spell check
+
+```bash
 tessagraph spell
 ```
 
-Reports words that are not in the built-in English starter dictionary, one
-line per occurrence (`items/REQ-0001.md: quikly`), capped at 20 lines, then
-the total count. YAML front matter is not scanned. `spell` reads the project
-in the **current directory**: run it from the project root. A project teaches
-its own vocabulary in `.tessagraph/spell.dic`, one word per line:
+The command reports words of the object texts that are missing from its small
+English list, up to 20 lines, then the total. Add the vocabulary of your project
+to `.tessagraph/spell.dic`, one word per line.
 
-```
-braking
-quikly
-```
+## Automation
 
-## 7. Automation (experimental)
-
-`tessagraph mcp` starts a bounded JSON-RPC skeleton on stdin and stdout:
+`tessagraph mcp` is the starting point of a Model Context Protocol server, over
+standard input and output:
 
 ```bash
 tessagraph mcp --automation-read-root /srv/projects --automation-write-root /srv/projects
 ```
 
-It refuses to start (exit code 2) unless **both** roots are given, rejects any
-line larger than 1 MiB, and exposes **no tools yet**: every request carrying a
-method and an id answers with the JSON-RPC error `-32601`, and notifications
-get no answer. The server tools will arrive behind the same contract.
+In 0.1 it offers **no tool**: every request gets the "method not found" error
+(`-32601`). It refuses to start without both folders, and it refuses messages
+over 1 MiB.
 
-## 8. Troubleshooting
+## Troubleshooting
 
-| Symptom | Cause and fix |
+| What you see | What to do |
 |---|---|
-| `cannot run typst` | the Debian package includes `typst`; otherwise install it on `PATH` or set `TESSAGRAPH_TYPST` |
-| "address already in use" | the port is taken — pick another `--port` (the default is 7801) |
-| PDF not regenerated | templates live in the project's `templates/`; re-run `render` after editing them |
-| `409 locked-table` | the object comes from `tables/` — edit the source CSV or TOML, not the UI |
-| `spell` reports nothing, or the wrong project | it reads the current directory — `cd` to the project root first |
-| `mcp` exits with code 2 | both `--automation-read-root` and `--automation-write-root` are required |
+| `no Tessagraph project at …` | Go to the project folder, or give it with `--root` |
+| `web asset not found` in the browser | The program was built without the web interface: run `scripts/build-web.sh` |
+| `cannot run typst` | Install Typst on your `PATH`, or set `TESSAGRAPH_TYPST`. The Debian package includes it |
+| `no document SRS` | Create its structure: `tessagraph doc import SRS` |
+| "Address already in use" | Choose another port with `--port` |
+| `illegal transition` | The message lists the allowed statuses; the workflow is in `.tessagraph/config.yaml` |
+| `duplicate id` | The same identifier is in two files, or in a file and a table: remove one |
+| `unknown host name` | Allow the name with [`--allow-host`](#exposing-the-server) |
+| `409 locked-table` | The object comes from a table: edit the file in `tables/` |
+| `409 conflict` | Somebody changed the same field: reload the object and apply your change again |

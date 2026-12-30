@@ -1,74 +1,56 @@
-# Acronyms (`ABR` objects)
+# Acronyms
 
-## Why an object, not a Typst package
+An acronym is an object like a requirement: it has an identifier, a status and a
+review. Tessagraph expands it in printed documents and reports the ones that you
+forgot to declare.
 
-Packages exist — [`i-am-acro`](https://typst.app/universe/package/i-am-acro/),
-`acrotastic`, `abbr`, `abbrev` — and they display well: expansion at first
-occurrence, suffixes, multi-language.
-
-None of them knows what a repository artifact is. Here, an acronym needs an ID,
-a lifecycle, review, and a share in document coverage. That is what the Rust
-engine provides; Typst only consumes it.
-
-## Declaring an acronym
+## Declare an acronym
 
 ```bash
-tessagraph new acronym "Engine control unit" --attr short=ECU --doc SRS --section 1.1
+tessagraph new acronym "Engine control unit" -a short=ECU --doc SRS --section 1.1
 ```
 
-| Source | Role |
+| Part | Role |
 |---|---|
-| type | `acronym`, prefix `ABR` |
-| `attrs.short` | the short form — **the only required field**: without it the object exists but is never expanded |
-| `title` (or `attrs.long`) | the expanded form |
-| body | the definition, reused in the list |
+| Identifier | Starts with `ABR` |
+| Attribute `short` | The short form. **Required**: without it, nothing is expanded |
+| Title, or attribute `long` | The long form |
+| Text | The definition, shown in the list |
 
-## What rendering does automatically
+## What happens in documents
 
-1. **First-occurrence expansion**, once per document: `ECU` →
-   `Engine control unit (ECU)`, then `ECU` alone.
-2. **List at the top of the document**, restricted to acronyms **actually
-   used** — no ghost list of declared-but-never-written short forms.
-3. **Code protection**: a short form in backticks or a fenced block is never
-   rewritten (`ECU --force` stays intact).
+1. The first `ECU` becomes `Engine control unit (ECU)`. The next ones stay as they
+   are.
+2. A list of the acronyms that the document really uses appears at its start.
+3. Code is never changed: `ECU --force` between backticks stays the same.
 
-The mechanism lives in `crates/tessagraph-core/src/acronym.rs`, wired into
-`render.rs` in two passes: one probe pass collects the short forms in use, the
-second expands and inserts the list.
-
-## Accepted limits
-
-- **No plural handling**: `ECUs` is not matched (a rule per language would be
-  needed). Write the short form in the singular.
-- **No detection of undeclared acronyms**: the engine expands what is declared,
-  it does not invent. An `acr check` pass (undeclared usage, unused
-  declaration) is the natural extension — `Expander::unused()` already exposes
-  half of the work.
-- **Project scope**: the registry belongs to the repository, not to a document.
-  An acronym defined for one subsystem is expanded in every document;
-  `attrs.doc` does not filter yet.
-
-## Auditing: `tessagraph acr check`
+## Audit
 
 ```bash
-tessagraph acr check          # human-readable report, exit 1 on error
-tessagraph acr check --json   # for tooling
-tessagraph acr list           # declared registry
+tessagraph acr check          # report; exit code 1 on an error
+tessagraph acr check --json   # the same, for a script
+tessagraph acr list           # declared acronyms
 ```
 
-| Code | Severity | What it catches |
+| Code | Severity | Meaning |
 |---|---|---|
-| `E-ACR-01` | error | acronym without `attrs.short`, or a short form that is not one (`too-long`) |
-| `E-ACR-02` | error | the same short form declared twice with **different** expanded forms |
-| `W-ACR-03` | warning | short form used at least twice without a declaration, with the command to create it |
-| `W-ACR-04` | warning | declared short form never used in the repository |
+| `E-ACR-01` | Error | No short form, or an invalid one |
+| `E-ACR-02` | Error | One short form declared twice, with different meanings |
+| `W-ACR-03` | Warning | A short form used at least twice and not declared |
+| `W-ACR-04` | Warning | A declared acronym that no object uses |
 
-Findings also surface in `tessagraph check`, the UI dashboard and
-`tessagraph gate` — a quality rule that only applies to a command nobody runs
-is not a rule.
+These findings also appear in `tessagraph check` and count in `tessagraph gate`.
 
-**False positives**: the scan keeps 2–5 character tokens with at least two
-capitals and at most one lowercase, outside code. `PDF`, `ECU`, `4x4` pass;
-so do `The`, `system`, `TODO` (3 capitals) — hence the two-occurrence
-threshold before W-ACR-03: a single hit may be a common English acronym, two
-hits in one repository is a missing declaration.
+**What counts as an acronym.** A word of 2 to 5 characters with at least two
+capital letters, outside code. A word such as `TODO` matches too, which is why
+`W-ACR-03` waits for the second use.
+
+## Limits
+
+- **No plural**: `ECUs` is not recognised. Write the short form in the singular.
+- **One list for the project**: an acronym declared for one subsystem is expanded
+  in every document.
+
+[Packages for Typst](https://typst.app/universe/package/i-am-acro/) also expand
+acronyms. They do not know the objects of a project, which is why Tessagraph does
+this work itself.

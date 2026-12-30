@@ -1,20 +1,38 @@
 // Tessagraph — bidirectional traceability matrix (requirement -> test case).
 #import "tessagraph.typ": *
+#import "/.tessagraph/build/cards.typ": render-card
+#let is-draft = sys.inputs.at("draft", default: "0") == "1"
+#let draft-at = sys.inputs.at("draft_at", default: "")
 
 #let docid = sys.inputs.at("doc", default: "TRC")
-#let data = json("/.almcraft/build/" + docid + ".json")
+#let data = json("/.tessagraph/build/" + docid + ".json")
 #let m = data.matrix
 #let cols = m.cols
 
+// Latest execution verdict per test case — it decides the matrix
+// colour, not the artifact status alone.
+#let latest-verdict = {
+  let runs = data.items.filter(it => it.kind == "testrun")
+  let out = (:)
+  for r in runs.sorted(key: r => r.attrs.at("executed_at", default: "")) {
+    for l in r.links {
+      if l.rel == "executes" { out.insert(l.to, r.attrs.at("verdict", default: "")) }
+    }
+  }
+  out
+}
+
 #let cell-fill(state) = {
-  if state == "verified" { ok.lighten(78%) }
+  if state == "failed" { bad.lighten(84%) }
+  else if state == "verified" { ok.lighten(78%) }
   else if state == "covered" { accent.lighten(80%) }
   else if state == "planned" { tint }
   else { white }
 }
 
 #let cell-mark(state) = {
-  if state == "verified" [●]
+  if state == "failed" [✗]
+  else if state == "verified" [●]
   else if state == "covered" [◐]
   else if state == "planned" [○]
   else []
@@ -22,6 +40,8 @@
 
 #show: frame.with(
   docid: docid,
+  draft: is-draft,
+  branding: brand-from-inputs(),
   doctitle: data.doc.title,
   project: data.project.name,
   key: data.project.key,
@@ -33,6 +53,7 @@
 #let verified = m.rows.filter(r => r.cells.contains("verified"))
 
 #cover(
+  draft: is-draft,
   project: data.project.name,
   key: data.project.key,
   docid: docid,
@@ -66,19 +87,23 @@
   ..m.rows.map(r => (
     text(font: font-mono, size: 6.4pt, fill: accent, r.id),
     text(font: font-sans, size: 7.4pt, r.title),
-    ..r.cells.map(state => box(
-      width: 14mm,
-      height: 8.5mm,
-      fill: cell-fill(state),
-      stroke: 0.2pt + rule.lighten(30%),
-      radius: 1pt,
-    )[#align(center + horizon, text(font: font-sans, size: 6pt, fill: ink-soft, cell-mark(state)))]),
+    ..r.cells.enumerate().map(((i, state)) => {
+      let v = data.matrix.verdicts.at(m.cols.at(i).id, default: "")
+      let eff = if state == "none" { state } else if v == "failed" { "failed" } else { state }
+      box(
+        width: 14mm,
+        height: 8.5mm,
+        fill: cell-fill(eff),
+        stroke: 0.2pt + rule.lighten(30%),
+        radius: 1pt,
+      )[#align(center + horizon, text(font: font-sans, size: 6pt, fill: ink-soft, cell-mark(eff)))]
+    }),
   )).flatten(),
   table.hline(stroke: 0.5pt + rule),
 )]
 
 #v(3mm)
-#text(font: font-sans, size: 6.8pt, fill: ink-faint)[● covered by a verified test   ◐ covered, test not yet verified   ○ test planned   blank: no trace.  Columns are test cases TC-0001 … TC-0008, see the test report.]
+#text(font: font-sans, size: 6.8pt, fill: ink-faint)[✗ last execution failed · ● covered by a verified test   ◐ covered, test not yet verified   ○ test planned   blank: no trace.  Columns are test cases TC-0001 … TC-0008, see the test report.]
 
 #v(6mm)
 
