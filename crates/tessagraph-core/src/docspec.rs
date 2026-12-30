@@ -168,6 +168,50 @@ pub fn check_doc_id(id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Write one of the two models kept in `docs/<id>.yaml` (or a collection).
+///
+/// `Document` and `DocSpec` describe different sides of the same file: the
+/// keys of the other one, and those nobody knows, are kept as they are. A file
+/// that cannot be read is left alone rather than overwritten.
+pub(crate) fn save_side<T: Serialize>(path: &Path, header: &str, value: &T) -> Result<()> {
+    let own = serde_json::to_value(value)?;
+    let mut kept: BTreeMap<String, crate::yaml::Value> = BTreeMap::new();
+    if path.is_file() {
+        let text =
+            std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+        if !text.trim().is_empty() {
+            kept = crate::yaml::from_str(&text)
+                .with_context(|| format!("{} is not valid, fix it before saving", path.display()))?;
+        }
+    }
+    kept.retain(|key, _| own.get(key).is_none());
+    let mut text = format!("{header}{}", crate::yaml::to_string(value)?);
+    if !kept.is_empty() {
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&crate::yaml::to_string(&kept)?);
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    crate::store::write_atomic(path, text.as_bytes())
+        .with_context(|| format!("cannot write {}", path.display()))
+}
+
+/// Letter of the nth appendix, from 0: A … Z, then AA, AB…
+fn appendix_letter(mut n: usize) -> String {
+    let mut out = String::new();
+    loop {
+        out.insert(0, char::from(b'A' + (n % 26) as u8));
+        n /= 26;
+        if n == 0 {
+            return out;
+        }
+        n -= 1;
+    }
+}
+
 impl DocSpec {
     pub fn dir(root: &Path) -> PathBuf {
         crate::store::config_dir(root).join("docs")
@@ -192,12 +236,9 @@ impl DocSpec {
     pub fn save(&self, root: &Path) -> Result<PathBuf> {
         check_doc_id(&self.id)?;
         let p = Self::path(root, &self.id);
-        if let Some(dir) = p.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
         let header = "# Tessagraph document structure — front matter, main body, appendices,\n\
                       # and the document's own attributes (export control, confidentiality, logo).\n\n";
-        std::fs::write(&p, format!("{header}{}", crate::yaml::to_string(self)?))?;
+        save_side(&p, header, self)?;
         Ok(p)
     }
 
@@ -223,26 +264,66 @@ impl DocSpec {
             .unwrap_or_else(|| Self::default_for(doc))
     }
 
-    /// Page-number prefix of each part, in order: `FM`, ``, `A`, … — an
-    /// appendix without an explicit letter takes the next one alphabetically.
-    pub fn page_prefixes(&self) -> Vec<String> {
-        let mut letters = 0usize;
+    /// Letter of each part, in order: empty outside the appendices. Every
+    /// appendix counts, so one without a letter follows its position.
+    fn letters(&self) -> Vec<String> {
+        let mut appendices = 0usize;
         self.parts
             .iter()
             .map(|p| {
-                if !p.page_prefix.trim().is_empty() {
-                    return p.page_prefix.trim().to_string();
+                if p.numbering != Numbering::Appendix {
+                    return String::new();
                 }
-                if p.numbering == Numbering::Appendix {
-                    if !p.letter.trim().is_empty() {
-                        return p.letter.trim().to_string();
-                    }
-                    letters += 1;
-                    return ((b'A' + (letters as u8 - 1)) as char).to_string();
+                let derived = appendix_letter(appendices);
+                appendices += 1;
+                match p.letter.trim() {
+                    "" => derived,
+                    declared => declared.to_string(),
                 }
-                String::new()
             })
             .collect()
+    }
+
+    /// Page-number prefix of each part, in order: `FM`, ``, `A`, … — an
+    /// appendix without an explicit prefix takes its letter.
+    pub fn page_prefixes(&self) -> Vec<String> {
+        self.parts
+            .iter()
+            .zip(self.letters())
+            .map(|(p, letter)| match p.page_prefix.trim() {
+                "" => letter,
+                declared => declared.to_string(),
+            })
+            .collect()
+    }
+
+    /// Number of a heading and of the objects under it.
+    ///
+    /// `outline_number` positions *objects* in a wider outline: prefix +
+    /// heading number + rank inside that heading. The headings themselves keep
+    /// their own numbering. With prefix `PREF`, the first object under heading
+    /// 1 is `PREF1-1`.
+    fn numbers(
+        &self,
+        numbering: Numbering,
+        letter: &str,
+        dotted: String,
+        objects: usize,
+    ) -> (String, Vec<String>) {
+        let number = match numbering {
+            _ if dotted.is_empty() => String::new(),
+            Numbering::None => String::new(),
+            Numbering::Decimal => dotted,
+            Numbering::Appendix => format!("{letter}-{dotted}"),
+        };
+        let prefix = self.attr("outline_number").trim();
+        let outlines = (1..=objects)
+            .map(|rank| match number.as_str() {
+                "" => String::new(),
+                n => format!("{prefix}{n}-{rank}"),
+            })
+            .collect();
+        (number, outlines)
     }
 
     /// Attribute lookup with the sensible fallback chain the templates expect.
@@ -427,21 +508,11 @@ impl DocSpec {
 
         let mut used: std::collections::HashSet<String> = Default::default();
         let mut out: Vec<EmittedPart> = Vec::new();
-        let mut appendix_index = 0usize;
+        let letters = self.letters();
+        let prefixes = self.page_prefixes();
 
-        for part in &self.parts {
-            // Appendix letter: declared, else A, B, C…
-            let letter = if part.numbering == Numbering::Appendix {
-                if !part.letter.trim().is_empty() {
-                    part.letter.trim().to_string()
-                } else {
-                    appendix_index += 1;
-                    ((b'A' + (appendix_index as u8 - 1)) as char).to_string()
-                }
-            } else {
-                String::new()
-            };
-
+        for (at, part) in self.parts.iter().enumerate() {
+            let letter = &letters[at];
             let mut counters = [0u32; 6];
             let mut sections: Vec<EmittedSection> = Vec::new();
             for sec in &part.sections {
@@ -468,39 +539,8 @@ impl DocSpec {
                 // level-1 heading there is no "0.1", the heading is unnumbered.
                 let has_ancestor =
                     (level == 1) || (level >= 2 && counters[0] > 0 && (level == 2 || counters[1] > 0));
-                let number = if !has_ancestor {
-                    String::new()
-                } else {
-                    match part.numbering {
-                        Numbering::None => String::new(),
-                        Numbering::Decimal => dotted,
-                        Numbering::Appendix => format!("{letter}-{dotted}"),
-                    }
-                };
-                // A part with `numbering: none` never numbers its headings, even
-                // if a level-1 counter was already running in a previous part.
-                let number = if part.numbering == Numbering::None {
-                    String::new()
-                } else {
-                    number
-                };
-
-                // `outline_number` positions *objects* in a wider outline:
-                // prefix + heading number + rank inside that heading. The
-                // headings themselves keep their own numbering. With prefix
-                // `PREF`, the first object under heading 1 is `PREF1-1`.
-                let op = self.attr("outline_number").trim().to_string();
-                let outlines: Vec<String> = ids
-                    .iter()
-                    .enumerate()
-                    .map(|(i, _)| {
-                        if number.is_empty() {
-                            String::new()
-                        } else {
-                            format!("{op}{number}-{}", i + 1)
-                        }
-                    })
-                    .collect();
+                let dotted = if has_ancestor { dotted } else { String::new() };
+                let (number, outlines) = self.numbers(part.numbering, letter, dotted, ids.len());
 
                 sections.push(EmittedSection {
                     label: if part.numbering == Numbering::None {
@@ -523,7 +563,7 @@ impl DocSpec {
             out.push(EmittedPart {
                 id: part.id.clone(),
                 label: part.label.clone(),
-                page_prefix: part.page_prefix.clone(),
+                page_prefix: prefixes[at].clone(),
                 kind: kind.to_string(),
                 page_break: part.page_break,
                 numbered: part.numbering != Numbering::None,
@@ -544,22 +584,13 @@ impl DocSpec {
                 .iter()
                 .position(|p| p.numbered)
                 .or(if out.is_empty() { None } else { Some(0) });
-            let target = idx.and_then(|i| out.get_mut(i));
+            let target = idx.and_then(|i| Some((out.get_mut(i)?, self.parts.get(i)?, letters.get(i)?)));
             match target {
-                Some(p) => {
-                    let n = p.sections.len() + 1;
-                    let number = if p.numbered { format!("{n}") } else { String::new() };
-                    let outlines = leftovers
-                        .iter()
-                        .enumerate()
-                        .map(|(i, _)| {
-                            if number.is_empty() {
-                                String::new()
-                            } else {
-                                format!("{number}.{}", i + 1)
-                            }
-                        })
-                        .collect();
+                Some((p, part, letter)) => {
+                    // The next top-level heading of the part.
+                    let next = p.sections.iter().filter(|s| s.level == 1).count() + 1;
+                    let (number, outlines) =
+                        self.numbers(part.numbering, letter, next.to_string(), leftovers.len());
                     p.sections.push(EmittedSection {
                         label: "Other items".into(),
                         number,
@@ -660,6 +691,63 @@ mod tests {
     }
 
     #[test]
+    fn both_models_of_a_document_survive_each_other() {
+        let root = std::env::temp_dir().join(format!("tsg-docspec-both-{}", std::process::id()));
+        let mut s = spec();
+        s.attrs.insert("doc_code".into(), "ACME-1".into());
+        s.save(&root).unwrap();
+        let mut d = crate::doclib::Document::load(&root, "D").unwrap();
+        d.place("REQ-1", "scope", None);
+        d.save(&root).unwrap();
+        let mut s = DocSpec::load(&root, "D").unwrap().unwrap();
+        assert_eq!(s.attr("doc_code"), "ACME-1");
+        assert_eq!(s.parts.len(), spec().parts.len());
+        s.title = "Renamed".into();
+        s.save(&root).unwrap();
+        let d = crate::doclib::Document::load(&root, "D").unwrap();
+        assert_eq!((d.title.as_str(), d.revision), ("Renamed", 2));
+        assert!(d.contains("REQ-1"));
+        // An unreadable file is never overwritten.
+        std::fs::write(DocSpec::path(&root, "D"), "{: ::").unwrap();
+        assert!(s.save(&root).is_err());
+        assert_eq!(
+            std::fs::read_to_string(DocSpec::path(&root, "D")).unwrap(),
+            "{: ::"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn appendix_letters_follow_the_position() {
+        let appendix = |letter: &str| {
+            let mut p = spec().parts.remove(0);
+            p.numbering = Numbering::Appendix;
+            p.page_prefix = String::new();
+            p.letter = letter.into();
+            p.sections = vec![SectionSpec {
+                label: "S".into(),
+                level: 1,
+                match_: format!("sec{letter}"),
+            }];
+            p
+        };
+        let mut s = spec();
+        s.attrs.insert("outline_number".into(), "P".into());
+        s.parts = vec![appendix("A"), appendix("")];
+        assert_eq!(s.page_prefixes(), vec!["A", "B"]);
+        let stray = WorkItem::new("REQ-1", crate::model::Kind::Requirement(), "x");
+        let (parts, lost) = s.assemble(&[&stray]);
+        assert_eq!(lost, 0);
+        assert_eq!(parts[1].page_prefix, "B");
+        assert_eq!(parts[1].sections[0].number, "B-1");
+        let other = parts[0].sections.last().unwrap();
+        assert_eq!(other.number, "A-2");
+        assert_eq!(other.outlines, vec!["PA-2-1"]);
+        assert_eq!(appendix_letter(25), "Z");
+        assert_eq!(appendix_letter(26), "AA");
+    }
+
+    #[test]
     fn numbers_each_part_its_own_way() {
         let s = spec();
         assert_eq!(strip_number("2.1 Threat detection"), "Threat detection");
@@ -738,9 +826,7 @@ mod tests {
             page_break: true,
             sections: Vec::new(),
         });
-        // observed behavior: every appendix without a declared letter falls
-        // back on "A" (the fallback does not sequence appendices among themselves)
-        assert_eq!(s.page_prefixes()[3], "A");
+        assert_eq!(s.page_prefixes()[3], "B");
     }
 
     #[test]
@@ -841,10 +927,9 @@ mod tests {
         // orphans are parked in the first numbered part
         let autres = parts[1].sections.last().unwrap();
         assert_eq!(autres.label, "Other items");
-        assert_eq!(autres.number, "4");
+        assert_eq!(autres.number, "3");
         assert_eq!(autres.items, vec!["REQ-5".to_string()]);
-        // observed behavior: auto-section outline with dot separator
-        assert_eq!(autres.outlines, vec!["4.1".to_string()]);
+        assert_eq!(autres.outlines, vec!["3-1".to_string()]);
     }
 
     #[test]

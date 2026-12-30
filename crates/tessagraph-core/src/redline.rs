@@ -8,6 +8,7 @@
 //! unit tests cover and what the Dioxus server will reuse.
 
 use crate::baseline;
+use crate::config::Config;
 use crate::doclib::Document;
 use crate::model::WorkItem;
 use crate::store::Project;
@@ -25,6 +26,8 @@ pub struct Snapshot {
     pub items: BTreeMap<String, WorkItem>,
     /// item id -> section title (document placement).
     pub placement: BTreeMap<String, String>,
+    /// Section titles, empty sections included.
+    pub sections: Vec<String>,
 }
 
 /// Change of a structured field, rendered "before → after" in the PDF.
@@ -84,24 +87,31 @@ fn short_rev(rev: &str) -> String {
     rev.chars().take(10).collect()
 }
 
-/// Builds a snapshot from the document and loaded items, applying
-/// the document membership rule (`doc` field or placed block).
-fn snapshot_from_parts(doc: &Document, all_items: BTreeMap<String, WorkItem>) -> Snapshot {
+/// Builds a snapshot from the document and loaded items. Membership follows
+/// the project's own rule (`DocDef::holds`: `doc` field, else default routing
+/// by kind) plus the blocks placed in the document.
+fn snapshot_from_parts(doc: &Document, config: &Config, all_items: BTreeMap<String, WorkItem>) -> Snapshot {
     let mut placement: BTreeMap<String, String> = BTreeMap::new();
     for sec in &doc.sections {
         for id in &sec.items {
             placement.insert(id.clone(), sec.title.clone());
         }
     }
+    let def = config.doc(&doc.id);
+    let holds = |item: &WorkItem| match def {
+        Some(def) => def.holds(item),
+        None => item.doc.eq_ignore_ascii_case(&doc.id),
+    };
     let items: BTreeMap<String, WorkItem> = all_items
         .into_iter()
-        .filter(|(id, item)| item.doc.eq_ignore_ascii_case(&doc.id) || placement.contains_key(id))
+        .filter(|(id, item)| holds(item) || placement.contains_key(id))
         .collect();
     Snapshot {
         doc_id: doc.id.clone(),
         doc_title: doc.title.clone(),
         items,
         placement,
+        sections: doc.sections.iter().map(|s| s.title.clone()).collect(),
     }
 }
 
@@ -109,7 +119,7 @@ fn snapshot_from_parts(doc: &Document, all_items: BTreeMap<String, WorkItem>) ->
 fn snapshot_worktree(root: &Path, doc_id: &str) -> Result<Snapshot> {
     let p = Project::load(root)?;
     let doc = Document::load(root, doc_id)?;
-    Ok(snapshot_from_parts(&doc, p.items))
+    Ok(snapshot_from_parts(&doc, &p.config, p.items))
 }
 
 /// State at a VCS revision: read-only re-read (`git show` /
@@ -124,26 +134,32 @@ pub(crate) fn snapshot_from_vcs(root: &Path, doc_id: &str, revision: &str) -> Re
     // v0.1.9 — the document may live under `.tessagraph/docs/` (target
     // canonical) OR `.almcraft/docs/` (existing projects) at the revision
     // layout: both are tried, never both required.
-    let mut tried: Vec<String> = Vec::new();
-    let mut doc_yaml: Option<String> = None;
-    for dir in [crate::doclib::DOCS_DIR, ".almcraft/docs"] {
-        let path = format!("{dir}/{doc_id}.yaml");
-        match backend.show(root, revision, &path) {
-            Some(text) => {
-                doc_yaml = Some(text);
-                break;
-            }
-            None => tried.push(path),
-        }
-    }
-    let doc_yaml = doc_yaml.ok_or_else(|| {
-        anyhow::anyhow!(
-            "document `{doc_id}` missing from revision `{revision}` (paths tried: {})",
-            tried.join(", ")
-        )
-    })?;
+    crate::docspec::check_doc_id(doc_id)?;
+    let found = [crate::store::CONFIG_DIR, crate::store::LEGACY_CONFIG_DIR]
+        .into_iter()
+        .find_map(|dir| {
+            Some((
+                dir,
+                backend.show(root, revision, &format!("{dir}/docs/{doc_id}.yaml"))?,
+            ))
+        });
+    let Some((config_dir, doc_yaml)) = found else {
+        bail!(
+            "document `{doc_id}` missing from revision `{revision}` (paths tried: {}/docs, {}/docs)",
+            crate::store::CONFIG_DIR,
+            crate::store::LEGACY_CONFIG_DIR
+        );
+    };
     let doc: Document = crate::yaml::from_str(&doc_yaml)
         .with_context(|| format!("document `{doc_id}` invalid at revision `{revision}`"))?;
+    // The routing rules in force at that revision, not today's.
+    let config: Config = match backend.show(root, revision, &format!("{config_dir}/config.yaml")) {
+        Some(text) => crate::yaml::from_str(&text)
+            .with_context(|| format!("invalid configuration at revision `{revision}`"))?,
+        None => Project::load(root)
+            .map(|p| p.config)
+            .unwrap_or_else(|_| crate::config::default_config("", "")),
+    };
 
     let mut all_items: BTreeMap<String, WorkItem> = BTreeMap::new();
     for path in backend.list_dir(root, revision, "items").unwrap_or_default() {
@@ -157,7 +173,20 @@ pub(crate) fn snapshot_from_vcs(root: &Path, doc_id: &str, revision: &str) -> Re
             .with_context(|| format!("invalid item at revision `{revision}`: {path}"))?;
         all_items.insert(item.id.clone(), item);
     }
-    Ok(snapshot_from_parts(&doc, all_items))
+    for path in backend.list_dir(root, revision, "tables").unwrap_or_default() {
+        if !crate::tables::is_table(&path) {
+            continue;
+        }
+        let text = backend
+            .show(root, revision, &path)
+            .with_context(|| format!("unreadable table at revision `{revision}`: {path}"))?;
+        for item in crate::tables::parse(&path, &text)
+            .with_context(|| format!("invalid table at revision `{revision}`: {path}"))?
+        {
+            all_items.insert(item.id.clone(), item);
+        }
+    }
+    Ok(snapshot_from_parts(&doc, &config, all_items))
 }
 
 /// Resolves a state reference: `worktree` (or `@`), a baseline name (re-read
@@ -187,8 +216,8 @@ pub fn snapshot_for(root: &Path, p: &Project, doc_id: &str, raw_ref: &str) -> Re
 /// Semantic diff between two states of the same document — pure, no I/O.
 ///
 /// Fields covered via `history::deltas` (title, status, owner,
-/// document, section, attributes, links) are completed by `revision` and
-/// `context`, which history does not track; the body goes into `bodies`
+/// document, section, context, attributes, links) are completed by `revision`,
+/// which history does not track; the body goes into `bodies`
 /// for the word-level markup of the Typst engine.
 pub fn diff_snapshots(
     from_label: &str,
@@ -239,14 +268,6 @@ pub fn diff_snapshots(
                 to: newer.revision.to_string(),
             });
         }
-        if item.context != newer.context {
-            fields.push(FieldChange {
-                field: "context".to_string(),
-                label: "contexte".to_string(),
-                from: item.context.clone(),
-                to: newer.context.clone(),
-            });
-        }
         let pa = before.placement.get(id);
         let pb = after.placement.get(id);
         let moved = if pa != pb {
@@ -265,18 +286,9 @@ pub fn diff_snapshots(
         }
     }
 
-    let sa: BTreeSet<String> = before
-        .placement
-        .values()
-        .filter(|s| !s.is_empty())
-        .cloned()
-        .collect();
-    let sb: BTreeSet<String> = after
-        .placement
-        .values()
-        .filter(|s| !s.is_empty())
-        .cloned()
-        .collect();
+    let titles =
+        |s: &Snapshot| -> BTreeSet<String> { s.sections.iter().filter(|t| !t.is_empty()).cloned().collect() };
+    let (sa, sb) = (titles(before), titles(after));
     report.sections_added = sb.difference(&sa).cloned().collect();
     report.sections_removed = sa.difference(&sb).cloned().collect();
     report
@@ -300,11 +312,21 @@ mod tests {
             doc_id: "SRS".to_string(),
             doc_title: doc_title.to_string(),
             items: items.into_iter().map(|i| (i.id.clone(), i)).collect(),
+            sections: placement.iter().map(|(_, s)| s.to_string()).collect(),
             placement: placement
                 .into_iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
         }
+    }
+
+    #[test]
+    fn an_empty_section_is_a_change() {
+        let before = snap("Spec", vec![], vec![]);
+        let mut after = snap("Spec", vec![], vec![]);
+        after.sections.push("4 Annex".into());
+        let report = diff_snapshots("A", "B", &before, &after);
+        assert_eq!(report.sections_added, vec!["4 Annex"]);
     }
 
     #[test]

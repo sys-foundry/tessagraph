@@ -91,7 +91,7 @@ pub fn resolve(p: &Project, doc: &str, kind: &str) -> Option<Resolved> {
             return Some(Resolved {
                 kind: kind.into(),
                 doc: doc.into(),
-                path: path.clone(),
+                path: path.trim().to_string(),
                 level: Level::Document,
             });
         }
@@ -101,7 +101,7 @@ pub fn resolve(p: &Project, doc: &str, kind: &str) -> Option<Resolved> {
             return Some(Resolved {
                 kind: kind.into(),
                 doc: doc.into(),
-                path: t.card.clone(),
+                path: t.card.trim().to_string(),
                 level: Level::Type,
             });
         }
@@ -110,7 +110,7 @@ pub fn resolve(p: &Project, doc: &str, kind: &str) -> Option<Resolved> {
         return Some(Resolved {
             kind: kind.into(),
             doc: doc.into(),
-            path: path.clone(),
+            path: path.trim().to_string(),
             level: Level::Project,
         });
     }
@@ -118,7 +118,7 @@ pub fn resolve(p: &Project, doc: &str, kind: &str) -> Option<Resolved> {
         return Some(Resolved {
             kind: kind.into(),
             doc: doc.into(),
-            path: presentation.default_card.clone(),
+            path: presentation.default_card.trim().to_string(),
             level: Level::Project,
         });
     }
@@ -166,6 +166,9 @@ pub fn check_card_path(root: &Path, path: &str) -> Result<()> {
     Ok(())
 }
 
+/// The probe files are shared by every check of the process.
+static PROBE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Compilation is **advisory**. A card that fails to compile is reported as a
 /// warning and still saved: blocking the edit would freeze a document over a
 /// probe the author cannot inspect, which is far worse than a render error they
@@ -179,6 +182,7 @@ pub fn compile_warning(root: &Path, path: &str) -> Option<String> {
     if !root.join("templates").join(rel).exists() {
         return None;
     }
+    let _probe = PROBE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = crate::store::config_dir(root).join("build");
     std::fs::create_dir_all(&dir).ok()?;
     let probe = dir.join("_cardcheck.typ");

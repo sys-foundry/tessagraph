@@ -86,10 +86,10 @@ pub fn to_typst_numbered(md: &str, known: &HashSet<String>, caps: &mut Captions)
         }
 
         // Fenced code block.
-        if line.trim_start().starts_with("```") {
+        if let Some(fence) = fence_open(line) {
             i += 1;
             let mut buf = String::new();
-            while i < lines.len() && !lines[i].trim_start().starts_with("```") {
+            while i < lines.len() && !fence_closes(lines[i], fence) {
                 buf.push_str(lines[i]);
                 buf.push('\n');
                 i += 1;
@@ -258,7 +258,7 @@ pub fn to_typst_numbered(md: &str, known: &HashSet<String>, caps: &mut Captions)
                 break;
             }
             let starts_block = heading(l).is_some()
-                || lt.starts_with("```")
+                || fence_open(lt).is_some()
                 || lt.starts_with("- ")
                 || lt.starts_with("* ")
                 || lt.starts_with('>')
@@ -286,6 +286,22 @@ pub fn to_typst_numbered(md: &str, known: &HashSet<String>, caps: &mut Captions)
     }
 
     out.trim_end().to_string()
+}
+
+/// Opening code fence: its character and its length.
+pub(crate) fn fence_open(line: &str) -> Option<(char, usize)> {
+    let t = line.trim();
+    let mark = t.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let len = t.chars().take_while(|c| *c == mark).count();
+    // "```a``` text" is inline code, not a fence.
+    let inline = mark == '`' && t[len..].contains('`');
+    (len >= 3 && !inline).then_some((mark, len))
+}
+
+/// Closes a fence: same character, at least as long, nothing after it.
+pub(crate) fn fence_closes(line: &str, (mark, len): (char, usize)) -> bool {
+    let t = line.trim();
+    t.chars().all(|c| c == mark) && t.chars().count() >= len
 }
 
 fn heading(line: &str) -> Option<(usize, &str)> {
@@ -412,6 +428,15 @@ fn inline(text: &str, known: &HashSet<String>) -> String {
             continue;
         }
 
+        // `//` and `/*` open a comment, except in the `://` of an address; a
+        // mark followed by a space opens a list or a heading at the start.
+        let next = chars.get(i + 1);
+        let comment = c == '/' && matches!(next, Some('/' | '*')) && !out.ends_with(':');
+        let block =
+            out.is_empty() && matches!(c, '-' | '+' | '=' | '/') && matches!(next, None | Some(' ' | '='));
+        if comment || block {
+            out.push('\\');
+        }
         out.push_str(&escape(c));
         i += 1;
     }
@@ -421,7 +446,7 @@ fn inline(text: &str, known: &HashSet<String>) -> String {
 
 fn escape(c: char) -> String {
     match c {
-        '#' | '$' | '@' | '~' | '\\' | '<' | '>' | '[' | ']' | '_' => format!("\\{c}"),
+        '#' | '$' | '@' | '~' | '\\' | '<' | '>' | '[' | ']' | '_' | '*' | '`' => format!("\\{c}"),
         _ => c.to_string(),
     }
 }
@@ -464,6 +489,38 @@ mod tests {
 
     fn known(ids: &[&str]) -> HashSet<String> {
         ids.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_fence_closes_only_on_its_own_marker() {
+        let src = "````\n```\ninner\n```not-a-close\n````\n\nafter\n";
+        let out = to_typst(src, &known(&[]));
+        assert_eq!(out.matches("#raw(").count(), 1, "{out}");
+        assert!(out.contains("#par[after]"), "{out}");
+        let html = to_html(src);
+        assert!(html.contains("<p>after</p>"), "{html}");
+        assert!(html.contains("```not-a-close"), "{html}");
+        assert_eq!(fence_open("```a``` text"), None);
+    }
+
+    #[test]
+    fn literal_marks_do_not_become_typst_syntax() {
+        let k = known(&[]);
+        assert_eq!(to_typst("\\*literal\\*", &k), "#par[\\*literal\\*]");
+        assert_eq!(to_typst("a // b", &k), "#par[a \\// b]");
+        assert_eq!(to_typst("https://x.tld", &k), "#par[https://x.tld]");
+        assert_eq!(to_typst("= 4 V", &k), "#par[\\= 4 V]");
+    }
+
+    #[test]
+    fn html_keeps_the_list_start_and_drops_script_links() {
+        assert!(to_html("3. third\n4. fourth").starts_with("<ol start=\"3\">"));
+        assert!(to_html("1. first").starts_with("<ol>"));
+        for bad in ["javascript:alert(1)", " JaVaScript:x", "data:text/html,x"] {
+            let out = to_html(&format!("[click]({bad})"));
+            assert!(!out.contains("href"), "{out}");
+        }
+        assert!(to_html("[doc](a/b.md#x:y)").contains("href"));
     }
 
     #[test]
@@ -575,8 +632,8 @@ mod tests {
         // code and lone bracket
         assert!(to_typst("a `b", &k).contains("a \\`b"));
         assert!(to_typst("a [b", &k).contains("a \\[b"));
-        // escaping backslash: the next character passes through raw
-        assert!(to_typst("a \\*b", &k).contains("a *b"));
+        // escaping backslash: the next character stays literal
+        assert!(to_typst("a \\*b", &k).contains("a \\*b"));
         // lien markdown simple
         assert!(
             to_typst("see [the docs](https://example.tld)", &k)
@@ -660,10 +717,10 @@ pub fn to_html(md: &str) -> String {
             continue;
         }
 
-        if line.trim_start().starts_with("```") {
+        if let Some(fence) = fence_open(line) {
             i += 1;
             let mut buf = String::new();
-            while i < lines.len() && !lines[i].trim_start().starts_with("```") {
+            while i < lines.len() && !fence_closes(lines[i], fence) {
                 buf.push_str(&html_escape(lines[i]));
                 buf.push('\n');
                 i += 1;
@@ -720,8 +777,11 @@ pub fn to_html(md: &str) -> String {
             out.push_str("</ul>");
             continue;
         }
-        if ordered_marker(line).is_some() {
-            out.push_str("<ol>");
+        if let Some(first) = ordered_marker(line) {
+            match first.trim_end_matches('.').parse::<u32>() {
+                Ok(start) if start != 1 => out.push_str(&format!("<ol start=\"{start}\">")),
+                _ => out.push_str("<ol>"),
+            }
             while i < lines.len() {
                 if ordered_marker(lines[i]).is_none() {
                     break;
@@ -742,7 +802,7 @@ pub fn to_html(md: &str) -> String {
                 break;
             }
             let block = heading(l).is_some()
-                || lt.starts_with("```")
+                || fence_open(lt).is_some()
                 || lt.starts_with("- ")
                 || lt.starts_with("* ")
                 || lt.starts_with('>')
@@ -811,11 +871,15 @@ fn inline_html(text: &str) -> String {
                     if let Some(paren) = find_char(&chars, close + 2, ')') {
                         let label: String = chars[i + 1..close].iter().collect();
                         let url: String = chars[close + 2..paren].iter().collect();
-                        out.push_str(&format!(
-                            "<a href=\"{}\" target=\"_blank\" rel=\"noopener\">{}</a>",
-                            html_escape(url.trim()),
-                            inline_html(label.trim())
-                        ));
+                        if safe_url(url.trim()) {
+                            out.push_str(&format!(
+                                "<a href=\"{}\" target=\"_blank\" rel=\"noopener\">{}</a>",
+                                html_escape(url.trim()),
+                                inline_html(label.trim())
+                            ));
+                        } else {
+                            out.push_str(&inline_html(label.trim()));
+                        }
                         i = paren + 1;
                         continue;
                     }
@@ -862,6 +926,20 @@ fn inline_html(text: &str) -> String {
         i += 1;
     }
     out
+}
+
+/// Links the editor may open: relative ones and the usual schemes. Anything
+/// else (`javascript:`…) would run in the page.
+fn safe_url(url: &str) -> bool {
+    let scheme: String = url
+        .chars()
+        .take_while(|c| !matches!(c, '/' | '?' | '#' | ':'))
+        .filter(|c| !c.is_whitespace() && !c.is_control())
+        .collect();
+    let has_scheme = url
+        .find(':')
+        .is_some_and(|at| !url[..at].contains(['/', '?', '#']));
+    !has_scheme || matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https" | "mailto")
 }
 
 pub fn html_escape(s: &str) -> String {

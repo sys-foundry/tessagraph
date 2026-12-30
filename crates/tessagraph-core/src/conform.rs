@@ -19,28 +19,58 @@ pub struct Bound {
     pub op: Op,
     pub value: f64,
     pub unit: String,
+    /// The bound limits a deviation ("within 0.25 m"), whatever its sign.
+    pub tolerance: bool,
 }
 
 /// Pull the first number out of a string, with its unit if it has one.
+///
+/// The unit is the whole word that follows (`m/s`, `°C`): cutting it short
+/// would make different units look equal.
 fn number(s: &str) -> Option<(f64, String)> {
-    let mut num = String::new();
-    let mut unit = String::new();
-    let mut seen_digit = false;
-    for ch in s.chars() {
-        if ch.is_ascii_digit() || ch == '.' || ch == ',' || (ch == '-' && num.is_empty() && !seen_digit) {
-            if !unit.is_empty() {
-                break;
-            }
-            num.push(if ch == ',' { '.' } else { ch });
-            seen_digit = true;
-        } else if seen_digit && ch.is_alphabetic() {
-            unit.push(ch);
-        } else if seen_digit && !ch.is_whitespace() {
-            break;
+    let start = s.find(|c: char| c.is_ascii_digit())?;
+    let (head, digits) = s.split_at(start);
+    let end = digits
+        .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == ','))
+        .unwrap_or(digits.len());
+    let (mantissa, mut rest) = digits.split_at(end);
+    let mut text = mantissa.trim_end_matches(['.', ',']).replace(',', ".");
+    if head.ends_with(['-', '−']) {
+        text.insert(0, '-');
+    }
+    // Scientific notation: `2e3`, `1.5E-2`.
+    if let Some(tail) = rest.strip_prefix(['e', 'E']) {
+        let unsigned = tail.strip_prefix(['+', '-']).unwrap_or(tail);
+        let len = unsigned.chars().take_while(char::is_ascii_digit).count();
+        if len > 0 {
+            let (exponent, after) = tail.split_at(tail.len() - unsigned.len() + len);
+            text = format!("{text}e{exponent}");
+            rest = after;
         }
     }
-    let v = num.trim().trim_end_matches('.').parse::<f64>().ok()?;
-    Some((v, unit.to_ascii_lowercase()))
+    let unit = rest
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim_matches(['.', ',', ';', ':', '(', ')', '!', '?'])
+        .to_lowercase();
+    Some((text.parse::<f64>().ok()?, unit))
+}
+
+/// What follows the first of `words` found as a whole word: `min` is not a
+/// comparator inside `terminal`.
+fn after_word<'a>(text: &'a str, words: &[&str]) -> Option<&'a str> {
+    words
+        .iter()
+        .flat_map(|w| text.match_indices(w))
+        .filter_map(|(at, w)| {
+            let (before, found) = text.split_at(at);
+            let after = found.strip_prefix(w)?;
+            let open = !before.ends_with(char::is_alphanumeric) && !after.starts_with(char::is_alphanumeric);
+            open.then_some((at, after))
+        })
+        .min_by_key(|(at, _)| *at)
+        .map(|(_, after)| after)
 }
 
 /// Read the comparator of an expected result. Returns `None` when the sentence
@@ -48,41 +78,33 @@ fn number(s: &str) -> Option<(f64, String)> {
 /// otherwise would produce false verdicts.
 pub fn bound(expected: &str) -> Option<Bound> {
     let e = expected.to_ascii_lowercase();
-    // `≤` and `≥` are multi-byte: slicing at `p + 1` would panic.
-    let after = |p: usize| {
-        let skip = e[p..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
-        &e[p + skip..]
-    };
-    let (op, rest) = if let Some(p) = e.find("≤").or_else(|| e.find("<=")) {
-        (Op::Le, after(p))
-    } else if let Some(p) = e.find("≥").or_else(|| e.find(">=")) {
-        (Op::Ge, after(p))
-    } else if let Some(p) = e.find('±') {
-        // "within ±0.25 m": the bound is on the absolute deviation.
-        (Op::Le, &e[p..])
-    } else if let Some(p) = e.find("within").or_else(|| e.find("dans")) {
-        // "stays within 0.25 m": same idea, the tolerance follows the word.
-        (Op::Le, &e[p..])
-    } else if let Some(p) = e
-        .find("at most")
-        .or_else(|| e.find("au plus"))
-        .or_else(|| e.find("max"))
-    {
-        (Op::Le, &e[p..])
-    } else if let Some(p) = e
-        .find("at least")
-        .or_else(|| e.find("au moins"))
-        .or_else(|| e.find("min"))
-    {
-        (Op::Ge, &e[p..])
-    } else if let Some(p) = e.find('<') {
-        (Op::Lt, &e[p + 1..])
+    let after = |symbols: &[&str]| symbols.iter().find_map(|s| e.split_once(s)).map(|(_, r)| r);
+    // Explicit symbols first: they never depend on the wording.
+    let (op, rest, tolerance) = if let Some(r) = after(&["≤", "<="]) {
+        (Op::Le, r, false)
+    } else if let Some(r) = after(&["≥", ">="]) {
+        (Op::Ge, r, false)
+    } else if let Some(r) = after(&["±"]) {
+        (Op::Le, r, true)
+    } else if let Some(r) = after(&["<"]) {
+        (Op::Lt, r, false)
+    } else if let Some(r) = after(&[">"]) {
+        (Op::Gt, r, false)
+    } else if let Some(r) = after_word(&e, &["within", "dans"]) {
+        (Op::Le, r, true)
+    } else if let Some(r) = after_word(&e, &["at most", "au plus", "max", "maximum"]) {
+        (Op::Le, r, false)
     } else {
-        let p = e.find('>')?;
-        (Op::Gt, &e[p + 1..])
+        let r = after_word(&e, &["at least", "au moins", "min", "minimum"])?;
+        (Op::Ge, r, false)
     };
     let (value, unit) = number(rest)?;
-    Some(Bound { op, value, unit })
+    Some(Bound {
+        op,
+        value,
+        unit,
+        tolerance,
+    })
 }
 
 /// Compare a measured value against the bound. `None` means "cannot decide":
@@ -90,8 +112,7 @@ pub fn bound(expected: &str) -> Option<Bound> {
 pub fn judge(expected: &str, measured: &str) -> Option<bool> {
     let b = bound(expected)?;
     let (mut v, unit) = number(measured)?;
-    // A tolerance ("within ±0.25 m") is a bound on the magnitude.
-    if expected.contains('±') || expected.to_ascii_lowercase().contains("within") {
+    if b.tolerance {
         v = v.abs();
     }
     if !b.unit.is_empty() && !unit.is_empty() && b.unit != unit {
@@ -109,6 +130,31 @@ pub fn judge(expected: &str, measured: &str) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scientific_notation_is_read_whole() {
+        assert_eq!(judge("pressure < 2e2 bar", "1e3 bar"), Some(false));
+        assert_eq!(judge("leak < 1.5E-2 ml", "0.01 ml"), Some(true));
+    }
+
+    #[test]
+    fn comparator_words_need_word_boundaries() {
+        assert_eq!(judge("terminal response < 50 ms", "60 ms"), Some(false));
+        assert_eq!(judge("the terminal shows 3 lines", "2"), None);
+        assert_eq!(judge("delay max 50 ms", "60 ms"), Some(false));
+        assert_eq!(judge("minimum 4 s", "3 s"), Some(false));
+    }
+
+    #[test]
+    fn compound_units_are_not_truncated() {
+        assert_eq!(judge("speed < 50 m/min", "38 m/s"), None);
+        assert_eq!(judge("speed < 50 m/s", "38 m/s."), Some(true));
+    }
+
+    #[test]
+    fn the_french_tolerance_ignores_the_sign_too() {
+        assert_eq!(judge("offset dans 0.25 m", "-0.30 m"), Some(false));
+    }
 
     #[test]
     fn reads_a_simple_upper_bound() {

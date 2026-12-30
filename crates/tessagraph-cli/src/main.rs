@@ -1558,31 +1558,7 @@ fn run(cli: Cli) -> Result<()> {
                 .doc(&doc)
                 .with_context(|| format!("unknown document `{doc}`"))?
                 .clone();
-            let mut items = project.doc_items(&d);
-            items.sort_by(|a, b| a.id.cmp(&b.id));
-            let rows = items
-                .iter()
-                .map(|item| tessagraph_core::xlsx::XlsxRow {
-                    id: item.id.clone(),
-                    uid: tessagraph_core::render::document_id(
-                        &project.config.prefix(item.kind),
-                        &item.pid,
-                        &item.id,
-                        &item.context,
-                    ),
-                    kind: item.kind.as_str().to_string(),
-                    title: item.title.clone(),
-                    status: item.status.as_str().to_string(),
-                    revision: item.revision,
-                    owner: item.owner.clone(),
-                    section: item.section.clone(),
-                    context: item.context.clone(),
-                    body: item.body.clone(),
-                    links: item.links.iter().map(|l| (l.rel.clone(), l.to.clone())).collect(),
-                    attrs: item.attrs.clone(),
-                })
-                .collect::<Vec<_>>();
-            let bytes = tessagraph_core::xlsx::export_rows(&rows, &d.title)?;
+            let bytes = tessagraph_core::xlsx::export_doc(&project, &d)?;
             let out_path = if out.is_absolute() {
                 out
             } else {
@@ -1592,7 +1568,7 @@ fn run(cli: Cli) -> Result<()> {
                 std::fs::create_dir_all(parent)?;
             }
             std::fs::write(&out_path, &bytes)?;
-            println!("{doc}  {} ({} item(s))", out_path.display(), rows.len());
+            println!("{doc}  {} ({} item(s))", out_path.display(), project.doc_items(&d).len());
             Ok(())
         }
 

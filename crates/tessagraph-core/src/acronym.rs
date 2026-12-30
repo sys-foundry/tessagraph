@@ -109,42 +109,11 @@ impl Expander {
     /// intacte.
     pub fn expand(&mut self, md: &str) -> String {
         let mut out = String::with_capacity(md.len());
-        let mut in_fence = false;
-        for line in md.split_inclusive('\n') {
-            let t = line.trim_start();
-            if t.starts_with("```") || t.starts_with("~~~") {
-                in_fence = !in_fence;
-                out.push_str(line);
-                continue;
-            }
-            if in_fence {
-                out.push_str(line);
-                continue;
-            }
-            let bytes = line.as_bytes();
-            let mut start = 0usize;
-            let mut k = 0usize;
-            while k < bytes.len() {
-                if bytes[k] == b'`' {
-                    out.push_str(&self.expand_prose(&line[start..k]));
-                    let open = k;
-                    k += 1;
-                    while k < bytes.len() && bytes[k] != b'`' {
-                        k += 1;
-                    }
-                    if k < bytes.len() {
-                        k += 1;
-                        out.push_str(&line[open..k]);
-                        start = k;
-                    } else {
-                        break;
-                    }
-                } else {
-                    k += 1;
-                }
-            }
-            if start < line.len() {
-                out.push_str(&self.expand_prose(&line[start..]));
+        for (code, text) in segments(md) {
+            if code {
+                out.push_str(text);
+            } else {
+                out.push_str(&self.expand_prose(text));
             }
         }
         out
@@ -179,6 +148,59 @@ impl Expander {
         }
         token.to_string()
     }
+}
+
+/// Cut a Markdown text into code (`true`) and prose (`false`), nothing lost.
+/// A code span closes on a run of backticks as long as the one that opened it;
+/// without one, the backticks are plain text.
+fn segments(md: &str) -> Vec<(bool, &str)> {
+    let mut out = Vec::new();
+    let mut fence = None;
+    for line in md.split_inclusive('\n') {
+        if let Some(open) = fence {
+            if crate::md::fence_closes(line, open) {
+                fence = None;
+            }
+            out.push((true, line));
+            continue;
+        }
+        fence = crate::md::fence_open(line);
+        if fence.is_some() {
+            out.push((true, line));
+            continue;
+        }
+        let mut rest = line;
+        let mut from = 0usize;
+        while let Some(at) = rest[from..].find('`').map(|p| p + from) {
+            let run = rest[at..].bytes().take_while(|b| *b == b'`').count();
+            match closing_run(&rest[at + run..], run) {
+                Some(end) => {
+                    let end = at + run + end;
+                    out.push((false, &rest[..at]));
+                    out.push((true, &rest[at..end]));
+                    rest = &rest[end..];
+                    from = 0;
+                }
+                None => from = at + run,
+            }
+        }
+        out.push((false, rest));
+    }
+    out
+}
+
+/// End of the first run of exactly `len` backticks.
+fn closing_run(text: &str, len: usize) -> Option<usize> {
+    let mut at = 0usize;
+    while let Some(p) = text[at..].find('`') {
+        let start = at + p;
+        let run = text[start..].bytes().take_while(|b| *b == b'`').count();
+        at = start + run;
+        if run == len {
+            return Some(at);
+        }
+    }
+    None
 }
 
 /// Markdown table of the list, inserted at the top of the document.
@@ -227,41 +249,13 @@ pub fn is_sigle(token: &str) -> bool {
 /// Acronyms present in a text, excluding code blocks and inline code.
 pub fn scan(text: &str) -> Vec<String> {
     let mut out = Vec::new();
-    let mut in_fence = false;
-    for line in text.lines() {
-        let t = line.trim_start();
-        if t.starts_with("```") || t.starts_with("~~~") {
-            in_fence = !in_fence;
-            continue;
-        }
-        if in_fence {
-            continue;
-        }
-        let mut prose = String::with_capacity(line.len());
-        let mut in_code = false;
-        for ch in line.chars() {
-            if ch == '`' {
-                in_code = !in_code;
-                continue;
-            }
-            if !in_code {
-                prose.push(ch);
-            }
-        }
-        let mut token = String::new();
-        for ch in prose.chars() {
-            if ch.is_alphanumeric() {
-                token.push(ch);
-            } else {
-                if is_sigle(&token) {
-                    out.push(token.clone());
-                }
-                token.clear();
-            }
-        }
-        if is_sigle(&token) {
-            out.push(token);
-        }
+    for (_, prose) in segments(text).into_iter().filter(|(code, _)| !code) {
+        out.extend(
+            prose
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|token| is_sigle(token))
+                .map(str::to_string),
+        );
     }
     out
 }
@@ -395,6 +389,24 @@ mod tests {
             std::fs::write(root.join("items").join(format!("{id}.md")), body).expect("write");
         }
         root
+    }
+
+    #[test]
+    fn code_spans_close_on_the_run_that_opened_them() {
+        let cut = |s| {
+            segments(s)
+                .into_iter()
+                .filter(|(c, _)| *c)
+                .map(|(_, t)| t)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(cut("a ``UCM ` x`` b `Y`"), vec!["``UCM ` x``", "`Y`"]);
+        assert!(cut("Text `unfinished").is_empty());
+        assert_eq!(scan("``UCM`` then PDF"), vec!["PDF"]);
+        let mut e = Expander::new(Vec::new());
+        for text in ["Text `unfinished", "``a`` b `c", "````\n```\nx\n````\n"] {
+            assert_eq!(e.expand(text), text);
+        }
     }
 
     #[test]

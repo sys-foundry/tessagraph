@@ -114,6 +114,18 @@ fn four() -> usize {
     4
 }
 
+impl DocDef {
+    /// Items that belong to the document: explicit `doc` field first, then
+    /// kind membership as the default routing rule.
+    pub fn holds(&self, item: &crate::model::WorkItem) -> bool {
+        if item.doc.is_empty() {
+            self.kinds.contains(&item.kind)
+        } else {
+            item.doc.eq_ignore_ascii_case(&self.id)
+        }
+    }
+}
+
 impl Config {
     pub fn id_prefix(&self) -> &str {
         if self.id_prefix.trim().is_empty() {
@@ -240,6 +252,7 @@ fn default_prefix(kind: &Kind) -> String {
         "defect" => "DEF".into(),
         "change" => "CHG".into(),
         "sop" => "SOP".into(),
+        "testrun" => "TR".into(),
         other => other
             .chars()
             .filter(|c| c.is_ascii_alphanumeric())
@@ -288,6 +301,7 @@ pub fn default_config(project: &str, key: &str) -> Config {
     add("threatens", Kind::Risk(), Kind::Requirement());
     add("raises", Kind::Defect(), Kind::Requirement());
     add("affects", Kind::Change(), Kind::Requirement());
+    add("executes", Kind::new("testrun"), Kind::Testcase());
 
     let mut required_attrs = BTreeMap::new();
     required_attrs.insert(

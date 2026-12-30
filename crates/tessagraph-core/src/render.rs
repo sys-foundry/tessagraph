@@ -28,27 +28,56 @@ use crate::model::{Kind, Status};
 use crate::store::Project;
 use crate::validate;
 
+/// The Typst binary to run: `TESSAGRAPH_TYPST`, then the copy the Debian
+/// package installs, then `typst` on `PATH`.
 pub fn typst_bin() -> String {
-    std::env::var("TESSAGRAPH_TYPST").unwrap_or_else(|_| "typst".to_string())
+    std::env::var("TESSAGRAPH_TYPST").unwrap_or_else(|_| {
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| bundled_typst(&exe))
+            .unwrap_or_else(|| "typst".to_string())
+    })
 }
 
-/// Build the JSON document model consumed by the Typst templates.
+/// `<prefix>/lib/tessagraph/typst` for an executable in `<prefix>/bin`.
+fn bundled_typst(exe: &Path) -> Option<String> {
+    let path = exe.parent()?.parent()?.join("lib/tessagraph/typst");
+    path.is_file().then(|| path.to_string_lossy().into_owned())
+}
+
+/// One render at a time in this process: the templates read shared files of the
+/// build directory (`cards.typ`, the JSON model) that belong to one document.
+static RENDER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Replace every whole identifier found in `labels`, in one pass: `REQ-1000`
+/// is left alone inside `REQ-10000`, and a label is never replaced again.
+fn relabel_text(text: &str, labels: &std::collections::HashMap<String, String>) -> String {
+    let word = |c: char| c.is_alphanumeric() || c == '-' || c == '_';
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(word) {
+        let (gap, tail) = rest.split_at(start);
+        out.push_str(gap);
+        let end = tail.find(|c| !word(c)).unwrap_or(tail.len());
+        let (token, after) = tail.split_at(end);
+        // Punctuation glued to an identifier (`REQ-0001-`) is not part of it.
+        let id = token.trim_matches(['-', '_']);
+        match labels.get(id) {
+            Some(label) => out.push_str(&token.replacen(id, label, 1)),
+            None => out.push_str(token),
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
 /// R-25: systematic relabel — every canonical identifier in the document JSON
 /// is replaced by its composed form (display template), consistently
 /// (items, sections, matrix, links): the template never prints the raw ID.
 fn relabel_canonical_ids(v: &mut serde_json::Value, map: &std::collections::HashMap<String, String>) {
     match v {
-        serde_json::Value::String(s) => {
-            if let Some(lbl) = map.get(s.as_str()) {
-                *s = lbl.clone();
-            } else {
-                for (k, lbl) in map {
-                    if s.contains(k.as_str()) {
-                        *s = s.replace(k.as_str(), lbl);
-                    }
-                }
-            }
-        }
+        serde_json::Value::String(s) => *s = relabel_text(s, map),
         serde_json::Value::Array(a) => {
             for x in a {
                 relabel_canonical_ids(x, map);
@@ -63,6 +92,7 @@ fn relabel_canonical_ids(v: &mut serde_json::Value, map: &std::collections::Hash
     }
 }
 
+/// Build the JSON document model consumed by the Typst templates.
 pub fn document_json(p: &Project, doc_id: &str) -> Result<Value> {
     let doc = p
         .config
@@ -73,6 +103,7 @@ pub fn document_json(p: &Project, doc_id: &str) -> Result<Value> {
     // Process-verbal: for every test case, join the declared steps of the
     // procedure with the measured values of the latest run, and let the engine
     // judge each step when the expected result carries a measurable bound.
+    let latest_runs = crate::suspect::latest_runs(p);
     let pv_of = |case_id: &str| -> Vec<Value> {
         let case = p.items.get(case_id);
         let steps: Vec<(String, String)> = case
@@ -87,12 +118,7 @@ pub fn document_json(p: &Project, doc_id: &str) -> Result<Value> {
                     .collect()
             })
             .unwrap_or_default();
-        let latest = p
-            .items
-            .values()
-            .filter(|i| i.kind.as_str() == "testrun")
-            .filter(|r| r.links.iter().any(|l| l.rel == "executes" && l.to == case_id))
-            .max_by(|a, b| a.attrs.get("executed_at").cmp(&b.attrs.get("executed_at")));
+        let latest = latest_runs.get(case_id);
         let measured: std::collections::BTreeMap<String, (String, String)> = latest
             .and_then(|r| r.attrs.get("results"))
             .map(|raw| {
@@ -312,26 +338,15 @@ pub fn document_json(p: &Project, doc_id: &str) -> Result<Value> {
 
     // Latest execution verdict per test case. The traceability matrix colours
     // on it: a test whose last run failed no longer counts as coverage.
-    let verdicts: std::collections::BTreeMap<String, String> = {
-        let mut latest: std::collections::BTreeMap<String, (String, String)> =
-            std::collections::BTreeMap::new();
-        for it in p.items.values().filter(|i| i.kind.as_str() == "testrun") {
-            let date = it.attrs.get("executed_at").cloned().unwrap_or_default();
-            let verdict = it.attrs.get("verdict").cloned().unwrap_or_default();
-            for l in &it.links {
-                if l.rel != "executes" {
-                    continue;
-                }
-                let e = latest
-                    .entry(l.to.clone())
-                    .or_insert_with(|| (String::new(), String::new()));
-                if date >= e.0 {
-                    *e = (date.clone(), verdict.clone());
-                }
-            }
-        }
-        latest.into_iter().map(|(k, (_, v))| (k, v)).collect()
-    };
+    // Keyed by label, like the columns the template looks them up with.
+    let verdicts: std::collections::BTreeMap<String, String> = latest_runs
+        .iter()
+        .map(|(case, run)| {
+            let label = p.items.get(case).map(|c| display_label(p, c));
+            let verdict = run.attrs.get("verdict").cloned().unwrap_or_default();
+            (label.unwrap_or_else(|| case.clone()), verdict)
+        })
+        .collect();
 
     // Procedure documents describe test cases that live in the *test* document,
     // not in themselves: a procedure is a view over the project's cases.
@@ -469,6 +484,7 @@ pub fn render_doc_as(p: &Project, doc_id: &str, out_dir: &Path, draft: bool) -> 
     let spec_for_template = crate::docspec::DocSpec::load_or_default(&p.root, &doc);
     doc.template =
         crate::doctypes::resolve_template(&p.root, &doc.id, &doc.template, spec_for_template.attr("type"));
+    let _render = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     write_card_glue(p, &doc.id)?;
 
     let data = document_json(p, &doc.id)?;
@@ -568,6 +584,7 @@ pub fn render_template_json(
     data: &Value,
     out: &Path,
 ) -> Result<PathBuf> {
+    let _render = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let build = p.build_dir();
     fs::create_dir_all(&build)?;
     let json_path = build.join(format!("{data_id}.json"));
@@ -780,21 +797,12 @@ pub fn display_label(p: &Project, item: &crate::model::WorkItem) -> String {
 
 /// Body: [[id]]/@id references show the target's template (never the raw ID).
 fn display_body(p: &Project, body: &str) -> String {
-    let mut out = body.to_string();
-    let pairs: Vec<(String, String)> = p
+    let labels = p
         .items
         .iter()
         .map(|(oid, it)| (oid.clone(), display_label(p, it)))
         .collect();
-    for (oid, lbl) in &pairs {
-        if oid == lbl {
-            continue;
-        }
-        out = out.replace(&format!("[[{oid}]]"), &format!("[[{lbl}]]"));
-        out = out.replace(&format!("@{oid}"), &format!("@{lbl}"));
-        out = out.replace(oid, lbl);
-    }
-    out
+    relabel_text(body, &labels)
 }
 
 pub fn document_id(prefix: &str, pid: &str, id: &str, context: &str) -> String {
@@ -849,7 +857,7 @@ pub fn default_card_snippet(kind: &str) -> String {
     const TPL: &str = r##"// Card for KIND objects. `it` carries id, doc_id, pid, outline, title,
 // status, attrs, body (Typst markup) and links. Everything below runs in
 // markup mode: no leading '#' needed inside the content block.
-#import "/templates/tessagraph.typ": accent, ink, ink-faint, font-sans, font-mono, status-tag, attr-line, link-row, chip
+#import "/templates/tessagraph.typ": accent, ink, ink-soft, ink-faint, font-sans, font-mono, status-tag, attr-line, link-row, chip
 
 #let card(it) = block(
   width: 100%,
@@ -923,6 +931,50 @@ mod tests {
             schema: crate::schema::Schema::default(),
             items: map,
         }
+    }
+
+    #[test]
+    fn identifiers_are_replaced_whole_and_once() {
+        let labels = [
+            ("REQ-1000", "REQ-AEB-1000"),
+            ("REQ-10000", "REQ-MUT-10000"),
+            ("A-1", "B-1"),
+            ("B-1", "C-1"),
+        ]
+        .into_iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
+        assert_eq!(
+            relabel_text("[[REQ-10000]], REQ-1000- (A-1) XREQ-1000", &labels),
+            "[[REQ-MUT-10000]], REQ-AEB-1000- (B-1) XREQ-1000"
+        );
+    }
+
+    #[test]
+    fn a_failed_run_reaches_the_relabelled_matrix() {
+        let mut tc = WorkItem::new("TC-0001", Kind::Testcase(), "t");
+        tc.context = "AEB".into();
+        let mut run = WorkItem::new("TR-0001", Kind::new("testrun"), "r");
+        run.attrs.insert("verdict".into(), "failed".into());
+        run.add_link("executes", "TC-0001");
+        let req = WorkItem::new("REQ-0001", Kind::Requirement(), "r");
+        let p = projet(racine("verdicts"), vec![tc, run, req]);
+        let v = document_json(&p, "TRC").unwrap();
+        let column = v["matrix"]["cols"][0]["id"].as_str().unwrap();
+        assert_eq!(column, "TC-AEB-0001");
+        assert_eq!(v["matrix"]["verdicts"][column], "failed");
+    }
+
+    #[test]
+    fn bundled_typst_sits_next_to_the_installed_binary() {
+        let prefix = std::env::temp_dir().join(format!("tessagraph-prefix-{}", std::process::id()));
+        let exe = prefix.join("bin/tessagraph");
+        assert_eq!(bundled_typst(&exe), None);
+        std::fs::create_dir_all(prefix.join("lib/tessagraph")).unwrap();
+        let typst = prefix.join("lib/tessagraph/typst");
+        std::fs::write(&typst, "").unwrap();
+        assert_eq!(bundled_typst(&exe), Some(typst.to_string_lossy().into_owned()));
+        std::fs::remove_dir_all(&prefix).unwrap();
     }
 
     #[test]

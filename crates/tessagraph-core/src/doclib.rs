@@ -98,10 +98,7 @@ impl Document {
     pub fn save(&self, root: &Path) -> Result<PathBuf> {
         crate::docspec::check_doc_id(&self.id)?;
         let path = Self::path(root, &self.id);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(&path, crate::yaml::to_string(self)?)?;
+        crate::docspec::save_side(&path, "", self)?;
         Ok(path)
     }
 
@@ -297,10 +294,7 @@ impl Collection {
     pub fn save(&self, root: &Path) -> Result<PathBuf> {
         crate::docspec::check_doc_id(&self.id)?;
         let path = Self::path(root, &self.id);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(&path, crate::yaml::to_string(self)?)?;
+        crate::docspec::save_side(&path, "", self)?;
         Ok(path)
     }
 

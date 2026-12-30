@@ -224,6 +224,9 @@ pub struct Schema {
     /// True when the metamodel came from `schema.yaml` rather than defaults.
     #[serde(skip)]
     pub customised: bool,
+    /// Relations nobody declared, taken over from the files at load time.
+    #[serde(skip)]
+    pub adopted: BTreeSet<String>,
     #[serde(default)]
     pub types: Vec<ObjectType>,
     #[serde(default)]
@@ -241,6 +244,7 @@ impl Default for Schema {
         Schema {
             version: 1,
             customised: false,
+            adopted: BTreeSet::new(),
             types: Vec::new(),
             links: Vec::new(),
             branding: Branding::default(),
@@ -308,6 +312,13 @@ impl Schema {
             if t.id.trim().is_empty() {
                 bail!("a type has an empty id");
             }
+            if t.kind().as_str() != t.id {
+                bail!(
+                    "type id `{}` must be written `{}` (lower case, `_` between words)",
+                    t.id,
+                    t.kind()
+                );
+            }
             if !seen.insert(t.id.clone()) {
                 bail!("duplicate type `{}`", t.id);
             }
@@ -369,6 +380,8 @@ impl Schema {
             ("defect", "Defect", "Defects"),
             ("change", "Change request", "Change requests"),
             ("sop", "Procedure", "Procedures"),
+            ("acronym", "Acronym", "Acronyms"),
+            ("testrun", "Test run", "Test runs"),
         ];
         let mut types = Vec::new();
         for (id, label, plural) in base {
@@ -388,6 +401,17 @@ impl Schema {
                 ],
                 "testcase" => &[("method", "Method", AttrType::Enum)],
                 "risk" => &[("severity", "Severity", AttrType::Enum)],
+                "acronym" => &[
+                    ("short", "Acronym", AttrType::Text),
+                    ("long", "Expanded form", AttrType::Text),
+                ],
+                "testrun" => &[
+                    ("verdict", "Verdict", AttrType::Enum),
+                    ("executed_at", "Executed at", AttrType::Text),
+                    ("executor", "Executor", AttrType::Text),
+                    ("build", "Build", AttrType::Text),
+                    ("results", "Results", AttrType::LongText),
+                ],
                 _ => &[],
             };
             for (key, label, kind_t) in extras {
@@ -409,6 +433,10 @@ impl Schema {
                         "hil".into(),
                         "bench".into(),
                     ],
+                    "verdict" => ["passed", "failed", "blocked", "skipped"]
+                        .iter()
+                        .map(|s| s.to_string())
+                        .collect(),
                     "severity" => ["low", "medium", "high", "critical"]
                         .iter()
                         .map(|s| s.to_string())
@@ -449,6 +477,7 @@ impl Schema {
         Schema {
             version: 1,
             customised: false,
+            adopted: BTreeSet::new(),
             types,
             links,
             branding: Branding::default(),
@@ -470,7 +499,7 @@ impl Schema {
     /// first `check` after upgrading stays green, and the editor lets you
     /// promote or delete them deliberately.
     pub fn adopt_observed<'a>(&mut self, items: impl Iterator<Item = &'a WorkItem>) {
-        let mut links_seen: std::collections::BTreeMap<String, (String, String)> = Default::default();
+        let mut links_seen: BTreeSet<String> = BTreeSet::new();
         for item in items {
             if let Some(ty) = self.types.iter_mut().find(|t| t.id == item.kind.as_str()) {
                 for key in item.attrs.keys() {
@@ -483,18 +512,18 @@ impl Schema {
                 }
             }
             for l in &item.links {
-                links_seen
-                    .entry(l.rel.clone())
-                    .or_insert((item.kind.as_str().to_string(), String::new()));
+                links_seen.insert(l.rel.clone());
             }
         }
-        for (id, (from, _)) in links_seen {
+        for id in links_seen {
             if self.link(&id).is_none() {
+                self.adopted.insert(id.clone());
                 self.links.push(LinkType {
                     required_from: Vec::new(),
                     label: humanise(&id),
                     inverse: String::new(),
-                    from: vec![from],
+                    // Free on both ends: several kinds may already use it.
+                    from: Vec::new(),
                     to: Vec::new(),
                     cardinality: many(),
                     help: String::new(),
@@ -533,6 +562,31 @@ fn humanise(id: &str) -> String {
         Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
         None => String::new(),
     }
+}
+
+/// A real calendar date written `YYYY-MM-DD`.
+pub fn is_iso_date(v: &str) -> bool {
+    let shape = v.len() == 10
+        && v.bytes().enumerate().all(|(i, b)| {
+            if i == 4 || i == 7 {
+                b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        });
+    let mut parts = v.split('-').map(|p| p.parse::<u32>().unwrap_or(0));
+    let (Some(year), Some(month), Some(day)) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => 0,
+    };
+    shape && (1..=days).contains(&day)
 }
 
 /// A metamodel violation found on one item.
@@ -608,9 +662,7 @@ pub fn check_item(
                 }
             }
             AttrType::Date => {
-                let ok =
-                    v.len() == 10 && v.as_bytes().get(4) == Some(&b'-') && v.as_bytes().get(7) == Some(&b'-');
-                if !ok {
+                if !is_iso_date(v) {
                     push(
                         "E-S005",
                         format!("attribute `{key}` expects a date YYYY-MM-DD, got `{v}`"),
@@ -720,6 +772,58 @@ mod tests {
             required_from: Vec::new(),
         });
         s
+    }
+
+    #[test]
+    fn dates_are_checked_against_the_calendar() {
+        for good in ["2026-01-31", "2024-02-29"] {
+            assert!(is_iso_date(good), "{good}");
+        }
+        for bad in [
+            "abcd-ef-gh",
+            "2026-99-99",
+            "2026-02-29",
+            "2026-1-31",
+            "2026-04-31",
+        ] {
+            assert!(!is_iso_date(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_type_id_must_match_its_kind() {
+        let mut s = schema_riche();
+        s.types[1].id = "safety-goal".into();
+        s.links.clear();
+        s.types[0].attrs.clear();
+        assert!(s.verify().is_err());
+        s.types[1].id = "safety_goal".into();
+        assert!(s.verify().is_ok());
+    }
+
+    #[test]
+    fn an_adopted_relation_accepts_every_source_kind() {
+        let mut s = Schema::from_config(&crate::config::default_config("Test", "TST"));
+        let mut a = WorkItem::new("ARC-1", Kind::Arch(), "a");
+        a.add_link("traces_to", "REQ-1");
+        let mut r = WorkItem::new("REQ-2", Kind::Requirement(), "r");
+        r.add_link("traces_to", "REQ-1");
+        s.adopt_observed([&a, &r].into_iter());
+        for item in [&a, &r] {
+            let issues = check_item(&s, item, |_| Some(Kind::Requirement()));
+            assert!(!issues.iter().any(|i| i.code == "E-S008"), "{issues:?}");
+        }
+    }
+
+    #[test]
+    fn test_runs_and_acronyms_are_declared_by_default() {
+        let s = Schema::from_config(&crate::config::default_config("Test", "TST"));
+        let mut run = WorkItem::new("TR-0001", Kind::new("testrun"), "run");
+        run.attrs.insert("verdict".into(), "passed".into());
+        run.add_link("executes", "TC-0001");
+        assert!(check_item(&s, &run, |_| Some(Kind::Testcase())).is_empty());
+        let acr = WorkItem::new("ABR-0001", Kind::new("acronym"), "ABS");
+        assert!(check_item(&s, &acr, |_| None).is_empty());
     }
 
     #[test]
@@ -886,7 +990,7 @@ mod tests {
     #[test]
     fn from_config_derive_le_metamodel_et_adopte_l_observed() {
         let s = Schema::from_config(&crate::config::default_config("Test", "TST"));
-        assert_eq!(s.types.len(), 7);
+        assert_eq!(s.types.len(), 9);
         assert!(!s.customised);
         let req = s.object(&Kind::Requirement()).unwrap();
         let prio = req.attr("priority").unwrap();
@@ -935,7 +1039,7 @@ mod tests {
         let autre = std::env::temp_dir().join(format!("tsg-schema-vide-{nanos}"));
         let derived = Schema::load(&autre, &cfg).unwrap();
         assert!(!derived.customised);
-        assert_eq!(derived.types.len(), 7);
+        assert_eq!(derived.types.len(), 9);
     }
 
     // -- added coverage: invalid YAML, inconsistent save, valid values, adoption --

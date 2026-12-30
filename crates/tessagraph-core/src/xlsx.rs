@@ -1,8 +1,9 @@
 //! Excel import / export (`.xlsx`) — standalone module, zero HTTP coupling.
 //!
 //! Export: a one-sheet "items" workbook, frozen header, columns
-//! `id, uid, kind, title, status, revision, owner, section, context,
-//! statement, rationale, links, attrs` — fed by flat rows
+//! `id, uid, pid, kind, title, status, revision, owner, doc, section, context,
+//! statement, rationale, links`, then one `attr.<key>` per attribute — fed by
+//! flat rows
 //! (`XlsxRow`) that the server or the CLI build from the project.
 //!
 //! Import: read the FIRST sheet (calamine), minimal validation
@@ -11,10 +12,13 @@
 //! of the loader (`tables.rs`) + `attr.<key>` columns + one
 //! RELATION column per vocabulary (targets separated by `;`).
 
+use crate::config::DocDef;
+use crate::model::WorkItem;
+use crate::store::Project;
 use anyhow::{bail, Context, Result};
 use calamine::{open_workbook, open_workbook_from_rs, Reader, Xlsx};
 use rust_xlsxwriter::Workbook;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// An exportable row — flat copy of an item with its composed
@@ -23,11 +27,15 @@ use std::path::Path;
 pub struct XlsxRow {
     pub id: String,
     pub uid: String,
+    /// Project-global identifier; `uid` is only its display form.
+    pub pid: String,
     pub kind: String,
     pub title: String,
     pub status: String,
     pub revision: u32,
     pub owner: String,
+    /// Explicit document assignment.
+    pub doc: String,
     pub section: String,
     pub context: String,
     pub body: String,
@@ -36,21 +44,61 @@ pub struct XlsxRow {
     pub attrs: BTreeMap<String, String>,
 }
 
+impl XlsxRow {
+    /// Row of an item; `uid` is its composed identifier.
+    pub fn of(item: &WorkItem, uid: String) -> XlsxRow {
+        XlsxRow {
+            id: item.id.clone(),
+            uid,
+            pid: item.pid.clone(),
+            kind: item.kind.to_string(),
+            title: item.title.clone(),
+            status: item.status.as_str().to_string(),
+            revision: item.revision,
+            owner: item.owner.clone(),
+            doc: item.doc.clone(),
+            section: item.section.clone(),
+            context: item.context.clone(),
+            body: item.body.clone(),
+            links: item.links.iter().map(|l| (l.rel.clone(), l.to.clone())).collect(),
+            attrs: item.attrs.clone(),
+        }
+    }
+}
+
+/// Workbook of one document: its items, sorted by id.
+pub fn export_doc(project: &Project, doc: &DocDef) -> Result<Vec<u8>> {
+    let mut items = project.doc_items(doc);
+    items.sort_by(|a, b| a.id.cmp(&b.id));
+    let rows: Vec<XlsxRow> = items
+        .into_iter()
+        .map(|item| {
+            let prefix = project.config.prefix(item.kind);
+            XlsxRow::of(
+                item,
+                crate::render::document_id(&prefix, &item.pid, &item.id, &item.context),
+            )
+        })
+        .collect();
+    export_rows(&rows, &doc.title)
+}
+
 /// Fixed export columns (workbook order).
-const HEADERS: [&str; 13] = [
+const HEADERS: [&str; 14] = [
     "id",
     "uid",
+    "pid",
     "kind",
     "title",
     "status",
     "revision",
     "owner",
+    "doc",
     "section",
     "context",
     "statement",
     "rationale",
     "links",
-    "attrs",
 ];
 
 /// Splits a body into (statement, rationale) — same convention as the
@@ -86,9 +134,16 @@ pub fn export_rows(rows: &[XlsxRow], doc_title: &str) -> Result<Vec<u8>> {
     ws.set_name("items").context("xlsx sheet name")?;
     // Frozen header: the first row stays visible while scrolling.
     ws.set_freeze_panes(1, 0).context("freeze the xlsx header")?;
-    for (col, h) in HEADERS.iter().enumerate() {
+    // One column per attribute: a value may hold any character, so packing
+    // several of them in one cell could not be read back.
+    let keys: BTreeSet<&String> = rows.iter().flat_map(|r| r.attrs.keys()).collect();
+    let headers = HEADERS
+        .iter()
+        .map(|h| h.to_string())
+        .chain(keys.iter().map(|k| format!("attr.{k}")));
+    for (col, h) in headers.enumerate() {
         let col16 = u16::try_from(col).context("colonne xlsx hors bornes (u16)")?;
-        ws.write(0, col16, *h).context("writing the xlsx header")?;
+        ws.write(0, col16, h).context("writing the xlsx header")?;
     }
     for (i, r) in rows.iter().enumerate() {
         let row = u32::try_from(i + 1).context("ligne xlsx hors bornes (u32)")?;
@@ -99,28 +154,24 @@ pub fn export_rows(rows: &[XlsxRow], doc_title: &str) -> Result<Vec<u8>> {
             .map(|(rel, to)| format!("{rel}:{to}"))
             .collect::<Vec<_>>()
             .join(";");
-        let attrs = r
-            .attrs
-            .iter()
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect::<Vec<_>>()
-            .join(";");
-        let cells: [String; 13] = [
+        let cells = [
             r.id.clone(),
             r.uid.clone(),
+            r.pid.clone(),
             r.kind.clone(),
             r.title.clone(),
             r.status.clone(),
             r.revision.to_string(),
             r.owner.clone(),
+            r.doc.clone(),
             r.section.clone(),
             r.context.clone(),
             stmt,
             rat,
             links,
-            attrs,
         ];
-        for (col, v) in cells.iter().enumerate() {
+        let attrs = keys.iter().map(|k| r.attrs.get(*k).cloned().unwrap_or_default());
+        for (col, v) in cells.into_iter().chain(attrs).enumerate() {
             let col16 = u16::try_from(col).context("colonne xlsx hors bornes (u16)")?;
             ws.write(row, col16, v)
                 .with_context(|| format!("writing row {} (col {})", i + 2, col))?;
@@ -159,12 +210,15 @@ fn import_workbook<R: std::io::Read + std::io::Seek>(mut wb: Xlsx<R>, out_csv: &
         .worksheet_range(&sheet)
         .with_context(|| format!("sheet `{sheet}` unreadable"))?;
     let mut data = range.rows();
-    let headers: Vec<String> = data
+    // Fixed columns are read whatever their case; attribute and relation names
+    // keep theirs.
+    let names: Vec<String> = data
         .next()
         .context("empty sheet: no header row")?
         .iter()
-        .map(|c| c.to_string().trim().to_ascii_lowercase())
+        .map(|c| c.to_string().trim().to_string())
         .collect();
+    let headers: Vec<String> = names.iter().map(|h| h.to_ascii_lowercase()).collect();
     let col_of = |name: &str| headers.iter().position(|h| h == name);
     let id_col = col_of("id").context("colonne minimale `id` manquante")?;
     let title_col = col_of("title").context("colonne minimale `title` manquante")?;
@@ -174,14 +228,15 @@ fn import_workbook<R: std::io::Read + std::io::Seek>(mut wb: Xlsx<R>, out_csv: &
     const SPECIAL: &[&str] = &["uid", "statement", "rationale", "links", "attrs"];
     let mut attr_cols: BTreeMap<usize, String> = BTreeMap::new();
     let mut rel_cols: BTreeMap<usize, String> = BTreeMap::new();
-    for (i, h) in headers.iter().enumerate() {
-        if i == id_col || i == title_col {
+    for (i, (h, name)) in headers.iter().zip(&names).enumerate() {
+        if i == id_col || i == title_col || h.is_empty() {
             continue;
         }
-        if let Some(key) = h.strip_prefix("attr.") {
-            attr_cols.insert(i, key.trim().to_string());
+        if h.starts_with("attr.") {
+            let key = name.split_once('.').map_or("", |(_, key)| key.trim());
+            attr_cols.insert(i, key.to_string());
         } else if !RESERVED.contains(&h.as_str()) && !SPECIAL.contains(&h.as_str()) {
-            rel_cols.insert(i, h.clone());
+            rel_cols.insert(i, name.clone());
         }
     }
 
@@ -274,8 +329,7 @@ fn import_workbook<R: std::io::Read + std::io::Seek>(mut wb: Xlsx<R>, out_csv: &
     extra.dedup();
     out_headers.extend(extra);
 
-    let mut wtr = csv::Writer::from_path(out_csv)
-        .with_context(|| format!("cannot write CSV: {}", out_csv.display()))?;
+    let mut wtr = csv::Writer::from_writer(Vec::new());
     wtr.write_record(&out_headers)?;
     for rec in &records {
         wtr.write_record(
@@ -284,7 +338,20 @@ fn import_workbook<R: std::io::Read + std::io::Seek>(mut wb: Xlsx<R>, out_csv: &
                 .map(|h| rec.get(h).map(String::as_str).unwrap_or_default()),
         )?;
     }
-    wtr.flush()?;
+    let bytes = wtr.into_inner().map_err(|e| anyhow::anyhow!("{e}"))?;
+    let text = String::from_utf8(bytes).context("the generated CSV is not UTF-8")?;
+
+    // The project loader reads the result before anything is written: a wrong
+    // sheet must not replace a good table nor make the project unloadable.
+    let source = out_csv.display().to_string();
+    let mut ids = BTreeSet::new();
+    for item in crate::tables::parse(&source, &text).context("the sheet does not make a valid table")? {
+        if !ids.insert(item.id.clone()) {
+            bail!("`{}` appears twice in the sheet", item.id);
+        }
+    }
+    crate::store::write_atomic(out_csv, text.as_bytes())
+        .with_context(|| format!("cannot write CSV: {}", out_csv.display()))?;
     Ok(records.len())
 }
 
@@ -306,11 +373,13 @@ mod tests {
             XlsxRow {
                 id: "REQ-0001".into(),
                 uid: "REQ-AEB-0001".into(),
+                pid: String::new(),
                 kind: "requirement".into(),
                 title: "Braking Unicode ΩØø".into(),
                 status: Status::Draft.as_str().to_string(),
                 revision: 3,
                 owner: "qa".into(),
+                doc: String::new(),
                 section: "1. Scope".into(),
                 context: "AEB".into(),
                 body: "The AEB must brake.\n\nRationale: safety.".into(),
@@ -320,11 +389,13 @@ mod tests {
             XlsxRow {
                 id: "IO-0001".into(),
                 uid: "IO-0001".into(),
+                pid: String::new(),
                 kind: "signal".into(),
                 title: "Signal E/S 1".into(),
                 status: Status::Draft.as_str().to_string(),
                 revision: 1,
                 owner: String::new(),
+                doc: String::new(),
                 section: String::new(),
                 context: String::new(),
                 body: String::new(),
@@ -332,6 +403,42 @@ mod tests {
                 attrs: BTreeMap::new(),
             },
         ]
+    }
+
+    #[test]
+    fn a_round_trip_keeps_every_field() {
+        let mut item = WorkItem::new("REQ-0001", crate::model::Kind::Requirement(), "T");
+        item.pid = "PR-0042".into();
+        item.doc = "STP".into();
+        item.attrs.insert("notes".into(), "alpha;beta=1".into());
+        item.attrs.insert("doorsId".into(), "X:1".into());
+        item.add_link("verified_by", "TC-0001");
+        let bytes = export_rows(&[XlsxRow::of(&item, "REQ-0042".into())], "D").unwrap();
+        let out = std::env::temp_dir().join(format!("tsg-xlsx-round-{}.csv", std::process::id()));
+        import_bytes_to_csv(&bytes, &out).unwrap();
+        let text = std::fs::read_to_string(&out).unwrap();
+        let mut back = crate::tables::parse("t.csv", &text).unwrap().remove(0);
+        back.table = false;
+        assert_eq!(back, item);
+
+        // A row the loader would refuse leaves the table as it was.
+        let mut bad = XlsxRow::of(&item, String::new());
+        for edit in [
+            |r: &mut XlsxRow| r.kind = String::new(),
+            |r: &mut XlsxRow| r.status = "nonsense".into(),
+        ] {
+            edit(&mut bad);
+            let bytes = export_rows(&[bad.clone()], "D").unwrap();
+            assert!(import_bytes_to_csv(&bytes, &out).is_err());
+            bad = XlsxRow::of(&item, String::new());
+        }
+        let twice = [
+            XlsxRow::of(&item, String::new()),
+            XlsxRow::of(&item, String::new()),
+        ];
+        assert!(import_bytes_to_csv(&export_rows(&twice, "D").unwrap(), &out).is_err());
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), text);
+        std::fs::remove_file(&out).unwrap();
     }
 
     #[test]
@@ -496,11 +603,13 @@ mod tests {
         let rows = vec![XlsxRow {
             id: "REQ-0001".into(),
             uid: String::new(),
+            pid: String::new(),
             kind: "requirement".into(),
             title: "Braking".into(),
             status: "draft".into(),
             revision: 1,
             owner: String::new(),
+            doc: String::new(),
             section: String::new(),
             context: String::new(),
             body: "corps".into(),

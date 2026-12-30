@@ -43,6 +43,10 @@ pub enum Delta {
         from: String,
         to: String,
     },
+    Context {
+        from: String,
+        to: String,
+    },
     Attr {
         key: String,
         from: Option<String>,
@@ -68,6 +72,7 @@ impl Delta {
             Delta::Owner { .. } => "owner".into(),
             Delta::Doc { .. } => "doc".into(),
             Delta::Section { .. } => "section".into(),
+            Delta::Context { .. } => "context".into(),
             Delta::Attr { key, .. } => format!("attr:{key}"),
             Delta::Link { rel, to, .. } => format!("link:{rel}->{to}"),
             Delta::Body { .. } => "body".into(),
@@ -81,6 +86,7 @@ impl Delta {
             Delta::Owner { .. } => "responsable".into(),
             Delta::Doc { .. } => "document".into(),
             Delta::Section { .. } => "section".into(),
+            Delta::Context { .. } => "contexte".into(),
             Delta::Attr { key, .. } => format!("attribut {key}"),
             Delta::Link { rel, to, added } => {
                 format!("lien {rel} {} {to}", if *added { "+" } else { "−" })
@@ -95,7 +101,8 @@ impl Delta {
             | Delta::Status { from, .. }
             | Delta::Owner { from, .. }
             | Delta::Doc { from, .. }
-            | Delta::Section { from, .. } => from.clone(),
+            | Delta::Section { from, .. }
+            | Delta::Context { from, .. } => from.clone(),
             Delta::Attr { from, .. } => from.clone().unwrap_or_default(),
             Delta::Link { added: false, .. } => "present".into(),
             Delta::Link { .. } => String::new(),
@@ -111,7 +118,8 @@ impl Delta {
             | Delta::Status { to, .. }
             | Delta::Owner { to, .. }
             | Delta::Doc { to, .. }
-            | Delta::Section { to, .. } => to.clone(),
+            | Delta::Section { to, .. }
+            | Delta::Context { to, .. } => to.clone(),
             Delta::Attr { to, .. } => to.clone().unwrap_or_default(),
             Delta::Link { added: true, .. } => "present".into(),
             Delta::Link { .. } => String::new(),
@@ -151,6 +159,12 @@ pub fn deltas(before: &WorkItem, after: &WorkItem) -> Vec<Delta> {
         out.push(Delta::Section {
             from: before.section.clone(),
             to: after.section.clone(),
+        });
+    }
+    if before.context != after.context {
+        out.push(Delta::Context {
+            from: before.context.clone(),
+            to: after.context.clone(),
         });
     }
 
@@ -286,14 +300,31 @@ impl StructureDelta {
     }
 }
 
-fn placement(doc: &Document) -> BTreeMap<String, String> {
-    let mut map = BTreeMap::new();
-    for section in &doc.sections {
-        for item in &section.items {
-            map.insert(item.clone(), section.title.clone());
-        }
-    }
-    map
+/// Section of each block, by id: two sections may share a title.
+fn placement(doc: &Document) -> BTreeMap<&str, &crate::doclib::Section> {
+    doc.sections
+        .iter()
+        .flat_map(|s| s.items.iter().map(move |i| (i.as_str(), s)))
+        .collect()
+}
+
+/// Blocks whose rank changed among those `before` and `after` both hold.
+fn reordered(before: &[String], after: &[String]) -> Vec<String> {
+    let kept = |list: &[String], other: &[String]| {
+        let ids: Vec<&str> = list
+            .iter()
+            .filter(|i| other.contains(i))
+            .map(String::as_str)
+            .collect();
+        ids.join("\n")
+    };
+    line_diff(&kept(before, after), &kept(after, before))
+        .into_iter()
+        .filter_map(|d| match d {
+            DiffLine::Added(id) => Some(id),
+            _ => None,
+        })
+        .collect()
 }
 
 pub fn document_delta(before: &Document, after: &Document) -> StructureDelta {
@@ -303,14 +334,35 @@ pub fn document_delta(before: &Document, after: &Document) -> StructureDelta {
 
     for (item, section) in &b {
         match a.get(item) {
-            None => delta.added.push((item.clone(), section.clone())),
-            Some(old) if old != section => delta.moved.push((item.clone(), old.clone(), section.clone())),
+            None => delta.added.push((item.to_string(), section.title.clone())),
+            Some(old) if old.id != section.id => {
+                let name = |s: &crate::doclib::Section| {
+                    if old.title == section.title {
+                        format!("{} [{}]", s.title, s.id)
+                    } else {
+                        s.title.clone()
+                    }
+                };
+                delta.moved.push((item.to_string(), name(old), name(section)));
+            }
             _ => {}
+        }
+    }
+    for section in &after.sections {
+        let Some(old) = before.sections.iter().find(|s| s.id == section.id) else {
+            continue;
+        };
+        for id in reordered(&old.items, &section.items) {
+            let rank = |s: &crate::doclib::Section| {
+                let at = s.items.iter().position(|i| *i == id).unwrap_or(0) + 1;
+                format!("{} (position {at})", s.title)
+            };
+            delta.moved.push((id.clone(), rank(old), rank(section)));
         }
     }
     for (item, section) in &a {
         if !b.contains_key(item) {
-            delta.removed.push((item.clone(), section.clone()));
+            delta.removed.push((item.to_string(), section.title.clone()));
         }
     }
     for section in &before.sections {
@@ -405,6 +457,37 @@ fn describe_selection(s: &Selection) -> String {
 mod tests {
     use super::*;
     use crate::model::{Kind, Status};
+
+    #[test]
+    fn a_context_change_is_recorded() {
+        let before = WorkItem::new("REQ-1", crate::model::Kind::Requirement(), "t");
+        let mut after = before.clone();
+        after.context = "AEB".into();
+        let d = deltas(&before, &after);
+        assert_eq!(d.len(), 1);
+        assert_eq!((d[0].field().as_str(), d[0].new().as_str()), ("context", "AEB"));
+    }
+
+    #[test]
+    fn reordering_and_same_title_moves_are_visible() {
+        let doc = |sections: &[(&str, &[&str])]| -> Document {
+            let mut d: Document = crate::yaml::from_str("id: D\ntitle: D\n").unwrap();
+            for (id, items) in sections {
+                let mut s = crate::doclib::Section::new(*id, "Same title");
+                s.items = items.iter().map(|i| i.to_string()).collect();
+                d.sections.push(s);
+            }
+            d
+        };
+        let before = doc(&[("s1", &["A", "B", "C"]), ("s2", &[])]);
+        let d = document_delta(&before, &doc(&[("s1", &["C", "A", "B"]), ("s2", &[])]));
+        assert_eq!(d.moved.len(), 1, "{d:?}");
+        assert_eq!(d.moved[0].0, "C");
+        let d = document_delta(&before, &doc(&[("s1", &["A", "C"]), ("s2", &["B"])]));
+        assert_eq!(d.moved.len(), 1, "{d:?}");
+        assert_eq!(d.moved[0].1, "Same title [s1]");
+        assert!(document_delta(&before, &before).is_empty());
+    }
 
     #[test]
     fn detects_scalar_changes() {

@@ -97,8 +97,8 @@ pub fn covering_tests<'a>(
     p: &'a Project,
     requirement: &'a crate::model::WorkItem,
 ) -> Vec<&'a crate::model::WorkItem> {
-    let forward: Vec<&str> = p.config.rels_between(Kind::Requirement(), Kind::Testcase());
-    let backward: Vec<&str> = p.config.rels_between(Kind::Testcase(), Kind::Requirement());
+    let forward = p.proof_rels(Kind::Requirement(), Kind::Testcase());
+    let backward = p.proof_rels(Kind::Testcase(), Kind::Requirement());
     let mut out: Vec<&crate::model::WorkItem> = Vec::new();
     for rel in &forward {
         for target in requirement.targets(rel) {
@@ -135,6 +135,12 @@ pub fn check(p: &Project) -> Vec<Finding> {
     };
 
     let reverse = graph::reverse_index(p);
+    let proof_from = p.proof_rels(Kind::Requirement(), Kind::Testcase());
+    let proof_to = p.proof_rels(Kind::Testcase(), Kind::Requirement());
+    let mut pids: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for item in p.items.values().filter(|i| !i.pid.trim().is_empty()) {
+        pids.entry(item.pid.trim()).or_default().push(&item.id);
+    }
 
     // Acronyms are artefacts: their audit is part of the same gate, so the table
     // view, `check`, `gate` and the CLI all report the same findings.
@@ -143,67 +149,92 @@ pub fn check(p: &Project) -> Vec<Finding> {
     }
 
     for item in p.items.values() {
-        // Link integrity.
-        for link in item.links.iter().filter(|_| !p.schema.customised) {
-            match p.config.link_rule(&link.rel) {
-                None => push(
-                    "E-L001",
+        // Link integrity. The vocabulary comes from `config.links`, or from the
+        // project's own metamodel; the state of the target matters in both cases.
+        for link in &item.links {
+            let target = p.items.get(&link.to);
+            let expected: Option<Vec<Kind>> = if p.schema.customised {
+                p.schema
+                    .link(&link.rel)
+                    .filter(|l| !l.to.is_empty())
+                    .map(|l| l.to.iter().map(|k| Kind::new(k.as_str())).collect())
+            } else {
+                match p.config.link_rule(&link.rel) {
+                    None => {
+                        push(
+                            "E-L001",
+                            Severity::Error,
+                            &item.id,
+                            format!("unknown relation `{}` (not declared in config.links)", link.rel),
+                        );
+                        None
+                    }
+                    Some(rule) => {
+                        if rule.from != item.kind {
+                            push(
+                                "E-L002",
+                                Severity::Error,
+                                &item.id,
+                                format!(
+                                    "relation `{}` starts from a {} but this item is a {}",
+                                    link.rel,
+                                    rule.from.label().to_lowercase(),
+                                    item.kind.label().to_lowercase()
+                                ),
+                            );
+                        }
+                        Some(vec![rule.to])
+                    }
+                }
+            };
+            let Some(target) = target else {
+                push(
+                    "E-L003",
                     Severity::Error,
                     &item.id,
-                    format!("unknown relation `{}` (not declared in config.links)", link.rel),
-                ),
-                Some(rule) => {
-                    if rule.from != item.kind {
-                        push(
-                            "E-L002",
-                            Severity::Error,
-                            &item.id,
-                            format!(
-                                "relation `{}` starts from a {} but this item is a {}",
-                                link.rel,
-                                rule.from.label().to_lowercase(),
-                                item.kind.label().to_lowercase()
-                            ),
-                        );
-                    }
-                    match p.items.get(&link.to) {
-                        None => push(
-                            "E-L003",
-                            Severity::Error,
-                            &item.id,
-                            format!(
-                                "dangling link `{}` -> `{}` (target does not exist)",
-                                link.rel, link.to
-                            ),
-                        ),
-                        Some(target) => {
-                            if target.kind != rule.to {
-                                push(
-                                    "E-L004",
-                                    Severity::Error,
-                                    &item.id,
-                                    format!(
-                                        "`{}` -> `{}` expects a {} but the target is a {}",
-                                        link.rel,
-                                        link.to,
-                                        rule.to.label().to_lowercase(),
-                                        target.kind.label().to_lowercase()
-                                    ),
-                                );
-                            }
-                            if target.status == Status::Obsolete && item.status.is_active() {
-                                push(
-                                    "E-L005",
-                                    Severity::Error,
-                                    &item.id,
-                                    format!(
-                                        "active item references obsolete `{}` — re-trace or drop the link",
-                                        link.to
-                                    ),
-                                );
-                            }
-                        }
-                    }
+                    format!(
+                        "dangling link `{}` -> `{}` (target does not exist)",
+                        link.rel, link.to
+                    ),
+                );
+                continue;
+            };
+            if let Some(kinds) = expected.filter(|k| !k.contains(&target.kind)) {
+                push(
+                    "E-L004",
+                    Severity::Error,
+                    &item.id,
+                    format!(
+                        "`{}` -> `{}` expects a {} but the target is a {}",
+                        link.rel,
+                        link.to,
+                        kinds
+                            .iter()
+                            .map(|k| k.label().to_lowercase())
+                            .collect::<Vec<_>>()
+                            .join(" or "),
+                        target.kind.label().to_lowercase()
+                    ),
+                );
+            }
+            if target.status == Status::Obsolete && item.status.is_active() {
+                push(
+                    "E-L005",
+                    Severity::Error,
+                    &item.id,
+                    format!(
+                        "active item references obsolete `{}` — re-trace or drop the link",
+                        link.to
+                    ),
+                );
+            }
+        }
+
+        // Cardinality and mandatory links declared by the metamodel.
+        if item.status.is_active() {
+            for link_type in &p.schema.links {
+                for message in link_obligations(link_type, item) {
+                    push("E-S009", Severity::Error, &item.id, message);
                 }
             }
         }
@@ -212,8 +243,9 @@ pub fn check(p: &Project) -> Vec<Finding> {
         if !item.pid.trim().is_empty() {
             let pid = item.pid.trim();
             let head = format!("{}-", p.config.id_prefix());
-            match pid.strip_prefix(&head) {
-                None => push(
+            let number = pid.strip_prefix(&head);
+            if number.is_none() {
+                push(
                     "W-P002",
                     Severity::Warning,
                     &item.id,
@@ -221,23 +253,27 @@ pub fn check(p: &Project) -> Vec<Finding> {
                         "project id `{pid}` does not use the project prefix `{}`",
                         p.config.id_prefix()
                     ),
-                ),
-                Some(rest) if rest.parse::<u64>().is_err() => push(
+                );
+            }
+            if number.is_some_and(|n| n.parse::<u64>().is_err()) {
+                push(
                     "E-P001",
                     Severity::Error,
                     &item.id,
                     format!("project id `{pid}` must end with a number"),
-                ),
-                Some(_) => {
-                    if let Some(other) = p.items.values().find(|o| o.pid == pid && o.id != item.id) {
-                        push(
-                            "E-P001",
-                            Severity::Error,
-                            &item.id,
-                            format!("project id `{pid}` is already used by `{}`", other.id),
-                        );
-                    }
-                }
+                );
+            }
+            // Unique whatever its prefix: two items must never share one.
+            let other = pids
+                .get(pid)
+                .and_then(|ids| ids.iter().find(|id| **id != item.id.as_str()));
+            if let Some(other) = other {
+                push(
+                    "E-P001",
+                    Severity::Error,
+                    &item.id,
+                    format!("project id `{pid}` is already used by `{other}`"),
+                );
             }
         }
 
@@ -307,20 +343,16 @@ pub fn check(p: &Project) -> Vec<Finding> {
 
         // Orphan test cases.
         if item.kind == Kind::Testcase() && item.status == Status::Verified {
-            let covers = p
-                .config
-                .rels_between(Kind::Requirement(), Kind::Testcase())
-                .into_iter()
-                .any(|rel| {
-                    reverse
-                        .get(&item.id)
-                        .map(|v| v.iter().any(|(r, _)| r == rel))
-                        .unwrap_or(false)
-                })
+            let by_requirement = proof_from.iter().any(|rel| {
+                reverse
+                    .get(&item.id)
+                    .is_some_and(|v| v.iter().any(|(r, _)| r == rel))
+            });
+            let covers = by_requirement
                 || item
                     .links
                     .iter()
-                    .any(|l| l.rel == "covers" && p.items.contains_key(&l.to));
+                    .any(|l| proof_to.contains(&l.rel.as_str()) && p.items.contains_key(&l.to));
             if !covers {
                 push(
                     "W-T001",
@@ -408,6 +440,65 @@ mod tests {
         item.attrs.insert("priority".into(), "must".into());
         item.attrs.insert("verification".into(), "test".into());
         item
+    }
+
+    /// Project whose own metamodel replaces the relations of `config.yaml`.
+    fn customised(items: Vec<WorkItem>) -> Project {
+        let mut p = project(items);
+        p.schema = crate::schema::Schema::from_config(&p.config);
+        p.schema.customised = true;
+        for link in &mut p.schema.links {
+            if link.id == "covers" {
+                link.id = "demonstrates".into();
+            }
+            if link.id == "satisfies" {
+                link.required_from = vec!["arch".into()];
+                link.cardinality = "one".into();
+            }
+        }
+        p.schema.links.retain(|l| l.id != "verified_by");
+        p
+    }
+
+    #[test]
+    fn coverage_and_matrix_follow_the_project_metamodel() {
+        let mut tc = WorkItem::new("TC-0001", Kind::Testcase(), "t");
+        tc.status = Status::Verified;
+        tc.attrs.insert("method".into(), "hil".into());
+        tc.add_link("demonstrates", "REQ-0001");
+        let p = customised(vec![requirement("REQ-0001", Status::Approved), tc]);
+        assert_eq!(coverage(&p).verified, 1);
+        let findings = check(&p);
+        assert!(!findings.iter().any(|f| f.code == "E-R001"), "{findings:?}");
+        assert!(!findings.iter().any(|f| f.code == "W-T001"), "{findings:?}");
+        let m = crate::matrix::build(&p, Kind::Requirement(), Kind::Testcase()).unwrap();
+        assert_eq!(m.rows[0].cells[0], crate::matrix::CellState::Verified);
+    }
+
+    #[test]
+    fn check_applies_the_obligations_of_a_custom_metamodel() {
+        let free = WorkItem::new("ARC-0001", Kind::Arch(), "no link");
+        let mut dangling = WorkItem::new("ARC-0002", Kind::Arch(), "dangling");
+        dangling.add_link("satisfies", "REQ-0404");
+        let mut wrong = WorkItem::new("ARC-0003", Kind::Arch(), "wrong kind, twice");
+        wrong.add_link("satisfies", "ARC-0001");
+        wrong.add_link("satisfies", "ARC-0002");
+        let findings = check(&customised(vec![free, dangling, wrong]));
+        let has = |code: &str, id: &str| findings.iter().any(|f| f.code == code && f.item == id);
+        assert!(has("E-S009", "ARC-0001"), "{findings:?}");
+        assert!(has("E-L003", "ARC-0002"), "{findings:?}");
+        assert!(has("E-L004", "ARC-0003"), "{findings:?}");
+        assert!(has("E-S009", "ARC-0003"), "{findings:?}");
+    }
+
+    #[test]
+    fn duplicate_pids_are_errors_whatever_their_prefix() {
+        let mut a = requirement("REQ-0001", Status::Draft);
+        a.pid = "OLD-0001".into();
+        let mut b = requirement("REQ-0002", Status::Draft);
+        b.pid = "OLD-0001".into();
+        let findings = check(&project(vec![a, b]));
+        assert_eq!(findings.iter().filter(|f| f.code == "E-P001").count(), 2);
     }
 
     #[test]
@@ -661,6 +752,19 @@ mod tests {
     }
 }
 
+/// Cardinality and mandatory-link rules of one relation, applied to one item.
+fn link_obligations(lt: &crate::schema::LinkType, item: &crate::model::WorkItem) -> Vec<String> {
+    let owned = item.links.iter().filter(|l| l.rel == lt.id).count();
+    let mut out = Vec::new();
+    if lt.cardinality == "one" && owned > 1 {
+        out.push(format!("`{}` has cardinality 1, {owned} links found", lt.id));
+    }
+    if owned == 0 && lt.required_from.iter().any(|f| f == item.kind.as_str()) {
+        out.push(format!("`{}` is required for a {}", lt.id, item.kind.as_str()));
+    }
+    out
+}
+
 /// Metamodel check of the link graph. Everything here is data-driven: a project
 /// that declares nothing keeps working, a project that declares a link gets its
 /// pair, cardinality and obligation enforced.
@@ -707,18 +811,11 @@ pub fn check_links(p: &crate::store::Project) -> Vec<(String, String)> {
                     }
                 }
             }
-            if lt.cardinality == "one" && owned.len() > 1 {
-                out.push((
-                    item.id.clone(),
-                    format!("`{}` has cardinality 1, {} links found", lt.id, owned.len()),
-                ));
-            }
-            if lt.required_from.iter().any(|f| *f == item.kind.as_str()) && owned.is_empty() {
-                out.push((
-                    item.id.clone(),
-                    format!("`{}` is required for a {}", lt.id, item.kind.as_str()),
-                ));
-            }
+            out.extend(
+                link_obligations(lt, item)
+                    .into_iter()
+                    .map(|m| (item.id.clone(), m)),
+            );
         }
     }
     out.sort();

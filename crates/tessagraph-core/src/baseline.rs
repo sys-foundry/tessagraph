@@ -25,8 +25,7 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
-use std::process::Command;
+use std::path::{Path, PathBuf};
 
 use crate::doclib::{self, Collection, Document};
 use crate::model::WorkItem;
@@ -383,6 +382,18 @@ pub fn diff(p: &Project, baseline: &Baseline) -> Result<Diff> {
             Err(_) => diff.structural.push(format!("collection {id} deleted")),
         }
     }
+    if matches!(baseline.scope, Scope::Repo) {
+        for doc in doclib::list_documents(&p.root)? {
+            if !baseline.docs.contains_key(&doc.id) {
+                diff.structural.push(format!("document {} added", doc.id));
+            }
+        }
+        for c in doclib::list_collections(&p.root)? {
+            if !baseline.collections.contains_key(&c.id) {
+                diff.structural.push(format!("collection {} added", c.id));
+            }
+        }
+    }
 
     diff.added.sort();
     Ok(diff)
@@ -425,10 +436,148 @@ pub fn verify(p: &Project, baseline: &Baseline) -> Result<Vec<String>> {
     Ok(problems)
 }
 
+/// Files of the project a baseline can restore, in the folder `dir`.
+fn is_source(dir: &str, path: &str) -> bool {
+    match dir {
+        crate::store::ITEMS_DIR => path.ends_with(".md"),
+        "tables" => crate::tables::is_table(path),
+        _ => path.ends_with(".yaml"),
+    }
+}
+
+/// Files under `dir` in the working tree, relative to the root.
+fn current_files(root: &Path, dir: &str) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.join(dir)];
+    while let Some(current) = stack.pop() {
+        if !current.is_dir() {
+            continue;
+        }
+        for entry in std::fs::read_dir(&current)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if let Some(rel) = path.strip_prefix(root).ok().and_then(|p| p.to_str()) {
+                out.push(rel.replace('\\', "/"));
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// What a restore does: paths checked out from the revision, and files removed
+/// because they did not exist there. A checkout does not delete those.
+#[derive(Default)]
+struct RestorePlan {
+    checkout: Vec<String>,
+    remove: BTreeSet<String>,
+}
+
+/// Whole project: every folder present at the revision, additions removed.
+fn plan_project(p: &Project, frozen: &BTreeMap<String, Vec<String>>) -> Result<RestorePlan> {
+    let mut plan = RestorePlan::default();
+    for (dir, files) in frozen {
+        if !files.is_empty() {
+            plan.checkout.push(dir.clone());
+        }
+        plan.remove.extend(
+            current_files(&p.root, dir)?
+                .into_iter()
+                .filter(|path| is_source(dir, path) && !files.contains(path)),
+        );
+    }
+    Ok(plan)
+}
+
+/// One document or collection: only the files of its own artefacts.
+fn plan_scope(
+    p: &Project,
+    baseline: &Baseline,
+    frozen: &BTreeMap<String, Vec<String>>,
+    show: impl Fn(&str) -> Option<String>,
+) -> Result<RestorePlan> {
+    let mut plan = RestorePlan::default();
+    let stem = |path: &str| -> String {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        name.rsplit_once('.').map_or(name, |(s, _)| s).to_string()
+    };
+    let relative = |id: &str| -> Option<String> {
+        let file = p.items.get(id)?.file.as_ref()?;
+        Some(file.strip_prefix(&p.root).ok()?.to_str()?.replace('\\', "/"))
+    };
+
+    let mut missing: BTreeSet<&str> = baseline.items.keys().map(String::as_str).collect();
+    let mut known: BTreeSet<String> = BTreeSet::new();
+    for path in frozen.get(crate::store::ITEMS_DIR).into_iter().flatten() {
+        let id = stem(path);
+        known.insert(id.clone());
+        if !missing.remove(id.as_str()) {
+            continue;
+        }
+        if p.items.get(&id).is_some_and(|i| i.table) {
+            bail!("`{id}` now lives in tables/: remove its row there before restoring");
+        }
+        // The file moved since: the old place wins, the item stays unique.
+        plan.remove.extend(relative(&id).filter(|now| now != path));
+        plan.checkout.push(path.clone());
+    }
+    for path in frozen.get("tables").into_iter().flatten() {
+        if !crate::tables::is_table(path) {
+            continue;
+        }
+        let text = show(path).with_context(|| format!("cannot read `{path}` at the frozen revision"))?;
+        let ids: Vec<String> = crate::tables::parse(path, &text)?
+            .into_iter()
+            .map(|i| i.id)
+            .collect();
+        known.extend(ids.iter().cloned());
+        if !ids.iter().any(|id| missing.contains(id.as_str())) {
+            continue;
+        }
+        if let Some(other) = ids.iter().find(|id| !baseline.items.contains_key(*id)) {
+            bail!(
+                "`{path}` also holds `{other}`, which is outside {}: restore a baseline of the whole project instead",
+                baseline.scope.label()
+            );
+        }
+        for id in &ids {
+            missing.remove(id.as_str());
+        }
+        plan.checkout.push(path.clone());
+    }
+    if let Some(id) = missing.first() {
+        bail!("`{id}` is in the baseline but not in its revision: nothing was restored");
+    }
+
+    for (dir, files) in frozen {
+        let wanted = match dir.as_str() {
+            crate::store::ITEMS_DIR | "tables" => continue,
+            doclib::COLLECTIONS_DIR => &baseline.collections,
+            _ => &baseline.docs,
+        };
+        plan.checkout
+            .extend(files.iter().filter(|f| wanted.contains_key(&stem(f))).cloned());
+    }
+
+    // Items created since for this document. Those that existed elsewhere at
+    // that time belong to someone else and stay.
+    if let Scope::Document(id) = &baseline.scope {
+        for item in p.items.values() {
+            if item.doc.eq_ignore_ascii_case(id) && !known.contains(&item.id) {
+                plan.remove.extend(relative(&item.id));
+            }
+        }
+    }
+    Ok(plan)
+}
+
 /// Restore the frozen artefacts from the VCS revision recorded at capture time.
 ///
 /// This is a checkout, not a replay: the bytes come from git/jj, which is why
 /// the artefacts live there. Refuses to run on a dirty tree unless `force`.
+/// Only the scope of the baseline is touched. Returns the number of files
+/// removed because they were created after the baseline.
 pub fn restore(p: &Project, baseline: &Baseline, force: bool) -> Result<usize> {
     let Some(vcs) = &baseline.vcs else {
         bail!(
@@ -448,36 +597,53 @@ pub fn restore(p: &Project, baseline: &Baseline, force: bool) -> Result<usize> {
         }
     }
 
-    let paths = ["items", "docs", "collections"];
-    let mut restored_any = false;
-    let mut last_error = String::new();
     let backend = crate::vcs::Backend::detect(&p.root)
         .ok_or_else(|| anyhow::anyhow!("no VCS detected in {}", p.root.display()))?;
-    for path in paths {
+    let legacy_docs = format!("{}/docs", crate::store::LEGACY_CONFIG_DIR);
+    let mut frozen: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for dir in [
+        crate::store::ITEMS_DIR,
+        "tables",
+        doclib::DOCS_DIR,
+        legacy_docs.as_str(),
+        doclib::COLLECTIONS_DIR,
+    ] {
+        let files = backend
+            .list_dir(&p.root, &vcs.revision, dir)
+            .with_context(|| format!("cannot read revision `{}` with {}", vcs.revision, vcs.system))?;
+        frozen.insert(dir.to_string(), files);
+    }
+
+    // Decide everything before the first write.
+    let plan = match &baseline.scope {
+        Scope::Repo => plan_project(p, &frozen)?,
+        _ => plan_scope(p, baseline, &frozen, |path| {
+            backend.show(&p.root, &vcs.revision, path)
+        })?,
+    };
+    if plan.checkout.is_empty() {
+        bail!("nothing to restore at revision `{}`", vcs.revision);
+    }
+    for path in &plan.checkout {
         let output = backend
             .restore(&p.root, &vcs.revision, path)
             .with_context(|| format!("cannot run {} — is it installed?", vcs.system))?;
-
-        if output.status.success() {
-            restored_any = true;
-        } else {
-            last_error = String::from_utf8_lossy(&output.stderr).to_string();
+        if !output.status.success() {
+            bail!(
+                "{} could not restore `{path}`, the restore is incomplete:\n{}",
+                vcs.system,
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
         }
     }
-    if !restored_any {
-        bail!("{} restore failed:\n{}", vcs.system, last_error.trim());
-    }
 
-    // Remove artefacts created after the baseline: a checkout does not delete
-    // files that did not exist at that revision.
     let mut removed = 0usize;
-    for path in p.all_paths()? {
-        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
-        if stem.is_empty() {
-            continue;
-        }
-        if !baseline.items.contains_key(stem) {
-            std::fs::remove_file(&path).ok();
+    for path in &plan.remove {
+        let path = p.root.join(path);
+        // jj restores deletions on its own.
+        if path.exists() {
+            std::fs::remove_file(&path)
+                .with_context(|| format!("cannot remove {}, created after the baseline", path.display()))?;
             removed += 1;
         }
     }
@@ -493,21 +659,6 @@ pub fn capture_vcs(root: &std::path::Path) -> Option<VcsRef> {
         revision,
         dirty,
     })
-}
-
-// Kept for the Tessagraph migration (VCS re-read of baselines).
-#[allow(dead_code)]
-fn run(root: &std::path::Path, program: &str, args: &[&str]) -> Option<String> {
-    let output = Command::new(program)
-        .arg("-C")
-        .arg(root)
-        .args(args)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
 /// Civile date from the UNIX epoch (Howard Hinnant's algorithm), so the core
@@ -534,6 +685,103 @@ pub fn today_iso() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn git(root: &Path, args: &[&str]) {
+        let out = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@local"])
+            .args(args)
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// Committed project: REQ-0001 in the SRS, TC-0001 in the STP, one table.
+    fn committed(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("tsg-restore-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let p = Project::init(&root, "Test", "TST").unwrap();
+        for (id, kind, doc) in [
+            ("REQ-0001", crate::model::Kind::Requirement(), "SRS"),
+            ("TC-0001", crate::model::Kind::Testcase(), "STP"),
+        ] {
+            let mut item = WorkItem::new(id, kind, "frozen");
+            item.doc = doc.into();
+            p.save(&item).unwrap();
+        }
+        let p = Project::load(&root).unwrap();
+        for doc in ["SRS", "STP"] {
+            Document::from_project(&p, doc).unwrap().save(&root).unwrap();
+        }
+        std::fs::create_dir_all(root.join("tables")).unwrap();
+        std::fs::write(
+            root.join("tables/io.csv"),
+            "id,kind,title\nIO-0001,signal,frozen\n",
+        )
+        .unwrap();
+        git(&root, &["init", "-q"]);
+        git(&root, &["add", "-A"]);
+        git(&root, &["commit", "-qm", "one"]);
+        root
+    }
+
+    /// Everything moves after the baseline: edits, additions, a new document.
+    fn moved_on(root: &Path) -> Project {
+        for (file, from, to) in [
+            ("items/REQ-0001.md", "frozen", "edited"),
+            ("items/TC-0001.md", "frozen", "edited"),
+            ("tables/io.csv", "frozen", "edited"),
+            (".tessagraph/docs/SRS.yaml", "title: ", "title: New "),
+        ] {
+            let text = std::fs::read_to_string(root.join(file)).unwrap();
+            std::fs::write(root.join(file), text.replacen(from, to, 1)).unwrap();
+        }
+        let p = Project::load(root).unwrap();
+        for (id, doc) in [("REQ-0002", "SRS"), ("REQ-0003", "OTHER")] {
+            let mut item = WorkItem::new(id, crate::model::Kind::Requirement(), "added");
+            item.doc = doc.into();
+            p.save(&item).unwrap();
+        }
+        std::fs::write(root.join(".tessagraph/docs/NEW.yaml"), "id: NEW\ntitle: New\n").unwrap();
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-qm", "two"]);
+        Project::load(root).unwrap()
+    }
+
+    #[test]
+    fn a_project_restore_brings_everything_back() {
+        let root = committed("repo");
+        let b = create(&Project::load(&root).unwrap(), "b", Scope::Repo).unwrap();
+        let p = moved_on(&root);
+        let d = diff(&p, &b).unwrap();
+        assert!(d.structural.iter().any(|s| s == "document NEW added"), "{d:?}");
+        assert_eq!(restore(&p, &b, false).unwrap(), 3);
+        let p = Project::load(&root).unwrap();
+        assert!(diff(&p, &b).unwrap().is_empty(), "{:?}", diff(&p, &b));
+        assert!(verify(&p, &b).unwrap().is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_document_restore_leaves_the_rest_alone() {
+        let root = committed("doc");
+        let b = create(&Project::load(&root).unwrap(), "b", Scope::Document("SRS".into())).unwrap();
+        let p = moved_on(&root);
+        assert_eq!(restore(&p, &b, false).unwrap(), 1);
+        let p = Project::load(&root).unwrap();
+        assert_eq!(p.items["REQ-0001"].title, "frozen");
+        assert_eq!(p.items["TC-0001"].title, "edited");
+        assert_eq!(p.items["IO-0001"].title, "edited");
+        assert!(!p.items.contains_key("REQ-0002"));
+        assert!(p.items.contains_key("REQ-0003"));
+        assert!(root.join(".tessagraph/docs/NEW.yaml").exists());
+        assert!(verify(&p, &b).unwrap().is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn iso_date_looks_like_a_date() {

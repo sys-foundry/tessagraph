@@ -72,7 +72,25 @@ fn key_of(line: &str) -> Option<String> {
     if key.is_empty() || key.contains(' ') {
         return None;
     }
+    // `'title': …` is the same key as `title: …`.
+    let key = ['\'', '"']
+        .iter()
+        .find_map(|q| key.strip_prefix(*q)?.strip_suffix(*q))
+        .unwrap_or(key);
     Some(key.to_string())
+}
+
+/// Continuation of a block: an indented line, or an item of an unindented
+/// sequence.
+fn belongs(line: &str) -> bool {
+    !line.trim().is_empty()
+        && (line.starts_with([' ', '\t']) || line.trim_end() == "-" || line.starts_with("- "))
+}
+
+/// Blank line or unindented comment: inside a block when the block goes on
+/// after it, outside otherwise.
+fn interlude(line: &str) -> bool {
+    line.trim().is_empty() || line.starts_with('#')
 }
 
 fn chunk_front(front: &str) -> Vec<Chunk> {
@@ -84,21 +102,12 @@ fn chunk_front(front: &str) -> Vec<Chunk> {
             Some(key) => {
                 let start = i;
                 i += 1;
-                while i < lines.len() {
-                    let line = &lines[i];
-                    let continuation = line.starts_with(' ')
-                        || line.starts_with('\t')
-                        || line.starts_with("- ")
-                        || line.trim().is_empty();
-                    if continuation {
-                        i += 1;
-                    } else {
-                        break;
-                    }
+                while i < lines.len() && (belongs(&lines[i]) || interlude(&lines[i])) {
+                    i += 1;
                 }
-                // Trailing blank lines belong to the next chunk, not this one.
+                // Trailing blank lines and comments belong to the next chunk.
                 let mut end = i;
-                while end > start + 1 && lines[end - 1].trim().is_empty() {
+                while end > start + 1 && interlude(&lines[end - 1]) {
                     end -= 1;
                 }
                 chunks.push(Chunk::Block {
@@ -134,6 +143,16 @@ pub fn patch_preserving(original: &str, item: &WorkItem) -> Result<String> {
     let (front, _old_body) = split_document(original)?;
     let mut chunks = chunk_front(&front);
     let canonical = canonical_blocks(item)?;
+    // Values as they were: a block whose value did not move keeps its own
+    // quoting and comments, even where the serializer would write it otherwise.
+    let previous = WorkItem::parse(original)
+        .and_then(|old| canonical_blocks(&old))
+        .unwrap_or_default();
+    let unchanged = |key: &str| {
+        let value =
+            |blocks: &[(String, Vec<String>)]| blocks.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
+        value(&previous).is_some_and(|old| Some(old) == value(&canonical))
+    };
 
     // Replace or drop existing blocks.
     let mut rebuilt: Vec<String> = Vec::new();
@@ -149,10 +168,12 @@ pub fn patch_preserving(original: &str, item: &WorkItem) -> Result<String> {
                 seen.push(key.clone());
                 // The key disappeared from the model (empty optional): drop it.
                 if let Some((_, new_lines)) = canonical.iter().find(|(k, _)| *k == key) {
-                    if new_lines != &lines {
-                        rebuilt.extend(new_lines.clone());
-                    } else {
+                    if unchanged(&key) {
                         rebuilt.extend(lines);
+                    } else {
+                        // The comments written between the old lines survive.
+                        rebuilt.extend(lines.into_iter().filter(|l| l.starts_with('#')));
+                        rebuilt.extend(new_lines.clone());
                     }
                 }
             }
@@ -161,7 +182,7 @@ pub fn patch_preserving(original: &str, item: &WorkItem) -> Result<String> {
 
     // Append managed keys the file did not carry, in canonical order.
     for (key, lines) in &canonical {
-        if MANAGED_KEYS.contains(&key.as_str()) && !seen.contains(key) {
+        if MANAGED_KEYS.contains(&key.as_str()) && !seen.contains(key) && !unchanged(key) {
             let is_empty_default = lines.len() == 1
                 && (lines[0].ends_with("[]")
                     || lines[0].ends_with("{}")
@@ -174,7 +195,7 @@ pub fn patch_preserving(original: &str, item: &WorkItem) -> Result<String> {
     }
 
     let new_front = rebuilt.join("\n");
-    let new_body = item.body.trim();
+    let new_body = item.trimmed_body();
 
     let mut out = String::from("---\n");
     if !new_front.is_empty() {
@@ -198,6 +219,43 @@ mod tests {
     use crate::model::{Kind, Status};
 
     const HAND_EDITED: &str = "---\n# Reviewed by the chassis team on 2026-11-20\nid: REQ-0001\nkind: requirement\ntitle: Brake force distribution\nstatus: draft\nrevision: 1\nowner: chassis\nexternal_ticket: JIRA-4211\nattrs:\n  priority: must\n  verification: test\nlinks: []\n---\n\nThe system shall distribute braking force.\n";
+
+    fn patched(original: &str, edit: impl Fn(&mut WorkItem)) -> String {
+        let mut item = WorkItem::parse(original).unwrap();
+        edit(&mut item);
+        let out = patch_preserving(original, &item).unwrap();
+        let again = WorkItem::parse(&out).unwrap();
+        assert_eq!(again, item, "{out}");
+        out
+    }
+
+    #[test]
+    fn a_comment_inside_a_block_does_not_end_it() {
+        let text = "---\nid: REQ-0001\nkind: requirement\ntitle: T\nattrs:\n  priority: must\n# Verification rationale\n  verification: test\nlinks:\n-\n  rel: verified_by\n  to: TC-0001\n---\n\nBody\n";
+        let out = patched(text, |i| {
+            i.attrs.remove("verification");
+            i.links.clear();
+        });
+        assert!(!out.contains("verification: test"), "{out}");
+        assert!(!out.contains("TC-0001"), "{out}");
+        assert!(out.contains("# Verification rationale"), "{out}");
+    }
+
+    #[test]
+    fn a_quoted_key_is_replaced_not_duplicated() {
+        let text = "---\nid: REQ-0001\nkind: requirement\n'title': Old\n---\n\nBody\n";
+        let out = patched(text, |i| i.title = "New".into());
+        assert_eq!(out.matches("title").count(), 1, "{out}");
+    }
+
+    #[test]
+    fn unchanged_values_keep_their_comments_and_quotes() {
+        let text = "---\nid: REQ-0001\nkind: requirement\ntitle: \"Example\" # review note\nstatus: draft\n---\n\n    code()\n\nBody\n";
+        let out = patched(text, |i| i.status = Status::InReview);
+        assert!(out.contains("title: \"Example\" # review note"), "{out}");
+        assert!(out.contains("\n    code()\n"), "{out}");
+        assert!(!out.contains("revision"), "{out}");
+    }
 
     #[test]
     fn comment_and_foreign_key_survive_a_status_change() {

@@ -43,25 +43,86 @@ pub struct Suspect {
     pub reasons: Vec<String>,
 }
 
-/// Latest verdict per test case, from the execution journal.
-pub fn latest_verdicts(p: &Project) -> BTreeMap<String, (String, String)> {
-    let mut latest: BTreeMap<String, (String, String)> = BTreeMap::new();
-    for run in p.items.values().filter(|i| i.kind.as_str() == "testrun") {
-        let date = run.attrs.get("executed_at").cloned().unwrap_or_default();
-        let verdict = run.attrs.get("verdict").cloned().unwrap_or_default();
-        for l in &run.links {
-            if l.rel != "executes" {
-                continue;
-            }
-            let e = latest
-                .entry(l.to.clone())
-                .or_insert_with(|| (String::new(), String::new()));
-            if date >= e.0 {
-                *e = (date.clone(), verdict.clone());
-            }
-        }
+/// Seconds since the epoch of an ISO 8601 date, with an optional time and
+/// offset (`2026-01-02`, `2026-01-01T23:30:00Z`, `2026-01-02T00:00:00+02:00`).
+/// Without an offset the time is taken as UTC.
+fn instant(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let date = text.get(..10).filter(|d| crate::schema::is_iso_date(d))?;
+    let mut ymd = date.split('-').filter_map(|p| p.parse::<i64>().ok());
+    let (y, m, d) = (ymd.next()?, ymd.next()?, ymd.next()?);
+    // Days from civil (Howard Hinnant).
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+
+    let rest = text.get(10..)?;
+    if rest.is_empty() {
+        return Some(days * 86_400);
     }
-    latest
+    let time = rest.strip_prefix(['T', 't', ' '])?;
+    let (clock, offset) = if let Some(clock) = time.strip_suffix(['Z', 'z']) {
+        (clock, 0)
+    } else if let Some(at) = time.rfind(['+', '-']) {
+        let (clock, zone) = time.split_at(at);
+        let sign = if zone.starts_with('-') { -1 } else { 1 };
+        let digits: String = zone.chars().filter(char::is_ascii_digit).collect();
+        let hours = digits.get(..2)?.parse::<i64>().ok()?;
+        let minutes = digits.get(2..4).map_or(Some(0), |m| m.parse::<i64>().ok())?;
+        (clock, sign * (hours * 3600 + minutes * 60))
+    } else {
+        (time, 0)
+    };
+    let mut hms = clock.split(':');
+    let hours = hms.next()?.parse::<i64>().ok()?;
+    let minutes = hms.next()?.parse::<i64>().ok()?;
+    let seconds = match hms.next() {
+        Some(s) => s.split('.').next()?.parse::<i64>().ok()?,
+        None => 0,
+    };
+    let valid = (0..24).contains(&hours) && (0..60).contains(&minutes) && (0..=60).contains(&seconds);
+    valid.then_some(days * 86_400 + hours * 3600 + minutes * 60 + seconds - offset)
+}
+
+/// Order of a run in the journal: its instant, then its number — `TR-10000`
+/// comes after `TR-9999` when both carry the same date.
+fn run_order(run: &WorkItem) -> (Option<i64>, String, u64) {
+    let date = run.attrs.get("executed_at").cloned().unwrap_or_default();
+    let number = run.id.rsplit('-').next().and_then(|n| n.parse().ok());
+    match instant(&date) {
+        Some(at) => (Some(at), String::new(), number.unwrap_or(0)),
+        None => (None, date, number.unwrap_or(0)),
+    }
+}
+
+/// Latest run of each test case, from the execution journal.
+pub fn latest_runs(p: &Project) -> BTreeMap<String, &WorkItem> {
+    let mut runs: Vec<&WorkItem> = p
+        .items
+        .values()
+        .filter(|i| i.kind.as_str() == "testrun")
+        .collect();
+    runs.sort_by_cached_key(|run| run_order(run));
+    // Oldest first: the last one written is the latest.
+    runs.iter()
+        .flat_map(|run| {
+            run.links
+                .iter()
+                .filter(|l| l.rel == "executes")
+                .map(|l| (l.to.clone(), *run))
+        })
+        .collect()
+}
+
+/// Date and verdict of the latest run of each test case.
+pub fn latest_verdicts(p: &Project) -> BTreeMap<String, (String, String)> {
+    let attr = |run: &WorkItem, key: &str| run.attrs.get(key).cloned().unwrap_or_default();
+    latest_runs(p)
+        .into_iter()
+        .map(|(case, run)| (case, (attr(run, "executed_at"), attr(run, "verdict"))))
+        .collect()
 }
 
 fn failed_cases(p: &Project) -> BTreeMap<String, String> {
@@ -134,10 +195,8 @@ pub fn suspects(p: &Project) -> Vec<Suspect> {
         }
 
         // A test case that fails is itself suspect for review.
-        if let Some((date, _)) = latest_verdicts(p).get(&item.id) {
-            if failed.contains_key(&item.id) {
-                reasons.push(format!("last run failed ({date})"));
-            }
+        if let Some(date) = failed.get(&item.id) {
+            reasons.push(format!("last run failed ({date})"));
         }
 
         reasons.sort();
@@ -192,6 +251,30 @@ mod tests {
         r.attrs.insert("verdict".into(), verdict.into());
         r.add_link("executes", cas);
         r
+    }
+
+    #[test]
+    fn runs_are_ordered_by_instant_then_by_number() {
+        let latest = |runs: Vec<WorkItem>| latest_verdicts(&projet(runs))["TC-0001"].1.clone();
+        // 23:30 UTC is after midnight at +02:00.
+        assert_eq!(
+            latest(vec![
+                run("TR-0001", "2026-01-01T23:30:00Z", "TC-0001", "failed"),
+                run("TR-0002", "2026-01-02T00:00:00+02:00", "TC-0001", "passed"),
+            ]),
+            "failed"
+        );
+        assert_eq!(
+            latest(vec![
+                run("TR-9999", "2026-01-01", "TC-0001", "passed"),
+                run("TR-10000", "2026-01-01", "TC-0001", "failed"),
+            ]),
+            "failed"
+        );
+        assert_eq!(instant("1970-01-02"), Some(86_400));
+        assert_eq!(instant("2024-02-29T01:00:00+01:00"), instant("2024-02-29"));
+        assert_eq!(instant("yesterday"), None);
+        assert_eq!(instant("2026-01-01T99:00"), None);
     }
 
     #[test]

@@ -314,6 +314,10 @@ pub struct WorkItem {
     /// exist, editing goes through the source file).
     #[serde(skip)]
     pub table: bool,
+    /// File the item was loaded from. It may sit anywhere under `items/`, so
+    /// a save must go back to it instead of guessing a path from the id.
+    #[serde(skip)]
+    pub file: Option<std::path::PathBuf>,
 }
 
 fn one() -> u32 {
@@ -337,6 +341,7 @@ impl WorkItem {
             links: Vec::new(),
             body: String::new(),
             table: false,
+            file: None,
         }
     }
 
@@ -344,7 +349,7 @@ impl WorkItem {
     pub fn from_path(path: &Path) -> Result<Self> {
         let text =
             std::fs::read_to_string(path).with_context(|| format!("cannot read item {}", path.display()))?;
-        let item = Self::parse(&text).with_context(|| format!("cannot parse item {}", path.display()))?;
+        let mut item = Self::parse(&text).with_context(|| format!("cannot parse item {}", path.display()))?;
         if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
             if stem != item.id {
                 bail!(
@@ -353,6 +358,7 @@ impl WorkItem {
                 );
             }
         }
+        item.file = Some(path.to_path_buf());
         Ok(item)
     }
 
@@ -394,12 +400,24 @@ impl WorkItem {
         if let Some(stripped) = yaml.strip_prefix("---\n") {
             yaml = stripped.to_string();
         }
-        let body = self.body.trim();
+        let body = self.trimmed_body();
         if body.is_empty() {
             Ok(format!("---\n{}---\n", yaml))
         } else {
             Ok(format!("---\n{}---\n\n{}\n", yaml, body))
         }
+    }
+
+    /// Body without surrounding blank lines. The indentation of the first line
+    /// stays: it can be a code block.
+    pub(crate) fn trimmed_body(&self) -> &str {
+        let body = self.body.trim_end();
+        let blank: usize = body
+            .split_inclusive('\n')
+            .take_while(|line| line.trim().is_empty())
+            .map(str::len)
+            .sum();
+        body.get(blank..).unwrap_or(body)
     }
 
     pub(crate) fn normalize(&mut self) {

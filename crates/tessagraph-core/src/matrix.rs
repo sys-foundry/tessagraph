@@ -106,8 +106,8 @@ fn csv_field(s: &str) -> String {
 
 pub fn build(p: &Project, from: Kind, to: Kind) -> Result<Matrix> {
     let relation = p
-        .config
-        .preferred_rel(from, to)
+        .rels_between(from, to)
+        .first()
         .map(|s| s.to_string())
         .unwrap_or_else(|| "link".to_string());
 
@@ -130,8 +130,8 @@ pub fn build(p: &Project, from: Kind, to: Kind) -> Result<Matrix> {
         );
     }
 
-    let forward = p.config.rels_between(from, to);
-    let backward = p.config.rels_between(to, from);
+    let forward = p.rels_between(from, to);
+    let backward = p.rels_between(to, from);
 
     let mut rows: Vec<Row> = Vec::new();
     let mut sources: Vec<&WorkItem> = p

@@ -12,6 +12,8 @@ use crate::config::{default_config, Config, DocDef};
 use crate::model::{Kind, Status, WorkItem};
 
 pub const CONFIG_DIR: &str = ".tessagraph";
+/// Folder of the projects created before the current name.
+pub const LEGACY_CONFIG_DIR: &str = ".almcraft";
 
 /// v0.1.0 — rebranding: the canonical project folder is `.tessagraph/`;
 /// READ with automatic fallback to `.almcraft/` (existing projects and
@@ -19,7 +21,7 @@ pub const CONFIG_DIR: &str = ".tessagraph";
 /// dossier canonique.
 pub fn config_dir(root: &Path) -> PathBuf {
     let modern = root.join(CONFIG_DIR);
-    let legacy = root.join(".almcraft");
+    let legacy = root.join(LEGACY_CONFIG_DIR);
     // The canonical folder only counts when it carries a `config.yaml`;
     // otherwise legacy fallback — including when an EMPTY `.tessagraph` was
     // created by patching the index (`Index::sync` creates the default folder).
@@ -146,10 +148,14 @@ impl Project {
         Project::load(&root)
     }
 
-    /// Where an item lives. With `layout: shard` the tree is bucketed so a
+    /// Where an item lives: the file it was loaded from, or the place the
+    /// layout gives to a new one. With `layout: shard` the tree is bucketed so a
     /// million artefacts never sit in one directory (filesystem and `ls` both
     /// degrade, and git needs the tree shape to stay shallow).
     pub fn item_path(&self, id: &str) -> PathBuf {
+        if let Some(file) = self.items.get(id).and_then(|i| i.file.clone()) {
+            return file;
+        }
         let dir = Self::items_dir(&self.root);
         if !self.config.sharded() {
             return dir.join(format!("{id}.md"));
@@ -178,9 +184,15 @@ impl Project {
     /// When the file already exists, only the front-matter blocks whose value
     /// actually changed are rewritten (`text::patch_preserving`): comments,
     /// key order and foreign keys survive, and the diff stays minimal.
+    ///
+    /// An item declared in `tables/` is refused: writing a Markdown file would
+    /// define it twice and make the project unloadable.
     pub fn save(&self, item: &WorkItem) -> Result<()> {
-        fs::create_dir_all(Self::items_dir(&self.root))?;
+        self.refuse_table(&item.id, item.table)?;
         let path = self.item_path(&item.id);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
         let rendered = match fs::read_to_string(&path) {
             Ok(existing) => crate::text::patch_preserving(&existing, item).or_else(|_| item.to_text())?,
             Err(_) => item.to_text()?,
@@ -194,7 +206,15 @@ impl Project {
         item_files(&Self::items_dir(&self.root), true)
     }
 
+    fn refuse_table(&self, id: &str, table: bool) -> Result<()> {
+        if table || self.items.get(id).is_some_and(|i| i.table) {
+            bail!("`{id}` is declared in tables/: edit its source file there");
+        }
+        Ok(())
+    }
+
     pub fn delete(&self, id: &str) -> Result<()> {
+        self.refuse_table(id, false)?;
         let path = self.item_path(id);
         if path.exists() {
             fs::remove_file(&path)?;
@@ -281,17 +301,41 @@ impl Project {
         }
     }
 
+    /// Relations that trace `from` to `to`, in the vocabulary in force: the
+    /// project's own `schema.yaml` when there is one, `config.yaml` otherwise.
+    /// Relations merely observed in the files declare nothing and are left out.
+    pub fn rels_between(&self, from: Kind, to: Kind) -> Vec<&str> {
+        if !self.schema.customised {
+            return self.config.rels_between(from, to);
+        }
+        self.schema
+            .links
+            .iter()
+            .filter(|l| !self.schema.adopted.contains(&l.id) && l.allows(&from, &to))
+            .map(|l| l.id.as_str())
+            .collect()
+    }
+
+    /// Relations that prove a verification between `from` and `to`. A relation
+    /// open on both ends (`relates_to`) says nothing about verification.
+    pub fn proof_rels(&self, from: Kind, to: Kind) -> Vec<&str> {
+        self.rels_between(from, to)
+            .into_iter()
+            .filter(|rel| {
+                !self.schema.customised
+                    || self
+                        .schema
+                        .link(rel)
+                        .is_some_and(|l| !(l.from.is_empty() && l.to.is_empty()))
+            })
+            .collect()
+    }
+
     pub fn doc_items(&self, doc: &DocDef) -> Vec<&WorkItem> {
         let mut items: Vec<&WorkItem> = self
             .items
             .values()
-            .filter(|i| {
-                if !i.doc.is_empty() {
-                    i.doc.eq_ignore_ascii_case(&doc.id)
-                } else {
-                    doc.kinds.contains(&i.kind)
-                }
-            })
+            .filter(|i| doc.holds(i))
             .filter(|i| i.status != Status::Obsolete)
             .collect();
         // SPIKE-55: manual order — the `ord` attribute (integer) sorts before
@@ -571,7 +615,7 @@ mod tests {
 /// v0.1.21 — crash-safe writes via craft-atomic: staging in the same
 /// directory + rename + fsync of the file then the directory; a crash
 /// never truncates an artifact (durability defect fixed).
-fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use craft_atomic::WriteOptions;
     WriteOptions::default().atomic_write(path, bytes)
 }

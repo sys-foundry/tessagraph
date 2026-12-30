@@ -5,8 +5,7 @@
 //! normal `WorkItem`s when the project loads — traceability,
 //! (petgraph), search (tantivy) and documents see them exactly like
 //! of `.md` items. Only difference: a tabular item has no dedicated file,
-//! so a write through `store::save` materializes it as `.md`
-//! (migration path, no model divergence).
+//! so `store::save` refuses it: its source file is the place to edit.
 //!
 //! Reserved columns: `id`, `kind`, `title`, `status`, `revision`, `owner`,
 //! `doc`, `section`, `context`, `body`, `pid`. An `attr.cle` column feeds
@@ -127,24 +126,32 @@ pub fn load_items(root: &Path) -> Result<Vec<WorkItem>> {
     let dir = root.join(TABLES_DIR);
     let mut out = Vec::new();
     for path in table_files(&dir)? {
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.to_ascii_lowercase())
-            .unwrap_or_default();
-        let mut items = match ext.as_str() {
-            "csv" => load_csv(&path)?,
-            _ => load_toml(&path)?,
-        };
-        out.append(&mut items);
+        let source = path.display().to_string();
+        let text = std::fs::read_to_string(&path).with_context(|| format!("cannot read table {source}"))?;
+        out.append(&mut parse(&source, &text)?);
     }
     Ok(out)
 }
 
-fn load_csv(path: &Path) -> Result<Vec<WorkItem>> {
-    let source = path.display().to_string();
-    let mut reader =
-        csv::Reader::from_path(path).with_context(|| format!("lecture CSV impossible : {source}"))?;
+/// Items declared by one table, whatever the text comes from: the working
+/// tree, a past revision or an import. `source` names the file in errors and
+/// its extension gives the format.
+pub fn parse(source: &str, text: &str) -> Result<Vec<WorkItem>> {
+    if source.to_ascii_lowercase().ends_with(".csv") {
+        load_csv(source, text)
+    } else {
+        load_toml(source, text)
+    }
+}
+
+/// A table of `tables/`, by its path.
+pub fn is_table(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    path.ends_with(".csv") || path.ends_with(".toml")
+}
+
+fn load_csv(source: &str, text: &str) -> Result<Vec<WorkItem>> {
+    let mut reader = csv::Reader::from_reader(text.as_bytes());
     let headers = reader
         .headers()
         .with_context(|| format!("unreadable CSV headers: {source}"))?
@@ -190,10 +197,10 @@ fn load_csv(path: &Path) -> Result<Vec<WorkItem>> {
             }
         }
         // Entirely empty row (separators aside): silently ignored.
-        if row.id.trim().is_empty() && row.title.trim().is_empty() {
+        if record.iter().all(|cell| cell.trim().is_empty()) {
             continue;
         }
-        out.push(row.into_item(&source, i + 2)?);
+        out.push(row.into_item(source, i + 2)?);
     }
     Ok(out)
 }
@@ -250,11 +257,8 @@ fn toml_links(links: BTreeMap<String, toml::Value>, source: &str) -> Result<Vec<
     Ok(out)
 }
 
-fn load_toml(path: &Path) -> Result<Vec<WorkItem>> {
-    let source = path.display().to_string();
-    let text =
-        std::fs::read_to_string(path).with_context(|| format!("lecture TOML impossible : {source}"))?;
-    let file: TomlFile = toml::from_str(&text).with_context(|| format!("{source} : TOML invalide"))?;
+fn load_toml(source: &str, text: &str) -> Result<Vec<WorkItem>> {
+    let file: TomlFile = toml::from_str(text).with_context(|| format!("{source} : TOML invalide"))?;
     let mut out = Vec::new();
     for (i, r) in file.items.into_iter().enumerate() {
         let mut row = RawRow::empty();
@@ -270,10 +274,10 @@ fn load_toml(path: &Path) -> Result<Vec<WorkItem>> {
         row.body = r.body;
         row.pid = r.pid;
         row.attrs = r.attrs;
-        row.links = toml_links(r.links, &source)?;
+        row.links = toml_links(r.links, source)?;
         // Empty rows do not exist in TOML (an `[[item]]` table has an id);
         // on laisse `into_item` rejeter un id manquant.
-        out.push(row.into_item(&source, i + 1)?);
+        out.push(row.into_item(source, i + 1)?);
     }
     Ok(out)
 }
@@ -282,6 +286,13 @@ fn load_toml(path: &Path) -> Result<Vec<WorkItem>> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn only_entirely_blank_rows_are_skipped() {
+        let head = "id,kind,title,status\n";
+        assert!(parse("t.csv", &format!("{head},,,\n")).unwrap().is_empty());
+        assert!(parse("t.csv", &format!("{head},requirement,,draft\n")).is_err());
+    }
 
     #[test]
     fn parses_csv_rows_into_items() {

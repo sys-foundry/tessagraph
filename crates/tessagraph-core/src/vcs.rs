@@ -54,8 +54,9 @@ impl Backend {
             Backend::Git => {
                 let revision = run(root, "git", &["rev-parse", "HEAD"])?;
                 let dirty = run(root, "git", &["status", "--porcelain"])
-                    .map(|s| !s.trim().is_empty())
-                    .unwrap_or(false);
+                    // Unknown state: claiming a clean tree would let a baseline
+                    // be read back from a revision that may not match it.
+                    .is_none_or(|s| !s.trim().is_empty());
                 Some((revision, dirty))
             }
         }
@@ -87,6 +88,9 @@ impl Backend {
     /// checkout): redline re-reads past states without touching the working
     /// tree. `None` when the file or revision does not exist.
     pub fn show(self, root: &Path, revision: &str, path: &str) -> Option<String> {
+        if is_option(revision) {
+            return None;
+        }
         let out = match self {
             Backend::Git => Command::new("git")
                 .arg("-C")
@@ -115,12 +119,17 @@ impl Backend {
 
     /// Relative paths of a folder's files at a revision, sorted.
     pub fn list_dir(self, root: &Path, revision: &str, dir: &str) -> Option<Vec<String>> {
+        if is_option(revision) {
+            return None;
+        }
         let out = match self {
             Backend::Git => Command::new("git")
                 .arg("-C")
                 .arg(root)
                 .arg("ls-tree")
                 .arg("-r")
+                // NUL separated: git quotes non-ASCII names otherwise.
+                .arg("-z")
                 .arg("--name-only")
                 .arg(revision)
                 .arg("--")
@@ -143,13 +152,19 @@ impl Backend {
             return None;
         }
         let mut paths: Vec<String> = String::from_utf8_lossy(&out.stdout)
-            .lines()
+            .split(['\0', '\n'])
             .filter(|l| !l.trim().is_empty())
-            .map(|l| l.trim().to_string())
+            .map(str::to_string)
             .collect();
         paths.sort();
         Some(paths)
     }
+}
+
+/// A revision comes from the outside: `--output=…` must never reach the tool
+/// as an option.
+fn is_option(revision: &str) -> bool {
+    revision.starts_with('-')
 }
 
 /// Runs a command and returns its trimmed stdout, or `None`.
