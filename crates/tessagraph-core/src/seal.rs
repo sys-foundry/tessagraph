@@ -14,10 +14,10 @@ use std::path::Path;
 /// Creates a sensitive file readable only by its owner, from its first byte.
 /// ANSSI: a strong key is useless if it is readable by every
 /// account on the machine — 0600 on Unix, unchanged behavior elsewhere.
-/// Where the file system has no hard links, this is an error: replacing a key
-/// that was just created would leave seals that nobody can verify.
+/// A key that was just created is never replaced: seals that nobody can verify
+/// would be left.
 fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    crate::store::publish_new(path, data, true, |staged, path| fs::hard_link(staged, path))
+    crate::store::publish_new(path, data, true, crate::store::place_new)
 }
 
 const BLOCK: usize = 64;

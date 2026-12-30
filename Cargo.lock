@@ -2119,6 +2119,7 @@ dependencies = [
  "craft-atomic",
  "csv",
  "rust_xlsxwriter",
+ "rustix",
  "serde",
  "serde-saphyr",
  "serde_json",

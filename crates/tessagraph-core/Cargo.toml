@@ -22,5 +22,9 @@ rust_xlsxwriter = "0.107"
 # repository files; rule 10: a single rev for all craft-libs deps.
 craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "8625c2b5c9f94f10e4b44aaaf2b3e37fcb473e30", version = "0.1.0" }
 
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+# A rename that never replaces, for the file systems without hard links.
+rustix = { version = "1.1.6", default-features = false, features = ["std", "fs"] }
+
 [lints]
 workspace = true

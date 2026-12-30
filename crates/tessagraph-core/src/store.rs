@@ -759,21 +759,25 @@ pub(crate) fn publish_new(
     Ok(())
 }
 
-/// Names a complete file, never over another one. Without hard links (FAT, some
-/// network shares) the free name is checked, then taken by a rename: still
-/// nothing partial, and the project lock keeps other commands out in between.
-fn place_new(staged: &Path, path: &Path) -> std::io::Result<()> {
+/// Names a complete file, never over another one, in one step. Without hard
+/// links (FAT, some network shares) it is a rename that refuses a taken name;
+/// a file system with neither gives an error, and nothing is created.
+pub(crate) fn place_new(staged: &Path, path: &Path) -> std::io::Result<()> {
     match fs::hard_link(staged, path) {
         Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => rename_new(staged, path),
         done => done,
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn rename_new(staged: &Path, path: &Path) -> std::io::Result<()> {
-    if fs::symlink_metadata(path).is_ok() {
-        return Err(std::io::ErrorKind::AlreadyExists.into());
-    }
-    fs::rename(staged, path)
+    use rustix::fs::{renameat_with, RenameFlags, CWD};
+    Ok(renameat_with(CWD, staged, CWD, path, RenameFlags::NOREPLACE)?)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn rename_new(_staged: &Path, _path: &Path) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 /// v0.1.21 — crash-safe writes via craft-atomic: staging in the same
