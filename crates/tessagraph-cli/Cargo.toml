@@ -1,0 +1,25 @@
+[package]
+name = "tessagraph-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "tessagraph command line interface"
+
+[[bin]]
+name = "tessagraph"
+path = "src/main.rs"
+
+[dependencies]
+craft-jsonrpc = { git = "https://github.com/storytold/craft-libs", rev = "8625c2b5c9f94f10e4b44aaaf2b3e37fcb473e30", version = "0.1.0" }
+tessagraph-core = { path = "../tessagraph-core", version = "0.1.0" }
+tessagraph-index = { path = "../tessagraph-index", version = "0.1.0" }
+tessagraph-server = { path = "../tessagraph-server", version = "0.1.0" }
+tessagraph-typst = { path = "../tessagraph-typst", version = "0.1.0" }
+tessagraph-layout = { path = "../tessagraph-layout", version = "0.1.0" }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+serde_json = "1.0.157"
+
+[lints]
+workspace = true

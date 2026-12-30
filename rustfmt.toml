@@ -1,0 +1,4 @@
+# Formatting aligned with the default rustfmt style, with a width suited to
+# this project's long signatures (rendering functions, HTTP routes).
+max_width = 110
+use_field_init_shorthand = true

@@ -1,0 +1,26 @@
+[package]
+name = "tessagraph-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Text-first ALM engine: work items, traceability, baselines, Typst document rendering"
+
+[dependencies]
+serde-saphyr = "3.2"
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+csv = "1"
+toml = "1.2"
+# v0.1.0 — Excel import/export: reading (calamine) and writing
+# (rust_xlsxwriter) of the OOXML format, no HTTP coupling in this crate.
+calamine = "0.40"
+rust_xlsxwriter = "0.107"
+# v0.1.21 — crash-safe writes (staging + rename + directory fsync) of the
+# repository files; rule 10: a single rev for all craft-libs deps.
+craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "8625c2b5c9f94f10e4b44aaaf2b3e37fcb473e30", version = "0.1.0" }
+
+[lints]
+workspace = true

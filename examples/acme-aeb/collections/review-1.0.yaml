@@ -1,0 +1,17 @@
+id: review-1.0
+title: Revue de jalon 1.0
+description: ''
+selection:
+  type: explicit
+  ids:
+  - REQ-0001
+  - REQ-0002
+  - REQ-0005
+  - TC-0001
+  - TC-0002
+  - RSK-0001
+  locked: true
+release:
+  revision: 1
+  baseline: v1.0
+  date: 2026-11-29

@@ -1,0 +1,75 @@
+name: Release — Debian package (.deb)
+
+# Builds the Debian package and attaches it to the GitHub release:
+# - automatically on every v* tag push;
+# - on demand (workflow_dispatch), taking an existing tag as input
+#   (e.g. v0.1.20) to re-fill an already published release.
+# cargo-deb, without a [package.metadata.deb] section, keeps the same
+# conventions as earlier manual releases
+# (tessagraph_<version>_amd64.deb, CLI binary in /usr/bin).
+
+on:
+  push:
+    tags: [ 'v*' ]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to package (e.g. v0.1.20) — empty packages the current ref'
+        required: false
+        default: ''
+      notes:
+        description: 'Optional release notes body (markdown) — used when creating the release'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  deb:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Install Node.js 22 (frontend)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build frontend bundle (vite -> embedded assets)
+        run: bash scripts/build-web.sh
+
+      - name: Build Debian package (cargo-deb)
+        run: |
+          cargo install cargo-deb --locked
+          VERSION=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name=="tessagraph-cli") | .version')
+          cargo deb -p tessagraph-cli --output "tessagraph_${VERSION}_amd64.deb"
+
+      - name: Attach .deb to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          DEB=$(ls tessagraph_*_amd64.deb)
+          printf '%s' "$NOTES" > release-notes.md
+          if [ -n "$NOTES" ]; then NOTE_ARGS=(--notes-file release-notes.md); else NOTE_ARGS=(--generate-notes); fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$DEB" --clobber --repo "$GITHUB_REPOSITORY" || {
+              gh release delete "$TAG" --yes --cleanup-tag=false --repo "$GITHUB_REPOSITORY"
+              gh release create "$TAG" "$DEB" --title "$TAG" "${NOTE_ARGS[@]}" --repo "$GITHUB_REPOSITORY"
+            }
+          else
+            gh release create "$TAG" "$DEB" --title "$TAG" "${NOTE_ARGS[@]}" --repo "$GITHUB_REPOSITORY"
+          fi

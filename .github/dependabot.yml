@@ -1,0 +1,27 @@
+# Dependency updates: cargo (workspace), npm (web/), GitHub actions.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: npm
+    directory: web
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+
+# typescript >=7 (native "tsgo" rewrite) removes `typescript/lib/tsc`, which
+# vue-tsc requires programmatically -> ERR_PACKAGE_PATH_NOT_EXPORTED on
+# `vue-tsc --noEmit` (CI #51913250264, PR #15). The vue-tsc peer dep `>=5.0.0`
+# does not protect. Remove when vue-tsc ships a tsgo-compatible version.
+  - package-ecosystem: npm
+    directory: web
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: typescript
+        versions: [">=7"]
