@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tessagraph: requirements and traceability, stored in git</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="Tessagraph is a free requirements management and traceability tool. Every requirement, test and risk is a Markdown file in your git repository.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Tessagraph">
+<meta property="og:description" content="Free requirements management and traceability, stored as Markdown files in git.">
+<meta property="og:url" content="https://sys-foundry.github.io/tessagraph/">
+<link rel="canonical" href="https://sys-foundry.github.io/tessagraph/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="band top">
+  <nav aria-label="Main">
+    <a class="brand" href="#main"><img src="favicon.svg" width="28" height="28" alt="">Tessagraph</a>
+    <a href="#features">Features</a>
+    <a href="#scale">Scale</a>
+    <a href="#start">Get started</a>
+    <a href="https://github.com/sys-foundry/tessagraph">GitHub</a>
+  </nav>
+  <div class="intro">
+    <h1>Requirements and traceability, stored in git</h1>
+    <p>Tessagraph is a free tool for managing requirements, tests, risks and the links between them. Each one is a Markdown file in your own repository. You edit them in the browser, and git records exactly what changed.</p>
+    <div class="act">
+      <a href="#start">Get started</a>
+      <a href="https://github.com/sys-foundry/tessagraph">View the source</a>
+    </div>
+  </div>
+  <figure>
+    <div class="pair">
+      <div class="pane">
+        <b>You edit a title in the browser</b>
+        <div class="ui"><img src="img/edit.webp" width="1584" height="270" alt="The Tessagraph editor showing item ARC-00001, retitled “Radar and camera fusion pipeline at 50 Hz”, revision 3, approved."></div>
+      </div>
+      <div class="pane">
+        <b>git diff shows what was saved</b>
+<pre tabindex="0" aria-label="Output of git diff"><span class="h">items/ACME-00001.md</span><span> id: ACME-00001</span><span> kind: arch</span><span class="d">-title: Radar and camera fusion pipeline</span><span class="a">+title: Radar and camera fusion pipeline at 50 Hz</span><span> status: approved</span><span class="d">-revision: 3</span><span class="a">+revision: 4</span><span> owner: perception</span></pre>
+      </div>
+    </div>
+    <figcaption>A real edit in the ACME brake controller project, the fictional example that ships with the source code.</figcaption>
+  </figure>
+</header>
+
+<main id="main">
+<section class="band" id="features">
+  <div class="stack">
+    <div>
+      <div class="head">
+        <h2>Work in a document or in a grid</h2>
+        <p>Read and edit a specification as a page, or switch to the grid to compare and update many items at once. Both views edit the same files, and Ctrl+S saves all pending changes together.</p>
+      </div>
+      <figure>
+        <div class="shot" tabindex="0" role="group" aria-label="Screenshot"><img src="img/grid.webp" width="1800" height="656" loading="lazy" alt="Grid view of the Software Requirements Specification: eleven architecture items and requirements with their title, status, statement and section."></div>
+        <figcaption>The grid view of a software requirements specification.</figcaption>
+      </figure>
+    </div>
+    <div class="two">
+      <div class="head">
+        <h2>See which requirements are tested</h2>
+        <p>Links such as “verified by”, “mitigates” and “derived from” live next to the text they concern. Tessagraph builds the coverage matrix from them, so a requirement without a test stands out.</p>
+      </div>
+      <figure>
+        <div class="shot" tabindex="0" role="group" aria-label="Screenshot"><img src="img/matrix.webp" width="1500" height="630" loading="lazy" alt="Traceability matrix: eight requirements in rows, eight test cases in columns, with a mark where a test covers a requirement."></div>
+        <figcaption>Six requirements covered by a verified test, one by a test awaiting verification, one with a test planned.</figcaption>
+      </figure>
+    </div>
+    <div class="two">
+      <div class="head">
+        <h2>Print documents ready for review</h2>
+        <p>Specifications, test plans, risk files and the traceability matrix are typeset as PDF with Typst. Cross-references and links are filled in from the repository.</p>
+      </div>
+      <figure>
+        <div class="shot" tabindex="0" role="group" aria-label="Screenshot"><img src="img/pdf.webp" width="1346" height="950" loading="lazy" alt="A page of the printed specification with requirements REQ-00005 and REQ-00006, their attributes, text and links."></div>
+        <figcaption>Part of a page from the generated specification.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="band alt">
+  <div class="head">
+    <h2>What it covers</h2>
+    <p>Tessagraph aims at the everyday core of an application lifecycle management (ALM) tool.</p>
+  </div>
+  <dl>
+    <div><dt>Items</dt><dd>Requirements, architecture, test cases, risks, defects, changes and procedures. One Markdown file each, or CSV tables for large sets.</dd></div>
+    <div><dt>Reviews</dt><dd>Statuses with a defined workflow, comments and approvals.</dd></div>
+    <div><dt>Baselines</dt><dd>Freeze a version under a name, check later that nothing moved, and compare two versions as a marked-up PDF.</dd></div>
+    <div><dt>Checks</dt><dd>One command reports missing links, missing owners, undeclared acronyms and other gaps, on your machine or in your CI.</dd></div>
+    <div><dt>Excel</dt><dd>Export a document to a spreadsheet, and import rows back as a table.</dd></div>
+    <div><dt>Teams</dt><dd>Serve several projects from one server, with PostgreSQL as an optional backend.</dd></div>
+    <div><dt>Privacy</dt><dd>No account and no telemetry. The program serves its own web interface, with nothing loaded from outside.</dd></div>
+  </dl>
+</section>
+
+<section class="band" id="scale">
+  <div class="head">
+    <h2>Measured with a million items</h2>
+    <p>The files are the reference. A search index is built from them and can be rebuilt at any time.</p>
+  </div>
+  <ul class="nums">
+    <li><b>53 s</b><span>to index 1,000,000 files the first time</span></li>
+    <li><b>4 s</b><span>to check them again when nothing changed</span></li>
+    <li><b>0.4 ms</b><span>to find one item by its identifier</span></li>
+    <li><b>0.9 ms</b><span>for a text search, first 100 results</span></li>
+  </ul>
+  <p class="note">Generated data, measured on 30 December 2026 with 4 virtual CPUs and 15 GB of memory. Reproduce it with <code>tessagraph bench</code>. First indexing depends on the machine: the <a href="https://github.com/sys-foundry/tessagraph/blob/main/docs/benchmark.md">published benchmark</a> took 238 s with 2 virtual CPUs and 4 GB.</p>
+</section>
+
+<section class="band alt">
+  <div class="head"><h2>Is it for you?</h2></div>
+  <div class="fit">
+    <div>
+      <h3>A good fit if</h3>
+      <ul>
+        <li>you need traceability from requirements to tests and risks;</li>
+        <li>your team already works with git, or wants its data in files it owns;</li>
+        <li>you want to run the tool yourself, offline if needed.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Not yet if</h3>
+      <ul>
+        <li>you need built-in sign-in: the server has none, so it listens on your machine only, and sharing it takes an authenticating proxy;</li>
+        <li>you need a long track record: this is the first public version, 0.1;</li>
+        <li>you need a ready-made package for something other than Debian 13 on x86-64: elsewhere, you build from source.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="start">
+  <div class="head">
+    <h2>Get started</h2>
+    <p>Download the Debian package and <code>SHA512SUMS</code> from the <a href="https://github.com/sys-foundry/tessagraph/releases">releases page</a>, then run these commands in the download folder.</p>
+  </div>
+  <div class="steps">
+    <div>
+      <h3>Check and install the package</h3>
+<pre tabindex="0"><span>sha512sum --check --ignore-missing SHA512SUMS</span><span>sudo apt install ./tessagraph_0.1.0_amd64.deb</span></pre>
+    </div>
+    <div>
+      <h3>Create a project with a requirement and its test</h3>
+<pre tabindex="0"><span>mkdir my-project &amp;&amp; cd my-project &amp;&amp; git init</span><span>tessagraph init "My project" --key DEMO</span><span>tessagraph new requirement "Stop within 40 m" --doc SRS</span><span>tessagraph new testcase "Braking distance on dry road" --doc STP</span><span>tessagraph link REQ-0001 verified_by TC-0001</span></pre>
+    </div>
+    <div>
+      <h3>Open it in the browser</h3>
+<pre tabindex="0"><span>tessagraph serve</span></pre>
+    </div>
+  </div>
+  <p>Then go to <code>http://localhost:7801</code>. The <a href="https://github.com/sys-foundry/tessagraph/blob/main/docs/user-manual.md">user manual</a> covers the rest, including building from source.</p>
+</section>
+</main>
+
+<footer class="band">
+  <ul>
+    <li><a href="https://github.com/sys-foundry/tessagraph">Source code</a></li>
+    <li><a href="https://github.com/sys-foundry/tessagraph/blob/main/docs/ARCHITECTURE.md">Architecture</a></li>
+    <li><a href="https://github.com/sys-foundry/tessagraph/blob/main/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/sys-foundry/tessagraph/blob/main/SECURITY.md">Report a vulnerability</a></li>
+    <li><a href="https://github.com/sys-foundry/tessagraph/issues">Issues</a></li>
+  </ul>
+  <p>Tessagraph is free software, under the MIT or Apache 2.0 licence, at your choice.</p>
+  <p>This site sets no cookies, runs no scripts and loads nothing from third parties. It is hosted on GitHub Pages by GitHub, Inc., 88 Colin P. Kelly Jr. St., San Francisco, CA 94107, United States, which <a href="https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages#data-collection">logs visitors’ IP addresses for security</a>.</p>
+</footer>
+</body>
+</html>
