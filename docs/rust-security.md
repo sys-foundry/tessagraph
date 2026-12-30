@@ -1,121 +1,115 @@
-# Rust code security — application of the ANSSI guide
+# Rust code security
 
-Reference source: *Programming rules for the development of secure
-Rust applications*, ANSSI —
-<https://anssi-fr.github.io/rust-guide/fr/> (repo
-<https://github.com/ANSSI-FR/rust-guide>). This document states what the
-project applies, where, and what is deliberately left out.
+This page lists the rules of the ANSSI guide,
+[Programming rules to develop secure applications with Rust](https://anssi-fr.github.io/rust-guide/)
+([source](https://github.com/ANSSI-FR/rust-guide)), and how Tessagraph applies
+them. It also says what is left out. Read it before your first change to the Rust
+code. To report a flaw, see the [security policy](../SECURITY.md).
 
-**Audience**: every agent or contributor touching Tessagraph's Rust code. Read
-before the first change, re-checked before a delivery.
+## 1. Tools
 
----
-
-## 1. Toolchain and environment (`devenv.md`)
-
-| ANSSI rule | Application in Tessagraph |
+| Rule | In Tessagraph |
 |---|---|
-| **Stable** toolchain development | `rust-toolchain.toml` deliberately absent: the version is stable `rustup` (1.100.1 at writing). No directory `override` is used. |
-| `Cargo.lock` **versioned** | `Cargo.lock` is at the root and included in every shipped archive. Never exclude it from a repo or `.gitignore`. |
-| Do not alter `debug-assertions` / `overflow-checks` in `[profile.dev]` / `[profile.test]` | These profiles are **not** overridden in `Cargo.toml`. Default behavior (checks on) is kept. |
-| Do not alter `RUSTC`, `RUSTC_WRAPPER`, `RUSTFLAGS` | No script defines them. Compile options live in `Cargo.toml`. |
-| `rustfmt` used | `rustfmt.toml` at the root; `cargo fmt --check` must pass before delivery. |
-| Tier 1 targets for critical code | Target `x86_64-unknown-linux-gnu` (Tier 1). The server has no exotic-target dependency. |
+| Use the stable compiler | The CI uses current stable Rust, and the code needs no unstable feature |
+| Version `Cargo.lock` | The file is at the root of the repository |
+| Keep `debug-assertions` and `overflow-checks` in development | The `dev` and `test` profiles are not changed |
+| Do not override the compiler with `RUSTC`, `RUSTC_WRAPPER` or `RUSTFLAGS` | No script sets them; options are in `Cargo.toml` |
+| Format with `rustfmt` | `cargo fmt --all -- --check` blocks the CI |
+| Prefer a Tier 1 target | `x86_64-unknown-linux-gnu` |
 
-## 2. Dependencies (`libraries.md`)
+## 2. Dependencies
 
-| ANSSI rule | Application |
+| Rule | In Tessagraph |
 |---|---|
-| Each direct dependency **validated and traced** | See §7 table. Adding a dependency requires a row here, with justification and version. |
-| `cargo audit` **mandatory** | `cargo audit` before every delivery; every alert is handled or justified in the journal. |
-| `cargo outdated` **mandatory** | `cargo outdated` at every release review; an outdated dependency is updated or justified. |
-| No unpinned Git dependency | All dependencies come from `crates.io` and are frozen by `Cargo.lock`. |
+| Validate each direct dependency | [Section 7](#7-validated-direct-dependencies) lists them with their reason |
+| Look for known flaws | `cargo audit` and `cargo deny check` block the CI |
+| Keep versions under control | `Cargo.lock` fixes them; Dependabot proposes updates each week |
+| Know where the code comes from | Only crates.io, and `storytold/craft-libs` at a fixed revision; `deny.toml` refuses other sources |
 
-## 3. Error handling and panics (`errors.md`)
+## 3. Errors and panics
 
-| ANSSI rule | Application |
+| Rule | In Tessagraph |
 |---|---|
-| `Result` checked, never ignored | The `unused_must_use = "deny"` lint turns an ignored `Result` into a compile error. |
-| Contextualized error types in libraries | Internal crates use `anyhow::Result` **with** `.context(...)` at every boundary (I/O, parsing, Typst). Bare `anyhow` without context is a review defect. |
-| No `unwrap` / `expect` outside invariants | Clippy flags them (`unwrap_used`, `expect_used` as `warn`). Remaining uses are documented program invariants (e.g. a literal regex compiled once). |
-| Checked array indexing | Clippy `indexing_slicing = "warn"`; in parsing code (Markdown, CSV, YAML) we prefer `get()` and iterators. |
-| A panic must not take down the server | Locks are taken via `.lock().unwrap_or_else(\|e\| e.into_inner())`: a panicked thread no longer poisons the service. |
-| `panic = "abort"` reserved for fail-fast | **Not enabled**: Tessagraph is a documentary service, not a safety calculator. A panic must degrade one request, not stop the daemon. Decision recorded here, re-evaluable. |
+| Never ignore a `Result` | `unused_must_use` is an error |
+| Give context to errors | `anyhow` with `.context(…)` where the program meets files, parsers and Typst |
+| No `unwrap`, `expect` or `panic` | Refused by Clippy outside tests |
+| No unchecked indexing | Refused by Clippy; a few documented exceptions remain |
+| A panic must not stop the service | Each request has its own thread, and a lock left by a failed thread is recovered |
 
-## 4. Integers (`integer.md`)
+`panic = "abort"` is not used, on purpose: a fault must cost one request, not the
+whole server.
 
-| ANSSI rule | Application |
+## 4. Integers
+
+`overflow-checks = true` also applies to release builds: an overflow stops the
+operation instead of producing a wrong value in silence. Clippy reports
+arithmetic and conversions that may lose data.
+
+## 5. `unsafe` code
+
+`unsafe_code = "forbid"` applies to the whole workspace, so the compiler refuses
+it in every first-party crate. There is no direct call to C code. Typst runs as a
+separate program: the only things exchanged are files and an exit code.
+
+This does not cover dependencies. SQLite and OpenSSL are written in C, and the
+copy of `tiny_http` is outside the workspace.
+
+## 6. Files, secrets and connections
+
+| Topic | In Tessagraph |
 |---|---|
-| Explicit overflow behavior | `[profile.release] overflow-checks = true`. Without it, an id counter or index size could silently wrap. |
-| No raw operators when overflow is possible | Counters (`next_id`, `next_pid`) and pagination offsets use wide-enough types and checked operations; any new arithmetic on an external value (file size, query offset) must be `checked_*` / `saturating_*`. |
+| Paths from outside | Absolute paths and `..` are refused before a file is opened, and a link cannot lead a template outside the project |
+| Writing | Object files are written to a temporary file, then renamed, so a power cut does not leave half a file |
+| Seal key | Created with permissions `0600`, ignored by git, never replaced once it exists |
+| Web page | Strict content security policy; no resource from another site |
+| Network | `127.0.0.1` by default; [no authentication](user-manual.md#exposing-the-server) |
+| PostgreSQL | Encrypted, with certificate verification. `sslmode=disable` and `TESSAGRAPH_PG_VERIFY=0` print a warning |
+| SQLite | `trusted_schema=OFF`, `foreign_keys=ON`, `cell_size_check=ON` |
 
-## 5. Language guarantees and `unsafe` (`guarantees.md`, `unsafe.md`)
-
-| ANSSI rule | Application |
-|---|---|
-| No unjustified `unsafe` | `unsafe_code = "forbid"` at workspace level **and** `#![forbid(unsafe_code)]` at the top of every crate. No `unsafe` line in the repository. |
-| No FFI | None. Typst is invoked as an **external process** (`Command`), not linked via FFI: the boundary is a file and an exit code. |
-| Aliasing and concurrency | No `static mut`, no raw pointers. Shared state goes through `Mutex`/`RwLock` or immutable values. |
-
-## 6. Standard library (`standard.md`)
-
-| ANSSI rule | Application |
-|---|---|
-| Untrusted paths handled before opening | Every route accepting a path (`/api/template?path=`, presentation cards) enforces a containment check **before** normalization: absolute paths and any `..` occurrence refused. See `present::check_card_path` and `safe_template_path`. |
-| No home-made `tempfile` | Rendering intermediates go under `.tessagraph/build/`, never shared `/tmp`, and are deleted after use. |
-| Secrets not world-readable | The signing key is created by `seal::write_private` with `0600` permissions on Unix, ignored by git, and never replaced once it exists. |
-| Encrypted transport to the governance database | `PgStore::connect` negotiates TLS whenever `sslmode` is not `disable`. `sslmode=disable` works but emits an explicit warning (local machine only). The server certificate is authenticated (equivalent to `verify-full`); `TESSAGRAPH_PG_VERIFY=0` turns that off, for a test server only. |
-| SQLite hardening | `trusted_schema=OFF` (no schema-declared function executes), `foreign_keys=ON`, `cell_size_check=ON`. The index reads user-supplied files: a planted file must not be able to run implicit SQL. |
-
----
+The cryptography in use is SHA-256 for hashes, HMAC-SHA256 for the seal, and the
+TLS of OpenSSL for PostgreSQL. Its review against CNSA 2.0 is on the
+[roadmap](../ROADMAP.md).
 
 ## 7. Validated direct dependencies
 
-| Crate | Role | Justification |
+Add a line here in the same pull request as a new dependency.
+
+| Crate | Use | Why this one |
 |---|---|---|
-| `anyhow` | contextualized errors | application errors with context chain |
-| `serde`, `serde_json`, `serde_yaml` | formats | repository file read/write |
-| `clap` | CLI | argument parsing, no hand-rolled parser |
-| `tiny_http` | HTTP server | minimal surface, synchronous, no async runtime |
-| `rusqlite` | local index | proven SQLite, parameterized queries |
-| `postgres` | shared index | official protocol client |
-| `sha2`, `hmac`, `hex` | hashing and seal | RustCrypto primitives, no home-made crypto |
-| `chrono` | dates | calendar computation |
-| `glob` | patterns | path matching in configuration |
-| `postgres`, `postgres-native-tls`, `native-tls` | PostgreSQL client and TLS | `postgres` ships no TLS: `postgres-native-tls` is the only synchronous gateway. **Accepted cost**: `native-tls` pulls OpenSSL (C) — same FFI limit as SQLite, but on a channel where C is unavoidable server-side. |
-| `libsqlite3-sys` (via `rusqlite`) | embedded SQLite | **compiles C** (`bundled`). Consequence: `forbid(unsafe_code)` stops at the FFI boundary. Compensated by blocking `cargo audit` (caught CVE-2026-119375) and by the base holding only a reconstructible index. |
+| `anyhow` | Errors | Keeps the chain of causes |
+| `serde`, `serde_json`, `serde-saphyr`, `toml`, `csv` | Data formats | Reference implementations; `serde-saphyr` reads and writes YAML |
+| `clap` | Command line | No hand-written option parser |
+| `tiny_http` (copy in `crates/tiny_http`) | HTTP server | Small, synchronous, no async runtime |
+| `include_dir` | Embedded web interface | Files are fixed at build time |
+| `rusqlite` | Local index | SQLite with prepared queries. It compiles the C code of SQLite |
+| `postgres`, `postgres-native-tls`, `native-tls` | PostgreSQL | Synchronous client. TLS comes from OpenSSL, in C |
+| `tantivy` | Full-text search | Rust library, no separate service |
+| `petgraph` | Link analysis | Proven graph algorithms |
+| `similar` | Redlines | Text comparison |
+| `svg` | Diagrams | Produces valid SVG |
+| `calamine`, `rust_xlsxwriter` | Excel | Reading and writing, in Rust |
+| `sha2` | Hashes | RustCrypto implementation |
+| `walkdir` | Project files | Walks through folders |
+| `craft-atomic`, `craft-jsonrpc` | Safe writes, automation messages | From `storytold/craft-libs`, at a fixed revision; MIT or Apache-2.0 |
 
-Any new dependency: a row added here **before** the commit, with the reason.
+## 8. Random inputs
 
-| `craft-atomic` (git, storytold rev 8625c2b) | crash-safe writes | staging in the same directory + rename + file/directory fsync; MIT OR Apache-2.0; no more direct `fs::write` on artifacts. |
+The Markdown converter reads text from users, so it is tested with random inputs.
+`crates/tessagraph-core/tests/fuzz_md.rs` runs with the other tests: known
+difficult cases, then 5,760 generated texts. It checks that the converter does not
+panic, gives the same result twice, and does not produce an output out of
+proportion. A [libFuzzer target](../fuzz/README.md) looks further, on the nightly
+compiler.
 
-## 8. What the guide does not cover, still to do
+The YAML reader and the line-by-line rewriting of files do not have such a test
+yet.
 
-- **Fuzzing**: libFuzzer target on `md::to_typst` / `to_html` / `typst_str`
-  (`fuzz/`, nightly). On stable CI, `crates/tessagraph-core/tests/fuzz_md.rs`
-  checks the same invariants (no panic, determinism, bounded growth) over a
-  regression corpus and 5,760 pseudo-random inputs.
-- **Still to cover**: `text::patch_preserving` and the YAML parsers have no
-  target. The upstream guide is silent on fuzzing: deliberate extension of
-  ours.
-- **Dependency audit**: `cargo audit` and `cargo deny check` are blocking in
-  CI (`.github/workflows/ci.yml`, `quality` job); `deny.toml` fixes the
-  license allowlist and forbids unknown git sources and `*` versions.
-- **Async tests**: not applicable, the server is synchronous.
-- **Transitive dependency validation**: done by `Cargo.lock` and
-  `cargo audit`, not line-by-line review.
-
-## 9. Pre-delivery checklist
+## 9. Before you deliver
 
 ```bash
-cargo fmt --check
-cargo build --release
-cargo test --release
-cargo clippy --release -- -D clippy::correctness -D clippy::suspicious
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test --workspace
 cargo audit
 cargo deny check
-grep -rn "unsafe" crates/ || echo "no unsafe"
 ```
-
-A delivery failing `cargo fmt --check`, or adding a dependency undocumented in
-§7, is refused.

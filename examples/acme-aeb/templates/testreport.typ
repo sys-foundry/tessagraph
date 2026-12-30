@@ -1,8 +1,11 @@
 // Tessagraph — test plan and verification report.
 #import "tessagraph.typ": *
+#import "/.tessagraph/build/cards.typ": render-card
+#let is-draft = sys.inputs.at("draft", default: "0") == "1"
+#let draft-at = sys.inputs.at("draft_at", default: "")
 
 #let docid = sys.inputs.at("doc", default: "STP")
-#let data = json("/.almcraft/build/" + docid + ".json")
+#let data = json("/.tessagraph/build/" + docid + ".json")
 
 #let byid = {
   let index = (:)
@@ -44,6 +47,8 @@
 
 #show: frame.with(
   docid: docid,
+  draft: is-draft,
+  branding: brand-from-inputs(),
   doctitle: data.doc.title,
   project: data.project.name,
   key: data.project.key,
@@ -53,6 +58,7 @@
 #let total = tests.len()
 
 #cover(
+  draft: is-draft,
   project: data.project.name,
   key: data.project.key,
   docid: docid,
@@ -108,27 +114,7 @@
 #heading(level: 1, outlined: true)[2 Test procedures and results]
 
 #for t in tests [
-  #block(
-    width: 100%,
-    breakable: true,
-    inset: (left: 8pt, right: 5pt, top: 5pt, bottom: 6pt),
-    stroke: (left: 1.5pt + if t.status == "verified" { ok } else if t.status == "implemented" { brass } else { ink-faint }),
-  )[
-    #grid(
-      columns: (1fr, auto),
-      align: (left + horizon, right + horizon),
-      text(font: font-mono, size: 7.3pt, weight: "bold", fill: accent, t.id),
-      result-pill(t),
-    )
-    #v(2.4pt)
-    #block(above: 0pt, below: 0pt)[#text(font: font-sans, size: 10.1pt, weight: "bold", t.title)]
-    #v(1.2pt)
-    #attr-line(t.attrs)
-    #v(1pt)
-    #text(font: font-sans, size: 7pt, fill: ink-faint)[Covers ]#for id in covered-ids(t) [#chip(id) #h(4pt)]
-    #block(above: 4pt, below: 0pt, width: 100%)[#eval(t.body, mode: "markup", scope: (chip: chip))]
-    #link-row(t)
-  ]
+  #render-card(t, doc: docid)
   #eval("#h(0pt)<" + t.id.replace("-", "_") + ">", mode: "markup")
   #v(7pt)
 ]

@@ -1,8 +1,8 @@
-# Almcraft project configuration — versioned with the requirements.
+# Tessagraph project configuration — versioned with the requirements.
 # `prefixes`: id namespace per kind.
 # `workflow`: legal state transitions.
 # `links`: traceability vocabulary (source kind -> target kind).
-# `required_attrs`: attributes enforced by `almcraft check`.
+# `required_attrs`: attributes enforced by `tessagraph check`.
 
 project: ACME AEB Brake Controller
 key: ACME

@@ -1,8 +1,11 @@
 // Tessagraph — risk management file.
 #import "tessagraph.typ": *
+#import "/.tessagraph/build/cards.typ": render-card
+#let is-draft = sys.inputs.at("draft", default: "0") == "1"
+#let draft-at = sys.inputs.at("draft_at", default: "")
 
 #let docid = sys.inputs.at("doc", default: "RMF")
-#let data = json("/.almcraft/build/" + docid + ".json")
+#let data = json("/.tessagraph/build/" + docid + ".json")
 #let byid = {
   let index = (:)
   for it in data.items {
@@ -41,12 +44,15 @@
 
 #show: frame.with(
   docid: docid,
+  draft: is-draft,
+  branding: brand-from-inputs(),
   doctitle: data.doc.title,
   project: data.project.name,
   key: data.project.key,
 )
 
 #cover(
+  draft: is-draft,
   project: data.project.name,
   key: data.project.key,
   docid: docid,
@@ -123,7 +129,7 @@
   #pagebreak()
   #heading(level: 1, outlined: true)[3 Change requests]
   #for c in changes [
-    #item-card(c)
+    #render-card(c, doc: docid)
     #v(7pt)
   ]
 ]
