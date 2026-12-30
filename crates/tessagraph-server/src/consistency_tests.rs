@@ -173,6 +173,11 @@ fn trash_follows_the_real_files_and_keeps_the_discussions() {
         crate::trash_restore(&app, kind, id).unwrap();
     }
     assert_eq!(items(&app, "")["total"], 3);
+    assert!(
+        app.root.join("items/brakes/REQ-0002.md").is_file(),
+        "back in place"
+    );
+    assert!(!app.root.join("trash/item/REQ-0002.origin").exists());
     assert!(app.root.join("tables/io.meta.yaml").is_file());
     assert_eq!(app.index.lock().unwrap().threads("REQ-0001").unwrap().len(), 1);
 

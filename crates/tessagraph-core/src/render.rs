@@ -52,7 +52,14 @@ static RENDER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// Replace every whole identifier found in `labels`, in one pass: `REQ-1000`
 /// is left alone inside `REQ-10000`, and a label is never replaced again.
 fn relabel_text(text: &str, labels: &std::collections::HashMap<String, String>) -> String {
-    let word = |c: char| c.is_alphanumeric() || c == '-' || c == '_';
+    // A prefix may hold a period (`SYS.REQ-0001`): the longest match wins, else
+    // the period separates two words.
+    let word = |c: char| c.is_alphanumeric() || c == '-' || c == '_' || c == '.';
+    let relabel = |token: &str| {
+        // Punctuation glued to an identifier (`REQ-0001-`) is not part of it.
+        let id = token.trim_matches(['-', '_', '.']);
+        labels.get(id).map(|label| token.replacen(id, label, 1))
+    };
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(start) = rest.find(word) {
@@ -60,11 +67,13 @@ fn relabel_text(text: &str, labels: &std::collections::HashMap<String, String>) 
         out.push_str(gap);
         let end = tail.find(|c| !word(c)).unwrap_or(tail.len());
         let (token, after) = tail.split_at(end);
-        // Punctuation glued to an identifier (`REQ-0001-`) is not part of it.
-        let id = token.trim_matches(['-', '_']);
-        match labels.get(id) {
-            Some(label) => out.push_str(&token.replacen(id, label, 1)),
-            None => out.push_str(token),
+        match relabel(token) {
+            Some(label) => out.push_str(&label),
+            None => {
+                for part in token.split_inclusive('.') {
+                    out.push_str(relabel(part).as_deref().unwrap_or(part));
+                }
+            }
         }
         rest = after;
     }
@@ -962,6 +971,17 @@ mod tests {
         assert_eq!(
             relabel_text("[[REQ-10000]], REQ-1000- (A-1) XREQ-1000", &labels),
             "[[REQ-MUT-10000]], REQ-AEB-1000- (B-1) XREQ-1000"
+        );
+        assert_eq!(
+            relabel_text("See REQ-1000.A-1.", &labels),
+            "See REQ-AEB-1000.B-1."
+        );
+        let dotted = [("SYS.REQ-0001".to_string(), "SYS.REQ-AEB-0001".to_string())]
+            .into_iter()
+            .collect();
+        assert_eq!(
+            relabel_text("See SYS.REQ-0001.", &dotted),
+            "See SYS.REQ-AEB-0001."
         );
     }
 

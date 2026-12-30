@@ -210,6 +210,12 @@ pub fn patch_preserving(original: &str, item: &WorkItem) -> Result<String> {
         out.push_str(new_body);
         out.push('\n');
     }
+    // A kept line can depend on a replaced one (`*alias` of a lost `&anchor`):
+    // what is written must read back as the item, or not be written.
+    let written = WorkItem::parse(&out)?;
+    if canonical_blocks(&written)? != canonical || written.trimmed_body() != new_body {
+        bail!("the edited file would not read back as `{}`", item.id);
+    }
     Ok(out)
 }
 
@@ -239,6 +245,15 @@ mod tests {
         assert!(!out.contains("verification: test"), "{out}");
         assert!(!out.contains("TC-0001"), "{out}");
         assert!(out.contains("# Verification rationale"), "{out}");
+    }
+
+    #[test]
+    fn a_lost_anchor_is_refused_rather_than_written() {
+        let text = "---\nid: REQ-0001\nkind: requirement\ntitle: &t Shared\nowner: *t\n---\n\nBody\n";
+        let mut item = WorkItem::parse(text).unwrap();
+        assert_eq!(item.owner, "Shared");
+        item.title = "New".into();
+        assert!(patch_preserving(text, &item).is_err());
     }
 
     #[test]

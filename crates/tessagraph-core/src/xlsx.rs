@@ -137,11 +137,11 @@ pub fn export_rows(rows: &[XlsxRow], doc_title: &str) -> Result<Vec<u8>> {
         .map(|h| h.to_string())
         .chain(keys.iter().map(|k| format!("attr.{k}")));
     for (col, h) in headers.enumerate() {
-        let col16 = u16::try_from(col).context("colonne xlsx hors bornes (u16)")?;
+        let col16 = u16::try_from(col).context("xlsx column out of range (u16)")?;
         ws.write(0, col16, h).context("writing the xlsx header")?;
     }
     for (i, r) in rows.iter().enumerate() {
-        let row = u32::try_from(i + 1).context("ligne xlsx hors bornes (u32)")?;
+        let row = u32::try_from(i + 1).context("xlsx row out of range (u32)")?;
         let (stmt, rat) = split_statement(&r.body);
         let links = r
             .links
@@ -167,7 +167,7 @@ pub fn export_rows(rows: &[XlsxRow], doc_title: &str) -> Result<Vec<u8>> {
         ];
         let attrs = keys.iter().map(|k| r.attrs.get(*k).cloned().unwrap_or_default());
         for (col, v) in cells.into_iter().chain(attrs).enumerate() {
-            let col16 = u16::try_from(col).context("colonne xlsx hors bornes (u16)")?;
+            let col16 = u16::try_from(col).context("xlsx column out of range (u16)")?;
             ws.write(row, col16, v)
                 .with_context(|| format!("writing row {} (col {})", i + 2, col))?;
         }
@@ -181,7 +181,7 @@ pub fn export_rows(rows: &[XlsxRow], doc_title: &str) -> Result<Vec<u8>> {
 /// `Project::load` ingests as-is. Returns the number of items written.
 pub fn import_to_csv(xlsx_path: &Path, out_csv: &Path) -> Result<usize> {
     let wb = open_workbook(xlsx_path)
-        .with_context(|| format!("lecture xlsx impossible : {}", xlsx_path.display()))?;
+        .with_context(|| format!("cannot read the xlsx file: {}", xlsx_path.display()))?;
     import_workbook(wb, out_csv)
 }
 
@@ -238,8 +238,8 @@ fn import_workbook<R: std::io::Read + std::io::Seek>(mut wb: Xlsx<R>, out_csv: &
         .collect();
     let headers: Vec<String> = names.iter().map(|h| h.to_ascii_lowercase()).collect();
     let col_of = |name: &str| headers.iter().position(|h| h == name);
-    let id_col = col_of("id").context("colonne minimale `id` manquante")?;
-    let title_col = col_of("title").context("colonne minimale `title` manquante")?;
+    let id_col = col_of("id").context("required column `id` is missing")?;
+    let title_col = col_of("title").context("required column `title` is missing")?;
 
     // Dynamic columns discovered in the sheet: `attr.<key>` and
     // relation columns (any header neither reserved nor special).
@@ -268,7 +268,7 @@ fn import_workbook<R: std::io::Read + std::io::Seek>(mut wb: Xlsx<R>, out_csv: &
             continue; // empty row: silently ignored (like the CSV loader)
         }
         if id.is_empty() || title.is_empty() {
-            bail!("ligne {} : `id` et `title` obligatoires", n + 2);
+            bail!("line {}: `id` and `title` are required", n + 2);
         }
         let mut rec: BTreeMap<String, String> = BTreeMap::new();
         for name in [
@@ -564,7 +564,7 @@ mod tests {
             ],
         );
         let err = import_to_csv(&xlsx, &dir.join("out.csv")).unwrap_err();
-        assert!(err.to_string().contains("`id` et `title`"), "{err}");
+        assert!(err.to_string().contains("`id` and `title`"), "{err}");
     }
 
     #[test]

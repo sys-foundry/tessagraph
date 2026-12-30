@@ -35,6 +35,14 @@ fn number(s: &str) -> Option<(f64, String)> {
         .unwrap_or(digits.len());
     let (mantissa, mut rest) = digits.split_at(end);
     let mut text = mantissa.trim_end_matches(['.', ',']).replace(',', ".");
+    // `.5` is 0.5, unless the point ends a word (`No.5`).
+    let head = match head.strip_suffix(['.', ',']) {
+        Some(before) if !before.ends_with(char::is_alphanumeric) => {
+            text.insert_str(0, "0.");
+            before
+        }
+        _ => head,
+    };
     if head.ends_with(['-', '−']) {
         text.insert(0, '-');
     }
@@ -135,6 +143,14 @@ mod tests {
     fn scientific_notation_is_read_whole() {
         assert_eq!(judge("pressure < 2e2 bar", "1e3 bar"), Some(false));
         assert_eq!(judge("leak < 1.5E-2 ml", "0.01 ml"), Some(true));
+    }
+
+    #[test]
+    fn a_leading_decimal_point_is_part_of_the_number() {
+        assert_eq!(judge("offset < .5 m", "0.6 m"), Some(false));
+        assert_eq!(judge("offset < 0.5 m", ".4 m"), Some(true));
+        assert_eq!(number("-.5 m"), Some((-0.5, "m".into())));
+        assert_eq!(number("No.5"), Some((5.0, String::new())));
     }
 
     #[test]

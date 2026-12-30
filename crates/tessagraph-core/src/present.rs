@@ -28,7 +28,7 @@ pub enum Level {
 impl Level {
     pub fn as_str(&self) -> &'static str {
         match self {
-            Level::Project => "projet",
+            Level::Project => "project",
             Level::Type => "item kind",
             Level::Document => "document",
         }
@@ -157,7 +157,7 @@ pub fn check_card_path(root: &Path, path: &str) -> Result<()> {
         return Ok(());
     }
     if raw.contains("..") || raw.starts_with('/') {
-        bail!("chemin de carte hors de templates/ : `{path}`");
+        bail!("card path outside templates/: `{path}`");
     }
     let rel = raw.trim_start_matches("templates/");
     if !root.join("templates").join(rel).exists() {
@@ -222,7 +222,7 @@ pub fn compile_warning(root: &Path, path: &str) -> Option<String> {
         .unwrap_or("compilation failed")
         .trim()
         .to_string();
-    Some(format!("carte `{path}` : {first}"))
+    Some(format!("card `{path}`: {first}"))
 }
 
 /// Path check + compilation, as a hard error. Kept for callers that must fail
@@ -386,7 +386,7 @@ mod tests {
 
     #[test]
     fn level_affiche_son_niveau_en_francais() {
-        assert_eq!(Level::Project.as_str(), "projet");
+        assert_eq!(Level::Project.as_str(), "project");
         assert_eq!(Level::Type.as_str(), "item kind");
         assert_eq!(Level::Document.as_str(), "document");
     }

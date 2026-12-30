@@ -12,11 +12,13 @@ use std::fs;
 use std::path::Path;
 
 /// Creates a sensitive file readable only by its owner, from its first byte.
-/// An existing file is never replaced.
+/// An existing file is never replaced, and a failed write leaves nothing at
+/// `path`: the content is complete before it gets its name.
 /// ANSSI: a strong key is useless if it is readable by every
 /// account on the machine — 0600 on Unix, unchanged behavior elsewhere.
 fn write_private(path: &Path, data: impl AsRef<[u8]>) -> std::io::Result<()> {
     use std::io::Write;
+    let staging = path.with_extension(format!("key.{}.tmp", std::process::id()));
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -24,9 +26,22 @@ fn write_private(path: &Path, data: impl AsRef<[u8]>) -> std::io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options.open(path)?;
-    file.write_all(data.as_ref())?;
-    file.sync_all()
+    let write = |to: &Path| {
+        let mut file = options.open(to)?;
+        file.write_all(data.as_ref())
+            .and_then(|()| file.sync_all())
+            .inspect_err(|_| {
+                let _ = fs::remove_file(to);
+            })
+    };
+    write(&staging)?;
+    // Unlike a rename, a link never replaces what is there.
+    let linked = fs::hard_link(&staging, path);
+    let _ = fs::remove_file(&staging);
+    match linked {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => write(path),
+        done => done,
+    }
 }
 
 const BLOCK: usize = 64;

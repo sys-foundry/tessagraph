@@ -1914,11 +1914,22 @@ fn bench(dir: &Path, count: usize, reuse: bool) -> Result<()> {
         println!("  generated in {:.1} s", t.elapsed().as_secs_f64());
     }
 
-    let index_path = dir.join(Index::DEFAULT_PATH);
-    let _ = std::fs::remove_file(&index_path);
+    // A database of its own: that of the repository also holds comments,
+    // approvals and history, which no synchronisation brings back.
+    let scratch = dir
+        .join(".tessagraph/build")
+        .join(format!("bench-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch)?;
+    let result = measure(dir, count, &scratch.join("index.sqlite"));
+    let _ = std::fs::remove_dir_all(&scratch);
+    result
+}
+
+fn measure(dir: &Path, count: usize, index_path: &Path) -> Result<()> {
+    use std::time::Instant;
 
     println!("\n— index —");
-    let mut index = Index::open(&index_path, dir)?;
+    let mut index = Index::open(index_path, dir)?;
     let t = Instant::now();
     let s1 = index.sync()?;
     let cold = t.elapsed();
@@ -1940,7 +1951,7 @@ fn bench(dir: &Path, count: usize, reuse: bool) -> Result<()> {
     println!("  indexed       {:>8} items", index.count()?);
     println!(
         "  index size    {:>8.0} MB",
-        std::fs::metadata(&index_path).map(|m| m.len()).unwrap_or(0) as f64 / 1e6
+        std::fs::metadata(index_path).map(|m| m.len()).unwrap_or(0) as f64 / 1e6
     );
 
     println!("\n— queries —");

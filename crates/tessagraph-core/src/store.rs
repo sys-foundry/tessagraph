@@ -437,7 +437,8 @@ pub fn install_templates(root: &Path) -> Result<()> {
 }
 
 /// Collect item files. Depth is unbounded: `items/REQ/000/REQ-0001.md` and
-/// `items/REQ-0001.md` are both valid.
+/// `items/REQ-0001.md` are both valid. Links to folders are not followed: they
+/// lead to another project, or to items already listed.
 pub fn item_files(dir: &Path, _recursive: bool) -> Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     if !dir.is_dir() {
@@ -446,13 +447,15 @@ pub fn item_files(dir: &Path, _recursive: bool) -> Result<Vec<PathBuf>> {
     let mut stack = vec![dir.to_path_buf()];
     while let Some(current) = stack.pop() {
         for entry in fs::read_dir(&current)? {
-            let path = entry?.path();
-            let ft = match fs::metadata(&path) {
-                Ok(m) => m,
-                Err(_) => continue,
+            let entry = entry?;
+            let path = entry.path();
+            let Ok(kind) = fs::metadata(&path) else {
+                continue;
             };
-            if ft.is_dir() {
-                stack.push(path);
+            if kind.is_dir() {
+                if !entry.file_type()?.is_symlink() {
+                    stack.push(path);
+                }
             } else if path.extension().and_then(|e| e.to_str()) == Some("md") {
                 out.push(path);
             }

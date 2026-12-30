@@ -440,7 +440,7 @@ pub fn verify(p: &Project, baseline: &Baseline) -> Result<Vec<String>> {
 fn is_source(dir: &str, path: &str) -> bool {
     match dir {
         crate::store::ITEMS_DIR => path.ends_with(".md"),
-        "tables" => crate::tables::is_table(path),
+        "tables" => crate::tables::is_loaded(path),
         _ => path.ends_with(".yaml"),
     }
 }
@@ -448,15 +448,20 @@ fn is_source(dir: &str, path: &str) -> bool {
 /// Files under `dir` in the working tree, relative to the root.
 fn current_files(root: &Path, dir: &str) -> Result<Vec<String>> {
     let mut out = Vec::new();
+    // A link to a folder is never followed: what it leads to is not ours to
+    // remove.
+    let real_dir = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir());
     let mut stack = vec![root.join(dir)];
     while let Some(current) = stack.pop() {
-        if !current.is_dir() {
+        if !real_dir(&current) {
             continue;
         }
         for entry in std::fs::read_dir(&current)? {
             let path = entry?.path();
-            if path.is_dir() {
+            if real_dir(&path) {
                 stack.push(path);
+            } else if path.is_dir() {
+                continue;
             } else if let Some(rel) = path.strip_prefix(root).ok().and_then(|p| p.to_str()) {
                 out.push(rel.replace('\\', "/"));
             }
@@ -522,8 +527,20 @@ fn plan_scope(
         plan.remove.extend(relative(&id).filter(|now| now != path));
         plan.checkout.push(path.clone());
     }
+    // Rows as they are now, by table: a checkout replaces the whole file.
+    let mut rows: BTreeMap<String, Vec<WorkItem>> = BTreeMap::new();
+    for path in current_files(&p.root, "tables")? {
+        if crate::tables::is_loaded(&path) {
+            let text = std::fs::read_to_string(p.root.join(&path))?;
+            rows.insert(path.clone(), crate::tables::parse(&path, &text)?);
+        }
+    }
+    let in_scope = |item: &WorkItem| match &baseline.scope {
+        Scope::Document(id) => item.doc.eq_ignore_ascii_case(id),
+        _ => false,
+    };
     for path in frozen.get("tables").into_iter().flatten() {
-        if !crate::tables::is_table(path) {
+        if !crate::tables::is_loaded(path) {
             continue;
         }
         let text = show(path).with_context(|| format!("cannot read `{path}` at the frozen revision"))?;
@@ -535,7 +552,12 @@ fn plan_scope(
         if !ids.iter().any(|id| missing.contains(id.as_str())) {
             continue;
         }
-        if let Some(other) = ids.iter().find(|id| !baseline.items.contains_key(*id)) {
+        let added = rows.get(path).into_iter().flatten().filter(|i| !in_scope(i));
+        if let Some(other) = ids
+            .iter()
+            .chain(added.map(|i| &i.id))
+            .find(|id| !baseline.items.contains_key(*id))
+        {
             bail!(
                 "`{path}` also holds `{other}`, which is outside {}: restore a baseline of the whole project instead",
                 baseline.scope.label()
@@ -543,6 +565,16 @@ fn plan_scope(
         }
         for id in &ids {
             missing.remove(id.as_str());
+            if let Some((now, _)) = rows
+                .iter()
+                .find(|(now, items)| *now != path && items.iter().any(|i| i.id == *id))
+            {
+                bail!("`{id}` now lives in `{now}`: remove its row there before restoring");
+            }
+            // It became a Markdown file since: the old place wins.
+            if p.items.get(id).is_some_and(|i| !i.table) {
+                plan.remove.extend(relative(id));
+            }
         }
         plan.checkout.push(path.clone());
     }
@@ -780,6 +812,89 @@ mod tests {
         assert!(p.items.contains_key("REQ-0003"));
         assert!(root.join(".tessagraph/docs/NEW.yaml").exists());
         assert!(verify(&p, &b).unwrap().is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The table held one SRS row at capture time.
+    fn with_table_baseline(tag: &str) -> (PathBuf, Baseline) {
+        let root = committed(tag);
+        std::fs::write(
+            root.join("tables/io.csv"),
+            "id,kind,title,doc\nIO-0001,signal,frozen,SRS\n",
+        )
+        .unwrap();
+        git(&root, &["commit", "-qam", "row"]);
+        let b = create(&Project::load(&root).unwrap(), "b", Scope::Document("SRS".into())).unwrap();
+        (root, b)
+    }
+
+    #[test]
+    fn a_document_restore_never_takes_the_rows_of_another() {
+        let (root, b) = with_table_baseline("rows");
+        let table = root.join("tables/io.csv");
+        let rows = "id,kind,title,doc\nIO-0001,signal,edited,SRS\nIO-0002,signal,new,SRS\n";
+        let more = format!("{rows}IO-0003,signal,theirs,STP\n");
+        std::fs::write(&table, &more).unwrap();
+        git(&root, &["add", "-A"]);
+        git(&root, &["commit", "-qm", "rows"]);
+        let error = restore(&Project::load(&root).unwrap(), &b, false).unwrap_err();
+        assert!(error.to_string().contains("IO-0003"), "{error:#}");
+        assert_eq!(std::fs::read_to_string(&table).unwrap(), more);
+        // Rows added for the same document go, like its other additions.
+        std::fs::write(&table, rows).unwrap();
+        git(&root, &["commit", "-qam", "own rows"]);
+        restore(&Project::load(&root).unwrap(), &b, false).unwrap();
+        let p = Project::load(&root).unwrap();
+        assert_eq!(p.items["IO-0001"].title, "frozen");
+        assert!(!p.items.contains_key("IO-0002"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_row_that_moved_since_is_not_defined_twice() {
+        let (root, b) = with_table_baseline("moved-row");
+        std::fs::remove_file(root.join("tables/io.csv")).unwrap();
+        let text = "---\nid: IO-0001\nkind: signal\ntitle: edited\ndoc: SRS\n---\n";
+        std::fs::write(root.join("items/IO-0001.md"), text).unwrap();
+        git(&root, &["add", "-A"]);
+        git(&root, &["commit", "-qm", "to markdown"]);
+        restore(&Project::load(&root).unwrap(), &b, false).unwrap();
+        assert_eq!(Project::load(&root).unwrap().items["IO-0001"].title, "frozen");
+        // To another table: refused before anything is written.
+        git(&root, &["checkout", "-q", "HEAD~1", "--", "."]);
+        std::fs::remove_file(root.join("tables/io.csv")).unwrap();
+        std::fs::write(
+            root.join("tables/other.csv"),
+            "id,kind,title,doc\nIO-0001,signal,x,SRS\n",
+        )
+        .unwrap();
+        git(&root, &["add", "-A"]);
+        git(&root, &["commit", "-qm", "to another table"]);
+        let error = restore(&Project::load(&root).unwrap(), &b, false).unwrap_err();
+        assert!(error.to_string().contains("tables/other.csv"), "{error:#}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_restore_removes_nothing_behind_a_link() {
+        let root = committed("link");
+        let b = create(&Project::load(&root).unwrap(), "b", Scope::Repo).unwrap();
+        let outside = root.with_extension("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("kept.yaml"), "id: X\ntitle: X\n").unwrap();
+        std::fs::write(outside.join("REQ-0099.md"), "not ours").unwrap();
+        for dir in ["items", ".tessagraph/docs"] {
+            std::os::unix::fs::symlink(&outside, root.join(dir).join("linked")).unwrap();
+        }
+        git(&root, &["add", "-A"]);
+        git(&root, &["commit", "-qm", "links"]);
+        let p = Project::load(&root).unwrap();
+        assert_eq!(p.items.len(), 3, "linked folders are not loaded");
+        restore(&p, &b, false).unwrap();
+        assert!(outside.join("kept.yaml").is_file());
+        assert!(outside.join("REQ-0099.md").is_file());
+        std::fs::remove_dir_all(&outside).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
     }
 

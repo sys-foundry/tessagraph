@@ -43,10 +43,11 @@ pub struct Suspect {
     pub reasons: Vec<String>,
 }
 
-/// Seconds since the epoch of an ISO 8601 date, with an optional time and
+/// Nanoseconds since the epoch of an ISO 8601 date, with an optional time and
 /// offset (`2026-01-02`, `2026-01-01T23:30:00Z`, `2026-01-02T00:00:00+02:00`).
 /// Without an offset the time is taken as UTC.
-fn instant(text: &str) -> Option<i64> {
+fn instant(text: &str) -> Option<i128> {
+    const SECOND: i128 = 1_000_000_000;
     let text = text.trim();
     let date = text.get(..10).filter(|d| crate::schema::is_iso_date(d))?;
     let mut ymd = date.split('-').filter_map(|p| p.parse::<i64>().ok());
@@ -60,7 +61,7 @@ fn instant(text: &str) -> Option<i64> {
 
     let rest = text.get(10..)?;
     if rest.is_empty() {
-        return Some(days * 86_400);
+        return Some(i128::from(days * 86_400) * SECOND);
     }
     let time = rest.strip_prefix(['T', 't', ' '])?;
     let (clock, offset) = if let Some(clock) = time.strip_suffix(['Z', 'z']) {
@@ -78,17 +79,28 @@ fn instant(text: &str) -> Option<i64> {
     let mut hms = clock.split(':');
     let hours = hms.next()?.parse::<i64>().ok()?;
     let minutes = hms.next()?.parse::<i64>().ok()?;
-    let seconds = match hms.next() {
-        Some(s) => s.split('.').next()?.parse::<i64>().ok()?,
-        None => 0,
+    let (seconds, nanos) = match hms.next() {
+        Some(s) => {
+            let (whole, fraction) = s.split_once(['.', ',']).unwrap_or((s, "0"));
+            if fraction.is_empty() || !fraction.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let digits: String = fraction.chars().chain("000000000".chars()).take(9).collect();
+            (whole.parse::<i64>().ok()?, digits.parse::<i128>().ok()?)
+        }
+        None => (0, 0),
     };
     let valid = (0..24).contains(&hours) && (0..60).contains(&minutes) && (0..=60).contains(&seconds);
-    valid.then_some(days * 86_400 + hours * 3600 + minutes * 60 + seconds - offset)
+    if !valid {
+        return None;
+    }
+    let at = days * 86_400 + hours * 3600 + minutes * 60 + seconds - offset;
+    Some(i128::from(at) * SECOND + nanos)
 }
 
 /// Order of a run in the journal: its instant, then its number — `TR-10000`
 /// comes after `TR-9999` when both carry the same date.
-fn run_order(run: &WorkItem) -> (Option<i64>, String, u64) {
+fn run_order(run: &WorkItem) -> (Option<i128>, String, u64) {
     let date = run.attrs.get("executed_at").cloned().unwrap_or_default();
     let number = run.id.rsplit('-').next().and_then(|n| n.parse().ok());
     match instant(&date) {
@@ -135,22 +147,31 @@ fn failed_cases(p: &Project) -> BTreeMap<String, String> {
 
 /// Requirements reached from a failing test case, with the case that broke them.
 fn propagated(p: &Project, failed: &BTreeMap<String, String>) -> BTreeMap<String, BTreeSet<String>> {
+    // The relations of the project's own metamodel count as proof too.
+    let proves = |from: &WorkItem, link: &crate::model::Link| {
+        p.items
+            .get(&link.to)
+            .is_some_and(|to| p.proof_rels(from.kind, to.kind).contains(&link.rel.as_str()))
+    };
     let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for case_id in failed.keys() {
         let Some(case) = p.items.get(case_id) else {
             continue;
         };
         for l in &case.links {
-            if l.rel == "covers" || l.rel == "verified_by" || l.rel == "satisfies" {
+            if ["covers", "verified_by", "satisfies"].contains(&l.rel.as_str()) || proves(case, l) {
                 out.entry(l.to.clone()).or_default().insert(case_id.clone());
             }
         }
         // The requirement may hold the link instead of the test case.
         for other in p.items.values() {
-            if other.id == *case_id {
+            // A run reports on its case, it does not rest on it.
+            if other.id == *case_id || other.kind.as_str() == "testrun" {
                 continue;
             }
-            if other.has_link("verified_by", case_id) || other.has_link("covers", case_id) {
+            if other.links.iter().any(|l| {
+                l.to == *case_id && (l.rel == "verified_by" || l.rel == "covers" || proves(other, l))
+            }) {
                 out.entry(other.id.clone()).or_default().insert(case_id.clone());
             }
         }
@@ -186,7 +207,7 @@ pub fn suspects(p: &Project) -> Vec<Suspect> {
                 }
             }
             match p.items.get(&l.to) {
-                None => reasons.push(format!("cible absente : {} ({})", l.to, l.rel)),
+                None => reasons.push(format!("missing target: {} ({})", l.to, l.rel)),
                 Some(t) if t.status == Status::Obsolete => {
                     reasons.push(format!("obsolete target: {} ({})", l.to, l.rel))
                 }
@@ -254,6 +275,29 @@ mod tests {
     }
 
     #[test]
+    fn a_failure_follows_the_relations_of_the_project() {
+        let mut case = WorkItem::new("TC-0001", Kind::Testcase(), "Case");
+        case.add_link("demonstrates", "REQ-0001");
+        let mut p = projet(vec![
+            WorkItem::new("REQ-0001", Kind::Requirement(), "Need"),
+            case,
+            run("TR-0001", "2026-01-01", "TC-0001", "failed"),
+        ]);
+        let failing = |p: &Project| {
+            suspects(p)
+                .iter()
+                .any(|s| s.id == "REQ-0001" && s.reasons.iter().any(|r| r.contains("TC-0001")))
+        };
+        assert!(!failing(&p), "an undeclared relation proves nothing");
+        let rule = crate::config::LinkRule {
+            from: Kind::Testcase(),
+            to: Kind::Requirement(),
+        };
+        p.config.links.insert("demonstrates".into(), rule);
+        assert!(failing(&p));
+    }
+
+    #[test]
     fn runs_are_ordered_by_instant_then_by_number() {
         let latest = |runs: Vec<WorkItem>| latest_verdicts(&projet(runs))["TC-0001"].1.clone();
         // 23:30 UTC is after midnight at +02:00.
@@ -271,7 +315,15 @@ mod tests {
             ]),
             "failed"
         );
-        assert_eq!(instant("1970-01-02"), Some(86_400));
+        assert_eq!(
+            latest(vec![
+                run("TR-0001", "2026-01-01T12:00:00.900Z", "TC-0001", "failed"),
+                run("TR-0002", "2026-01-01T12:00:00.10Z", "TC-0001", "passed"),
+            ]),
+            "failed"
+        );
+        assert_eq!(instant("2026-01-01T9223372036854775807:00"), None);
+        assert_eq!(instant("1970-01-02"), Some(86_400_000_000_000));
         assert_eq!(instant("2024-02-29T01:00:00+01:00"), instant("2024-02-29"));
         assert_eq!(instant("yesterday"), None);
         assert_eq!(instant("2026-01-01T99:00"), None);
@@ -348,7 +400,7 @@ mod tests {
         assert!(req_s
             .reasons
             .iter()
-            .any(|r| r.contains("cible absente") && r.contains("TC-9999")));
+            .any(|r| r.contains("missing target") && r.contains("TC-9999")));
         let req2_s = out.iter().find(|s| s.id == "REQ-0002").unwrap();
         assert!(req2_s
             .reasons

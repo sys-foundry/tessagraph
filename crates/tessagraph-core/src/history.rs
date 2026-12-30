@@ -308,23 +308,36 @@ fn placement(doc: &Document) -> BTreeMap<&str, &crate::doclib::Section> {
         .collect()
 }
 
-/// Blocks whose rank changed among those `before` and `after` both hold.
+/// Blocks whose rank changed among those `before` and `after` both hold: the
+/// fewest that have to move, the longest run already in order stays put.
 fn reordered(before: &[String], after: &[String]) -> Vec<String> {
-    let kept = |list: &[String], other: &[String]| {
-        let ids: Vec<&str> = list
-            .iter()
-            .filter(|i| other.contains(i))
-            .map(String::as_str)
-            .collect();
-        ids.join("\n")
-    };
-    line_diff(&kept(before, after), &kept(after, before))
-        .into_iter()
-        .filter_map(|d| match d {
-            DiffLine::Added(id) => Some(id),
-            _ => None,
-        })
-        .collect()
+    let rank: BTreeMap<&str, usize> = after.iter().enumerate().map(|(i, id)| (id.as_str(), i)).collect();
+    let ranks: Vec<usize> = before
+        .iter()
+        .filter_map(|id| rank.get(id.as_str()).copied())
+        .collect();
+
+    // Longest increasing subsequence: `ends` holds, for each length, the entry
+    // of `chain` that ends the best run; `chain` links each entry to the one
+    // before it.
+    let mut ends: Vec<usize> = Vec::new();
+    let mut chain: Vec<(usize, Option<usize>)> = Vec::with_capacity(ranks.len());
+    for r in &ranks {
+        let at = ends.partition_point(|e| chain.get(*e).is_some_and(|(end, _)| end < r));
+        let previous = at.checked_sub(1).and_then(|i| ends.get(i)).copied();
+        chain.push((*r, previous));
+        match ends.get_mut(at) {
+            Some(end) => *end = chain.len() - 1,
+            None => ends.push(chain.len() - 1),
+        }
+    }
+    let mut moved: std::collections::BTreeSet<usize> = ranks.into_iter().collect();
+    let mut entry = ends.last().and_then(|e| chain.get(*e));
+    while let Some((r, previous)) = entry {
+        moved.remove(r);
+        entry = previous.and_then(|p| chain.get(p));
+    }
+    moved.into_iter().filter_map(|r| after.get(r).cloned()).collect()
 }
 
 pub fn document_delta(before: &Document, after: &Document) -> StructureDelta {
@@ -352,6 +365,11 @@ pub fn document_delta(before: &Document, after: &Document) -> StructureDelta {
         let Some(old) = before.sections.iter().find(|s| s.id == section.id) else {
             continue;
         };
+        if old.title != section.title {
+            delta
+                .meta
+                .push((format!("section renamed: {}", old.title), section.title.clone()));
+        }
         for id in reordered(&old.items, &section.items) {
             let rank = |s: &crate::doclib::Section| {
                 let at = s.items.iter().position(|i| *i == id).unwrap_or(0) + 1;
@@ -487,6 +505,22 @@ mod tests {
         assert_eq!(d.moved.len(), 1, "{d:?}");
         assert_eq!(d.moved[0].1, "Same title [s1]");
         assert!(document_delta(&before, &before).is_empty());
+
+        let mut renamed = before.clone();
+        renamed.sections[0].title = "New title".into();
+        let d = document_delta(&before, &renamed);
+        assert_eq!(
+            d.meta,
+            [("section renamed: Same title".to_string(), "New title".to_string())]
+        );
+        assert_eq!(d.total(), 1);
+
+        // A large section: one move is one move.
+        let ids: Vec<String> = (0..5000).map(|i| format!("REQ-{i:05}")).collect();
+        let mut turned = ids.clone();
+        turned.rotate_left(1);
+        assert_eq!(reordered(&ids, &turned), ["REQ-00000"]);
+        assert!(reordered(&ids, &ids).is_empty());
     }
 
     #[test]

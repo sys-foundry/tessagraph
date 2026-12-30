@@ -443,6 +443,17 @@ fn trash_source_path(app: &App, kind: &str, id: &str) -> Result<std::path::PathB
     })
 }
 
+/// Where a trashed item came from, as written beside it. Only a Markdown file
+/// of `items/` is accepted.
+fn trash_origin(app: &App, place: &str) -> Option<std::path::PathBuf> {
+    let place = std::path::Path::new(place.trim());
+    let plain = place
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)));
+    let inside = place.starts_with("items") && place.extension().is_some_and(|e| e == "md");
+    (plain && inside).then(|| app.root.join(place))
+}
+
 /// Extension of the file that stands for an entry of the trash.
 fn trash_extension(kind: &str) -> &'static str {
     match kind {
@@ -475,6 +486,11 @@ fn trash_move(app: &App, kind: &str, id: &str) -> Result<serde_json::Value> {
     let dst = dst_dir.join(trash_file_name(kind, id));
     if dst.exists() {
         return Err(anyhow::anyhow!("trash: {kind} {id} already in it"));
+    }
+    // An item of a subfolder goes back there.
+    if kind == "item" && src.parent() != Some(Project::items_dir(&app.root).as_path()) {
+        let origin = src.strip_prefix(&app.root).unwrap_or(&src);
+        std::fs::write(dst.with_extension("origin"), origin.to_string_lossy().as_bytes())?;
     }
     std::fs::rename(&src, &dst)?;
     if kind == "table" {
@@ -562,7 +578,12 @@ fn trash_restore(app: &App, kind: &str, id: &str) -> Result<serde_json::Value> {
         return Err(anyhow::anyhow!("{kind} {id} is not in the trash"));
     }
     refresh_app_states(app)?;
-    let dst = trash_source_path(app, kind, id)?;
+    let origin = src.with_extension("origin");
+    let dst = match std::fs::read_to_string(&origin) {
+        Ok(place) if kind == "item" => trash_origin(app, &place)
+            .with_context(|| format!("{} does not name a place in items/", origin.display()))?,
+        _ => trash_source_path(app, kind, id)?,
+    };
     if dst.exists() || (kind == "item" && cached_project(app)?.items.contains_key(id)) {
         return Err(anyhow::anyhow!(
             "item {id} already exists — identifiers are not reusable"
@@ -585,6 +606,7 @@ fn trash_restore(app: &App, kind: &str, id: &str) -> Result<serde_json::Value> {
         refresh_app_states(app)?;
         return Err(e.context(format!("{kind} {id} cannot be restored")));
     }
+    let _ = std::fs::remove_file(&origin);
     Ok(json!({ "kind": kind, "id": id, "restored": true }))
 }
 

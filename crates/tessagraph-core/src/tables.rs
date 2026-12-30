@@ -65,19 +65,19 @@ impl RawRow {
     }
 
     fn into_item(self, source: &str, row_no: usize) -> Result<WorkItem> {
-        let ctx = || format!("{source} · ligne {row_no}");
+        let ctx = || format!("{source} · line {row_no}");
         if self.id.trim().is_empty() {
-            bail!("{} : `id` vide", ctx());
+            bail!("{}: empty `id`", ctx());
         }
         if self.title.trim().is_empty() {
-            bail!("{} : `title` vide", ctx());
+            bail!("{}: empty `title`", ctx());
         }
-        let kind = Kind::from_str(&self.kind).with_context(|| format!("{} : `kind` invalide", ctx()))?;
+        let kind = Kind::from_str(&self.kind).with_context(|| format!("{}: invalid `kind`", ctx()))?;
         let mut item = WorkItem::new(self.id.trim(), kind, self.title.trim());
         item.pid = self.pid.trim().to_string();
         if !self.status.trim().is_empty() {
             item.status = Status::from_str(&self.status.trim().to_ascii_lowercase())
-                .with_context(|| format!("{} : `status` invalide", ctx()))?;
+                .with_context(|| format!("{}: invalid `status`", ctx()))?;
         }
         item.revision = self.revision.unwrap_or(1);
         item.owner = self.owner.trim().to_string();
@@ -144,7 +144,16 @@ pub fn parse(source: &str, text: &str) -> Result<Vec<WorkItem>> {
     }
 }
 
-/// A table of `tables/`, by its path.
+/// A table the project loads: `tables/` itself, not its subfolders.
+pub fn is_loaded(path: &str) -> bool {
+    is_table(path)
+        && path
+            .strip_prefix(TABLES_DIR)
+            .and_then(|p| p.strip_prefix('/'))
+            .is_some_and(|name| !name.contains('/'))
+}
+
+/// A table file, by its extension.
 pub fn is_table(path: &str) -> bool {
     let path = path.to_ascii_lowercase();
     path.ends_with(".csv") || path.ends_with(".toml")
@@ -158,7 +167,7 @@ fn load_csv(source: &str, text: &str) -> Result<Vec<WorkItem>> {
         .clone();
     let mut out = Vec::new();
     for (i, record) in reader.records().enumerate() {
-        let record = record.with_context(|| format!("{source} : ligne {} illisible", i + 2))?;
+        let record = record.with_context(|| format!("{source}: unreadable line {}", i + 2))?;
         let mut row = RawRow::empty();
         for (h, v) in headers.iter().zip(record.iter()) {
             let v = v.trim();
@@ -173,7 +182,7 @@ fn load_csv(source: &str, text: &str) -> Result<Vec<WorkItem>> {
                 "revision" => {
                     row.revision = Some(
                         v.parse::<u32>()
-                            .with_context(|| format!("{source} : `revision` invalide ({v})"))?,
+                            .with_context(|| format!("{source}: invalid `revision` ({v})"))?,
                     )
                 }
                 "owner" => row.owner = v.to_string(),
@@ -258,7 +267,7 @@ fn toml_links(links: BTreeMap<String, toml::Value>, source: &str) -> Result<Vec<
 }
 
 fn load_toml(source: &str, text: &str) -> Result<Vec<WorkItem>> {
-    let file: TomlFile = toml::from_str(text).with_context(|| format!("{source} : TOML invalide"))?;
+    let file: TomlFile = toml::from_str(text).with_context(|| format!("{source}: invalid TOML"))?;
     let mut out = Vec::new();
     for (i, r) in file.items.into_iter().enumerate() {
         let mut row = RawRow::empty();

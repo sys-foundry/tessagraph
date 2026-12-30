@@ -88,7 +88,14 @@ fn bench_genere_puis_reutilise_le_corpus() {
     let d = dir.to_str().expect("utf8").to_string();
     let o = run(&["bench", "--items", "40", "--dir", &d]);
     assert!(o.status.success(), "bench: {}", sortie(&o));
+    let index = dir.join(".tessagraph/index.sqlite");
+    std::fs::write(&index, "comments and approvals").expect("write");
     let o = run(&["bench", "--items", "40", "--dir", &d, "--reuse"]);
     assert!(o.status.success(), "bench --reuse: {}", sortie(&o));
+    assert_eq!(
+        std::fs::read(&index).expect("read"),
+        b"comments and approvals",
+        "the index of the repository is not the benchmark's"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
