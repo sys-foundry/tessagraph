@@ -9,3 +9,8 @@
   - key establishment: ML-KEM-1024;
   - signatures: ML-DSA-87, or LMS/XMSS for software signing;
   - hashing: SHA-384 or SHA-512.
+
+  Prefer hybrid schemes, combining a post-quantum and a classical algorithm,
+  wherever relevant. This concerns key establishment (for example ML-KEM-1024
+  with ECDH P-384) and signatures (for example ML-DSA-87 with ECDSA P-384).
+  These pairs are examples; the final choice comes with the inventory.
