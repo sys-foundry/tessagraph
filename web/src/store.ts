@@ -30,8 +30,8 @@ export interface SplitState {
 export interface PendingLink {
   id: string;
   links: LinkDto[];
-  /** The list of the server that `links` was made from. */
-  seen: LinkDto[];
+  /** The links that were added or removed here: `links` says which. */
+  touched: LinkDto[];
   baseRevision: number;
   refused?: string;
 }
@@ -313,24 +313,26 @@ const sameLink = (a: LinkDto, b: LinkDto): boolean => a.rel === b.rel && a.to ==
 const without = (from: LinkDto[], links: LinkDto[]): LinkDto[] =>
   from.filter((l) => !links.some((other) => sameLink(l, other)));
 
-/** The waiting links over what the server now holds: what was added and what
- * was removed here, and the links that someone else changed meanwhile. */
+/** The waiting links over what the server now holds: those that were touched
+ * here are as they were left, the others are as the server has them. It holds
+ * whether or not the server already has a part of the edits. */
 function rebased(p: PendingLink, fresh: ItemDto): PendingLink {
   if (p === inFlight?.links || fresh.revision < p.baseRevision) return p;
   const held = fresh.links ?? [];
-  const kept = without(held, without(p.seen, p.links));
-  const added = without(without(p.links, p.seen), kept);
-  return { ...p, links: [...kept, ...added], seen: held, baseRevision: fresh.revision };
+  const kept = without(held, without(p.touched, p.links));
+  const added = without(p.links.filter((l) => p.touched.some((t) => sameLink(l, t))), kept);
+  return { ...p, links: [...kept, ...added], baseRevision: fresh.revision };
 }
 
-function queueLinks(item: ItemDto, links: LinkDto[]): void {
+/** Queues the list of an item in which one link was added or removed. */
+function queueLinks(item: ItemDto, links: LinkDto[], changed: LinkDto): void {
   const existing = store.pendingLinks.find((p) => p.id === item.id);
-  const seen = existing?.seen ?? item.links ?? [];
+  const touched = [...without(existing?.touched ?? [], [changed]), changed];
   remember(item.id, "links", item.links ?? []);
   applyLocalLink(item.id, links);
   store.pendingLinks = [
     ...store.pendingLinks.filter((p) => p.id !== item.id),
-    { id: item.id, links, seen, baseRevision: baseOf(existing, item.revision) },
+    { id: item.id, links, touched, baseRevision: baseOf(existing, item.revision) },
   ];
 }
 
@@ -343,7 +345,7 @@ export function pushLinks(id: string, rel: string, to: string): void {
     store.status = "Link already present";
     return;
   }
-  queueLinks(item, [...cur, { rel, to }]);
+  queueLinks(item, [...cur, { rel, to }], { rel, to });
 }
 
 /** Removal of an outgoing link: same mechanism (full list sent).
@@ -355,7 +357,7 @@ export function removeLink(id: string, rel: string, to: string): void {
   const cur = item.links ?? [];
   const links = cur.filter((l) => !(l.rel === rel && l.to === to));
   if (links.length === cur.length) return;
-  queueLinks(item, links);
+  queueLinks(item, links, { rel, to });
 }
 
 /** Immediate local mirror: the edit is visible in ALL views
@@ -530,9 +532,8 @@ function settle(batch: Batch, revision: number | null, conflicts: PatchConflictD
     if (!sent || p.id !== id) return [p];
     onServer("links", sent.links);
     if (!accepted("links")) return [p === sent ? { ...p, refused: refused.get("links") ?? "refused" } : p];
-    if (p === sent) return [];
-    // Unless a later state of the server was read meanwhile.
-    return [revision !== null && revision > p.baseRevision ? { ...p, seen: sent.links, baseRevision: revision } : p];
+    // A later state of the server may have been read meanwhile.
+    return p === sent ? [] : [{ ...p, baseRevision: Math.max(revision ?? 0, p.baseRevision) }];
   });
 
   setAttrEdits(

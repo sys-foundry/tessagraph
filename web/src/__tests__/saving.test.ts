@@ -277,6 +277,30 @@ describe("saving", () => {
     expect(db.items.get("A1")?.links).toEqual([...both, link("A3")]);
   });
 
+  it.each([true, false])("a link touched again during its save stays as it was left (answer lost: %s)", async (lost) => {
+    const link = (to: string): { rel: string; to: string } => ({ rel: "relates_to", to });
+    Object.assign(db.items.get("A1") ?? {}, { links: [link("OLD")] });
+    await openDoc("SRS");
+    pushLinks("A1", "relates_to", "A2");
+    removeLink("A1", "relates_to", "OLD");
+    db.gate = async (method, url) => {
+      if (method !== "PATCH") return undefined;
+      db.gate = async () => undefined;
+      // The server has written, the document is read again, and only then does
+      // the answer arrive.
+      const out = answer(url, { method, body: JSON.stringify({ base_revision: 1, links: [link("A2")] }) });
+      removeLink("A1", "relates_to", "A2");
+      pushLinks("A1", "relates_to", "OLD");
+      await openDoc("SRS");
+      if (lost) throw new TypeError("network");
+      return out;
+    };
+    expect(await saveNow()).toBe(false);
+    expect(card("A1")?.links).toEqual([link("OLD")]);
+    expect(await saveNow()).toBe(true);
+    expect(db.items.get("A1")?.links).toEqual([link("OLD")]);
+  });
+
   it("keeps the refused fields of a save accepted in part, with the reason", async () => {
     editField("A1", "title", "taken");
     editField("A1", "status", "approved");
