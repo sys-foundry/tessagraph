@@ -30,7 +30,8 @@ export interface SplitState {
 export interface PendingLink {
   id: string;
   links: LinkDto[];
-  /** The links that were added or removed here: `links` says which. */
+  /** The links that were added or removed here: `links` says which. One that
+   * is touched again is a new object. */
   touched: LinkDto[];
   baseRevision: number;
   refused?: string;
@@ -326,7 +327,7 @@ function rebased(p: PendingLink, fresh: ItemDto): PendingLink {
 
 /** Queues the list of an item in which one link was added or removed. */
 function queueLinks(item: ItemDto, links: LinkDto[], changed: LinkDto): void {
-  const existing = store.pendingLinks.find((p) => p.id === item.id);
+  const existing = store.pendingLinks.map(toRaw).find((p) => p.id === item.id);
   const touched = [...without(existing?.touched ?? [], [changed]), changed];
   remember(item.id, "links", item.links ?? []);
   applyLocalLink(item.id, links);
@@ -532,8 +533,11 @@ function settle(batch: Batch, revision: number | null, conflicts: PatchConflictD
     if (!sent || p.id !== id) return [p];
     onServer("links", sent.links);
     if (!accepted("links")) return [p === sent ? { ...p, refused: refused.get("links") ?? "refused" } : p];
-    // A later state of the server may have been read meanwhile.
-    return p === sent ? [] : [{ ...p, baseRevision: Math.max(revision ?? 0, p.baseRevision) }];
+    if (p === sent) return [];
+    // What was saved is no longer an edit, unless it was touched again: it now
+    // follows the server. A later state of it may have been read meanwhile.
+    const touched = p.touched.filter((l) => !sent.touched.includes(l));
+    return [{ ...p, touched, baseRevision: Math.max(revision ?? 0, p.baseRevision) }];
   });
 
   setAttrEdits(

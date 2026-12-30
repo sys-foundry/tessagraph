@@ -301,6 +301,27 @@ describe("saving", () => {
     expect(db.items.get("A1")?.links).toEqual([link("OLD")]);
   });
 
+  it.each([true, false])("a saved link follows the server, even with another edit waiting (read meanwhile: %s)", async (read) => {
+    const link = (to: string): { rel: string; to: string } => ({ rel: "relates_to", to });
+    Object.assign(db.items.get("A1") ?? {}, { links: [link("OLD")] });
+    await openDoc("SRS");
+    pushLinks("A1", "relates_to", "A2");
+    removeLink("A1", "relates_to", "OLD");
+    db.gate = async (method, url) => {
+      if (method !== "PATCH") return undefined;
+      db.gate = async () => undefined;
+      const out = answer(url, { method, body: JSON.stringify({ base_revision: 1, links: [link("A2")] }) });
+      pushLinks("A1", "relates_to", "T1");
+      // Someone else undoes both changes before the document is read again.
+      patch("", "A1", { base_revision: 2, links: [link("OLD")] });
+      if (read) await openDoc("SRS");
+      return out;
+    };
+    expect(await saveNow()).toBe(false);
+    expect(await saveNow()).toBe(true);
+    expect(db.items.get("A1")?.links).toEqual([link("OLD"), link("T1")]);
+  });
+
   it("keeps the refused fields of a save accepted in part, with the reason", async () => {
     editField("A1", "title", "taken");
     editField("A1", "status", "approved");
