@@ -2115,6 +2115,9 @@ fn print_diff(name: &str, diff: &baseline::Diff) {
     for (id, reason) in &diff.changed {
         println!("  ~ {id}  ({reason})");
     }
+    for change in &diff.structural {
+        println!("  ~ {change}");
+    }
 }
 
 fn derive_key(name: &str) -> String {

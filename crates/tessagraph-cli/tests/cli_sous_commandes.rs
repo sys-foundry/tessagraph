@@ -219,6 +219,12 @@ fn cycle_baseline_complete_sans_derive() {
     assert!(ver.contains("unchanged") || ver.contains("intact"), "{ver}");
     let diff = sb.ok(&["baseline", "diff", "milestone-1"]);
     assert!(diff.contains("no change"), "{diff}");
+    // A change of structure alone is said too.
+    let docs = sb.path().join(".tessagraph/docs");
+    std::fs::create_dir_all(&docs).unwrap();
+    std::fs::write(docs.join("NEW.yaml"), "id: NEW\ntitle: New\n").unwrap();
+    let diff = sb.ok(&["baseline", "diff", "milestone-1"]);
+    assert!(diff.contains("document NEW added"), "{diff}");
 }
 
 #[test]

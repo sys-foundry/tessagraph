@@ -79,3 +79,14 @@ fn toutes_les_routes_litterales_repondent_sans_panic() {
         let _ = crate::handle_inner(&app, req, None);
     }
 }
+
+#[test]
+fn a_damaged_key_is_an_error_not_an_unsigned_dossier() {
+    let app = build_app("key");
+    let project = crate::cached_project(&app).unwrap();
+    let signed: serde_json::Value = serde_json::from_str(&crate::dossier_json(&app).unwrap()).unwrap();
+    assert!(signed["seal"].is_string());
+    std::fs::write(tessagraph_core::seal::key_path(&project.root), "damaged").unwrap();
+    let error = format!("{:#}", crate::dossier_json(&app).unwrap_err());
+    assert!(error.contains("unusable key"), "{error}");
+}

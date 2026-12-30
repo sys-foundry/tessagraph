@@ -76,10 +76,9 @@ fn relabel_text(text: &str, labels: &std::collections::HashMap<String, String>) 
             .filter_map(|end| token.get(..*end))
             .find_map(|part| relabel(part).map(|label| (part.to_string(), Some(label))))
             .unwrap_or_else(|| {
-                (
-                    token.split_inclusive('.').next().unwrap_or(token).to_string(),
-                    None,
-                )
+                // One word is looked up whatever its length.
+                let first = token.split_inclusive('.').next().unwrap_or(token);
+                (first.to_string(), relabel(first))
             })
     };
     let mut out = String::with_capacity(text.len());
@@ -1014,6 +1013,9 @@ mod tests {
         );
         let leader = ".".repeat(5000);
         assert_eq!(relabel_text(&leader, &dotted), leader);
+        let long = format!("{}-0001", "R".repeat(123));
+        let labels = [(long.clone(), "label".to_string())].into();
+        assert_eq!(relabel_text(&format!("{long}.Next"), &labels), "label.Next");
     }
 
     #[test]

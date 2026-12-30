@@ -2801,7 +2801,7 @@ impl StatusFromStr for Status {
 fn dossier_json(app: &App) -> Result<String> {
     let project = cached_project(app)?;
     let index = app.index.lock().unwrap_or_else(|e| e.into_inner());
-    let key = tessagraph_core::seal::load_or_create_key(&project.root).ok();
+    let key = tessagraph_core::seal::load_or_create_key(&project.root)?;
     let d = tessagraph_index::dossier::build(
         &index,
         &project.config.project,
@@ -2809,7 +2809,7 @@ fn dossier_json(app: &App) -> Result<String> {
         "Review dossier",
         "",
         "",
-        key.as_deref(),
+        Some(&key),
     )?;
     let field = |k: &str| d.get(k).cloned().unwrap_or(serde_json::Value::Null);
     Ok(json!({
@@ -2826,7 +2826,7 @@ fn dossier_pdf(app: &App, request: Request) -> Result<()> {
     let project = cached_project(app)?;
     let data = {
         let index = app.index.lock().unwrap_or_else(|e| e.into_inner());
-        let key = tessagraph_core::seal::load_or_create_key(&project.root).ok();
+        let key = tessagraph_core::seal::load_or_create_key(&project.root)?;
         tessagraph_index::dossier::build(
             &index,
             &project.config.project,
@@ -2834,7 +2834,7 @@ fn dossier_pdf(app: &App, request: Request) -> Result<()> {
             "Review dossier",
             "",
             "",
-            key.as_deref(),
+            Some(&key),
         )?
     };
     let dir = ScratchDir::new(&project)?;

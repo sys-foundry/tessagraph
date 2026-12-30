@@ -212,7 +212,7 @@ impl Project {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        craft_atomic::write_new(&path, item.to_text()?.as_bytes())
+        publish_new(&path, item.to_text()?.as_bytes(), false, place_new)
             .with_context(|| format!("cannot create item {}", item.id))
     }
 
@@ -719,6 +719,63 @@ mod tests {
     }
 }
 
+/// Creates a file under a name that is free: the content is complete and on the
+/// disk before `place` gives it that name, so no reader sees a part of it.
+pub(crate) fn publish_new(
+    path: &Path,
+    bytes: &[u8],
+    private: bool,
+    place: impl Fn(&Path, &Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let staged = path.with_file_name(format!(".{name}.{}-{nanos}-{count}.tmp", std::process::id()));
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if private {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    let mut file = options.open(&staged)?;
+    let placed = file
+        .write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| place(&staged, path));
+    drop(file);
+    let _ = fs::remove_file(&staged);
+    placed?;
+    // The name must survive a power cut as well as the content.
+    #[cfg(unix)]
+    if let Some(dir) = path.parent() {
+        fs::File::open(dir)?.sync_all()?;
+    }
+    Ok(())
+}
+
+/// Names a complete file, never over another one. Without hard links (FAT, some
+/// network shares) the free name is checked, then taken by a rename: still
+/// nothing partial, and the project lock keeps other commands out in between.
+fn place_new(staged: &Path, path: &Path) -> std::io::Result<()> {
+    match fs::hard_link(staged, path) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => rename_new(staged, path),
+        done => done,
+    }
+}
+
+fn rename_new(staged: &Path, path: &Path) -> std::io::Result<()> {
+    if fs::symlink_metadata(path).is_ok() {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    fs::rename(staged, path)
+}
+
 /// v0.1.21 — crash-safe writes via craft-atomic: staging in the same
 /// directory + rename + fsync of the file then the directory; a crash
 /// never truncates an artifact (durability defect fixed).
@@ -730,6 +787,24 @@ pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()>
 #[cfg(test)]
 mod atomic_write_tests {
     use super::*;
+
+    #[test]
+    fn a_new_file_takes_a_free_name_with_or_without_hard_links() {
+        let dir = std::env::temp_dir().join(format!("tg-new-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, place) in [
+            ("a.md", place_new as fn(&Path, &Path) -> std::io::Result<()>),
+            ("b.md", rename_new),
+        ] {
+            let path = dir.join(name);
+            publish_new(&path, b"first", false, place).unwrap();
+            let again = publish_new(&path, b"second", false, place).unwrap_err();
+            assert_eq!(again.kind(), std::io::ErrorKind::AlreadyExists);
+            assert_eq!(std::fs::read(&path).unwrap(), b"first");
+        }
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "no temporary file");
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn ecriture_atomique_integre_et_sans_fichier_de_staging() {

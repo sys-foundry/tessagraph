@@ -12,36 +12,12 @@ use std::fs;
 use std::path::Path;
 
 /// Creates a sensitive file readable only by its owner, from its first byte.
-/// An existing file is never replaced, and the content is complete before it
-/// gets its name: a failed write leaves nothing at `path`.
 /// ANSSI: a strong key is useless if it is readable by every
 /// account on the machine — 0600 on Unix, unchanged behavior elsewhere.
-/// Where the file system has no hard links, this is an error: the ways around
-/// them can leave an empty or partial key under its final name.
+/// Where the file system has no hard links, this is an error: replacing a key
+/// that was just created would leave seals that nobody can verify.
 fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let staged = path.with_file_name(format!(".{name}.{}-{nanos}.tmp", std::process::id()));
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(&staged)?;
-    let written = file
-        .write_all(data)
-        .and_then(|()| file.sync_all())
-        .and_then(|()| fs::hard_link(&staged, path));
-    let _ = fs::remove_file(&staged);
-    written?;
-    // The name must survive a power cut as well as the content.
-    #[cfg(unix)]
-    if let Some(dir) = path.parent() {
-        fs::File::open(dir)?.sync_all()?;
-    }
-    Ok(())
+    crate::store::publish_new(path, data, true, |staged, path| fs::hard_link(staged, path))
 }
 
 const BLOCK: usize = 64;
@@ -89,15 +65,22 @@ pub fn key_path(root: &Path) -> std::path::PathBuf {
     crate::store::config_dir(root).join("signing.key")
 }
 
+/// The project key, `None` when there is none yet.
+fn read_key(path: &Path) -> Result<Option<Vec<u8>>> {
+    match fs::read_to_string(path) {
+        Ok(text) => parse_key(text.trim())
+            .map(Some)
+            .with_context(|| format!("unusable key {}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
+    }
+}
+
 /// Load the project key, creating one on first use (64 hex chars = 32 bytes).
 pub fn load_or_create_key(root: &Path) -> Result<Vec<u8>> {
     let path = key_path(root);
-    match fs::read_to_string(&path) {
-        Ok(text) => {
-            return parse_key(text.trim()).with_context(|| format!("unusable key {}", path.display()))
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
+    if let Some(key) = read_key(&path)? {
+        return Ok(key);
     }
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
@@ -111,9 +94,14 @@ pub fn load_or_create_key(root: &Path) -> Result<Vec<u8>> {
             .and_then(|mut f| f.read_exact(&mut raw))
             .context("no secure entropy source")?;
     }
-    write_private(&path, format!("{}\n", hex(&raw)).as_bytes())
-        .with_context(|| format!("cannot create {}", path.display()))?;
-    Ok(raw.to_vec())
+    match write_private(&path, format!("{}\n", hex(&raw)).as_bytes()) {
+        Ok(()) => Ok(raw.to_vec()),
+        // Another command created it meanwhile: there is one key for all.
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            read_key(&path)?.with_context(|| format!("cannot read {}", path.display()))
+        }
+        Err(e) => Err(e).with_context(|| format!("cannot create {}", path.display())),
+    }
 }
 
 /// A damaged key is an error, never a reason to generate another one: every
@@ -254,6 +242,28 @@ mod tests {
         assert_eq!(fingerprint(&cle), fingerprint(&cle));
         assert_ne!(fingerprint(&cle), fingerprint(&[0u8; 32]));
         assert_eq!(fingerprint(&cle).len(), 16);
+    }
+
+    #[test]
+    fn first_uses_at_the_same_time_share_one_key() {
+        let root = std::env::temp_dir().join(format!("tsg-seal-race-{}", std::process::id()));
+        for round in 0..20 {
+            let root = root.join(round.to_string());
+            let start = std::sync::Barrier::new(4);
+            let keys: Vec<_> = std::thread::scope(|s| {
+                let runs: Vec<_> = (0..4)
+                    .map(|_| {
+                        s.spawn(|| {
+                            start.wait();
+                            load_or_create_key(&root).unwrap()
+                        })
+                    })
+                    .collect();
+                runs.into_iter().map(|r| r.join().unwrap()).collect()
+            });
+            assert!(keys.iter().all(|k| *k == keys[0]));
+        }
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]
