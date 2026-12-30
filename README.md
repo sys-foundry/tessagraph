@@ -114,6 +114,7 @@ features:
 | [docs/editing.md](docs/editing.md) | who writes what, where |
 | [docs/scale.md](docs/scale.md), [docs/benchmark.md](docs/benchmark.md) | scaling model and measured numbers |
 | [docs/rust-security.md](docs/rust-security.md) | Rust code-security rules applied to this workspace |
+| [ROADMAP.md](ROADMAP.md) | planned work after the current release |
 | [SECURITY.md](SECURITY.md) | vulnerability reporting, supported versions |
 
 ## Install
