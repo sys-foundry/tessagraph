@@ -56,7 +56,12 @@ jobs:
           VERSION=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name=="tessagraph-cli") | .version')
           cargo deb -p tessagraph-cli --output "tessagraph_${VERSION}_amd64.deb"
 
-      - name: Attach .deb to GitHub Release
+      - name: Compute SHA-256 checksums
+        run: |
+          sha256sum tessagraph_*_amd64.deb > SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
+
+      - name: Attach .deb and checksums to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.ref_name }}
@@ -66,10 +71,10 @@ jobs:
           printf '%s' "$NOTES" > release-notes.md
           if [ -n "$NOTES" ]; then NOTE_ARGS=(--notes-file release-notes.md); else NOTE_ARGS=(--generate-notes); fi
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release upload "$TAG" "$DEB" --clobber --repo "$GITHUB_REPOSITORY" || {
+            gh release upload "$TAG" "$DEB" SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY" || {
               gh release delete "$TAG" --yes --cleanup-tag=false --repo "$GITHUB_REPOSITORY"
-              gh release create "$TAG" "$DEB" --title "$TAG" "${NOTE_ARGS[@]}" --repo "$GITHUB_REPOSITORY"
+              gh release create "$TAG" "$DEB" SHA256SUMS --title "$TAG" "${NOTE_ARGS[@]}" --repo "$GITHUB_REPOSITORY"
             }
           else
-            gh release create "$TAG" "$DEB" --title "$TAG" "${NOTE_ARGS[@]}" --repo "$GITHUB_REPOSITORY"
+            gh release create "$TAG" "$DEB" SHA256SUMS --title "$TAG" "${NOTE_ARGS[@]}" --repo "$GITHUB_REPOSITORY"
           fi
