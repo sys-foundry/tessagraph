@@ -9,19 +9,6 @@
 #let m = data.matrix
 #let cols = m.cols
 
-// Latest execution verdict per test case — it decides the matrix
-// colour, not the artifact status alone.
-#let latest-verdict = {
-  let runs = data.items.filter(it => it.kind == "testrun")
-  let out = (:)
-  for r in runs.sorted(key: r => r.attrs.at("executed_at", default: "")) {
-    for l in r.links {
-      if l.rel == "executes" { out.insert(l.to, r.attrs.at("verdict", default: "")) }
-    }
-  }
-  out
-}
-
 #let cell-fill(state) = {
   if state == "failed" { bad.lighten(84%) }
   else if state == "verified" { ok.lighten(78%) }
@@ -48,9 +35,19 @@
   landscape: true,
 )
 
-#let gaps = m.rows.filter(r => not r.cells.contains("covered") and not r.cells.contains("verified") and not r.cells.contains("planned"))
-#let covered = m.rows.filter(r => r.cells.contains("covered") or r.cells.contains("verified"))
-#let verified = m.rows.filter(r => r.cells.contains("verified"))
+// What each cell is worth once the last execution is known: a test that failed
+// covers nothing, whatever its own status.
+#let rows = m.rows.map(r => (
+  ..r,
+  cells: r.cells.enumerate().map(((i, state)) => {
+    if state != "none" and m.verdicts.at(cols.at(i).id, default: "") == "failed" { "failed" } else { state }
+  }),
+))
+#let covered = rows.filter(r => r.cells.contains("covered") or r.cells.contains("verified"))
+#let verified = rows.filter(r => r.cells.contains("verified"))
+// Neither covered nor a gap: a test exists, and is not ready yet.
+#let planned = rows.filter(r => not covered.contains(r) and r.cells.contains("planned"))
+#let gaps = rows.filter(r => not covered.contains(r) and not planned.contains(r))
 
 #cover(
   draft: is-draft,
@@ -61,10 +58,10 @@
   summary: [Bidirectional traceability between requirements and test cases (#m.relation), computed from the repository at render time.],
   meta: (
     ("Document", docid),
-    ("Rows", str(m.rows.len()) + " requirements"),
+    ("Rows", str(rows.len()) + " requirements"),
     ("Columns", str(cols.len()) + " test cases"),
-    ("Traced", str(covered.len()) + " / " + str(m.rows.len())),
-    ("Fully verified", str(verified.len()) + " / " + str(m.rows.len())),
+    ("Covered", str(covered.len()) + " / " + str(rows.len())),
+    ("Fully verified", str(verified.len()) + " / " + str(rows.len())),
     ("Generated", datetime.today().display("[year]-[month]-[day]")),
   ),
 )
@@ -74,55 +71,55 @@
 #heading(level: 1, outlined: true)[1 Matrix]
 
 #align(center)[#table(
-  columns: (12mm, 80mm) + (17mm,) * cols.len(),
+  columns: (auto, 80mm) + (17mm,) * cols.len(),
   inset: (x: 1.2pt, y: 2.4pt),
+  column-gutter: (4pt,) + (0pt,) * cols.len(),
   stroke: none,
-  align: (left, left) + (center,) * cols.len(),
+  align: (left + horizon, left + horizon) + (center + horizon,) * cols.len(),
   table.header(
     text(font: font-sans, size: 6.2pt, tracking: 0.05em, fill: ink-faint)[ID],
     text(font: font-sans, size: 6.2pt, tracking: 0.05em, fill: ink-faint)[REQUIREMENT],
     ..cols.map(c => text(font: font-mono, size: 6.2pt, fill: ink-soft, c.id.replace("TC-", ""))),
   ),
   table.hline(stroke: 0.5pt + rule),
-  ..m.rows.map(r => (
+  ..rows.map(r => (
     text(font: font-mono, size: 6.4pt, fill: accent, r.id),
     text(font: font-sans, size: 7.4pt, r.title),
-    ..r.cells.enumerate().map(((i, state)) => {
-      let v = data.matrix.verdicts.at(m.cols.at(i).id, default: "")
-      let eff = if state == "none" { state } else if v == "failed" { "failed" } else { state }
+    ..r.cells.map(state => {
       box(
         width: 14mm,
         height: 8.5mm,
-        fill: cell-fill(eff),
+        fill: cell-fill(state),
         stroke: 0.2pt + rule.lighten(30%),
         radius: 1pt,
-      )[#align(center + horizon, text(font: font-sans, size: 6pt, fill: ink-soft, cell-mark(eff)))]
+      )[#align(center + horizon, text(font: font-sans, size: 6pt, fill: ink-soft, cell-mark(state)))]
     }),
   )).flatten(),
   table.hline(stroke: 0.5pt + rule),
 )]
 
 #v(3mm)
-#text(font: font-sans, size: 6.8pt, fill: ink-faint)[✗ last execution failed · ● covered by a verified test   ◐ covered, test not yet verified   ○ test planned   blank: no trace.  Columns are test cases TC-0001 … TC-0008, see the test report.]
+#text(font: font-sans, size: 6.8pt, fill: ink-faint)[✗ last execution failed · ● covered by a verified test   ◐ covered, test not yet verified   ○ test planned   blank: no trace.#if cols.len() > 0 [  Columns are the test cases #cols.first().id#if cols.len() > 1 [ to #cols.last().id], see the test report.]]
 
 #v(6mm)
 
 #heading(level: 1, outlined: true)[2 Coverage analysis]
 
 #grid(
-  columns: (1fr, 1fr, 1fr, 1fr),
+  columns: (1fr,) * 5,
   gutter: 6mm,
-  metric("requirements", str(m.rows.len())),
-  metric("traced", str(covered.len()), colour: accent),
+  metric("requirements", str(rows.len())),
+  metric("covered", str(covered.len()), colour: accent),
   metric("fully verified", str(verified.len()), colour: ok),
+  metric("test planned", str(planned.len())),
   metric("gaps", str(gaps.len()), colour: if gaps.len() > 0 { bad } else { ok }),
 )
 #v(5mm)
 
 #if gaps.len() > 0 [
-  #heading(level: 2)[Untraced requirements]
+  #heading(level: 2)[Requirements without coverage]
   #table(
-    columns: (15mm, 1fr, 22mm),
+    columns: (auto, 1fr, 22mm),
     inset: (x: 4pt, y: 4pt),
     stroke: 0.35pt + rule,
     table.header(
@@ -142,5 +139,5 @@
     fill: ok.lighten(94%),
     stroke: 0.5pt + ok.lighten(55%),
     radius: 2pt,
-  )[#text(font: font-sans, size: 8.4pt, fill: ok, weight: "bold")[Every requirement is traced to at least one verification activity.]]
+  )[#text(font: font-sans, size: 8.4pt, fill: ok, weight: "bold")[#if planned.len() == 0 [Every requirement is covered by at least one test case.] else [Every requirement has a test case; #planned.len() #if planned.len() == 1 [has] else [have] only a planned test.]]]
 ]
