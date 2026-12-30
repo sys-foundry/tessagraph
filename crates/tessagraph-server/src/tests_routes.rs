@@ -20,7 +20,7 @@ fn app_for(tag: &str) -> App {
     )
     .expect("write item");
     let project = Project::load(&root).expect("load");
-    App::new(Index::open_memory(&project.root).expect("index"), project).expect("app state")
+    App::new(Index::open_memory(&project.root).expect("index"), project, 0).expect("app state")
 }
 
 #[test]
@@ -161,7 +161,7 @@ fn app_for_tables(tag: &str) -> App {
     let project = Project::load(&root).expect("load");
     let mut index = Index::open_memory(&project.root).expect("index");
     index.sync().expect("sync index");
-    App::new(index, project).expect("app state")
+    App::new(index, project, 0).expect("app state")
 }
 
 #[test]
@@ -349,9 +349,9 @@ fn list_items_filtres_tri_et_pagination() {
 #[test]
 fn item_inexistant_repond_404_puis_autoguerison() {
     let app = app_for("heal");
-    // The harness index is empty: REQ-0001 exists on disk but not
-    // in the index → first answer fails (404 on the route).
-    assert!(crate::item_json(&app, "REQ-0001", true).is_err());
+    // The harness index is empty: an item is read from the project, which
+    // does not wait for the index.
+    assert!(crate::item_json(&app, "REQ-0001", true).is_ok());
     // Item created outside the server while "the server is running".
     std::fs::write(
         app.root.join("items").join("REQ-0002.md"),
@@ -483,7 +483,7 @@ fn app_avec_document(tag: &str) -> App {
     )
     .expect("write item");
     let project = Project::load(&root).expect("load");
-    App::new(Index::open_memory(&project.root).expect("index"), project).expect("app state")
+    App::new(Index::open_memory(&project.root).expect("index"), project, 0).expect("app state")
 }
 
 #[test]

@@ -34,7 +34,8 @@ export interface PendingLink {
   refused?: string;
 }
 
-/** Waiting attributes (rationale, ord, review…). */
+/** Waiting attributes (rationale, ord, review…) of an item that were edited on
+ * the same revision. */
 export interface PendingAttr {
   id: string;
   attrs: Record<string, string>;
@@ -81,6 +82,7 @@ interface StoreState {
   projectModalOpen: boolean;
   items: ItemDto[]; // grid mirror (same items as the document)
   bodies: Record<string, string>; // v0.1.6: real bodies (grid statement + cards)
+  bodyRevs: Record<string, number>; // revision that each statement was read at
   uidmap: Record<string, string>; // v0.1.6: id -> composite UID (type-context-number)
   doctree: { nodes: DoctreeNode[] }; // v0.1.8: nested workspaces
   view: ViewName;
@@ -120,6 +122,7 @@ export const store = reactive<StoreState>({
   projectGuard: null,
   projectModalOpen: false,
   bodies: {},
+  bodyRevs: {},
   uidmap: {},
   doctree: { nodes: [] },
   view: "document",
@@ -238,14 +241,45 @@ export function editField(id: string, field: string, value: string): boolean {
   if (!item) return false;
   remember(id, field, valueOf(item, field));
   applyLocal(id, field, value);
-  if (originals.get(`${id}\n${field}`)?.value === value) {
+  // While a former value of the field is on its way, the server is about to
+  // hold that one: going back is then an edit like any other.
+  const sent = inFlight?.id === id && inFlight.edits.some((e) => e.field === field);
+  if (!sent && originals.get(`${id}\n${field}`)?.value === value) {
     // Back to what the server holds: nothing left to save.
     store.pending = store.pending.filter((e) => !(e.id === id && e.field === field));
     prune();
     return true;
   }
-  pushEdit(id, field, value, item.revision);
+  // A statement can be older than its row: it says what its author saw.
+  pushEdit(id, field, value, field === "body_md" ? (store.bodyRevs[id] ?? item.revision) : item.revision);
   return true;
+}
+
+/** One waiting attribute. */
+interface AttrEdit {
+  id: string;
+  key: string;
+  value: string;
+  base: number;
+  refused?: string | undefined;
+}
+
+const attrEdits = (): AttrEdit[] =>
+  store.pendingAttrs.flatMap((p) =>
+    Object.entries(p.attrs).map(([key, value]) => ({ id: p.id, key, value, base: p.baseRevision, refused: p.refused })),
+  );
+
+/** The queue groups the attributes of an item, but each one keeps the revision
+ * that its author saw: a key never moves the base of another. */
+function setAttrEdits(edits: AttrEdit[]): void {
+  const groups = new Map<string, PendingAttr>();
+  for (const { id, key, value, base, refused } of edits) {
+    const name = JSON.stringify([id, base, refused ?? ""]);
+    const group = groups.get(name) ?? { id, attrs: {}, baseRevision: base, ...(refused ? { refused } : {}) };
+    group.attrs[key] = value;
+    groups.set(name, group);
+  }
+  store.pendingAttrs = [...groups.values()];
 }
 
 /** Attributes: local merge + PENDING queue (one PATCH per item on save). */
@@ -253,15 +287,15 @@ export function pushAttr(id: string, patch: Record<string, string>): boolean {
   const item = editable(id);
   if (!item) return false;
   for (const key of Object.keys(patch)) remember(id, `attr:${key}`, item.attrs?.[key]);
-  const existing = store.pendingAttrs.find((p) => p.id === id);
-  // Only an edit that replaces every waiting key takes the new base.
-  const replaced = Object.keys(existing?.attrs ?? {}).every((k) => k in patch);
-  const previous = existing?.refused && !replaced ? { baseRevision: existing.baseRevision } : existing;
   applyLocalAttr(id, patch);
-  store.pendingAttrs = [
-    ...store.pendingAttrs.filter((p) => p.id !== id),
-    { id, attrs: { ...(existing?.attrs ?? {}), ...patch }, baseRevision: baseOf(previous, item.revision) },
-  ];
+  const waiting = attrEdits();
+  const others = waiting.filter((e) => e.id !== id || !(e.key in patch));
+  const added = Object.entries(patch).map(([key, value]): AttrEdit => {
+    const former = waiting.find((e) => e.id === id && e.key === key);
+    const previous = former && { baseRevision: former.base, ...(former.refused ? { refused: former.refused } : {}) };
+    return { id, key, value, base: baseOf(previous, item.revision) };
+  });
+  setAttrEdits([...others, ...added]);
   return true;
 }
 
@@ -368,12 +402,13 @@ export function pushSectionRename(section: string, name: string, docId: string =
   for (const it of items) if (!it.readonly) editField(it.id, "section", name);
 }
 
-/** Shows the waiting edits again over what was just loaded. */
-function applyPending(fresh: Map<string, ItemDto>): void {
+/** Shows the waiting edits again over what was just loaded: whole items, or
+ * their statements alone. */
+function applyPending(fresh: Map<string, ItemDto>, bodiesOnly = false): void {
   // What was just read replaces what was remembered; a grid row comes
   // without its statement, which then stays as remembered.
   const read = (id: string, name: string): boolean =>
-    fresh.has(id) && (name !== "body_md" || fresh.get(id)?.body_md !== undefined);
+    name === "body_md" ? fresh.get(id)?.body_md !== undefined : !bodiesOnly && fresh.has(id);
   for (const [key, o] of originals) if (read(o.id, o.name)) originals.delete(key);
   const put = (id: string, name: string, value: unknown): void => {
     if (read(id, name)) originals.set(`${id}\n${name}`, { id, name, value });
@@ -400,8 +435,11 @@ interface Batch {
   base: number;
   edits: PendingEdit[];
   links: PendingLink | null;
-  attrs: PendingAttr | null;
+  attrs: Record<string, string> | null;
 }
+
+/** The batch that was sent and not answered yet. */
+let inFlight: Batch | null = null;
 
 /** Coalescing: one PATCH per item and revision, fields merged. */
 function batches(): Batch[] {
@@ -414,7 +452,10 @@ function batches(): Batch[] {
   };
   for (const e of store.pending.map(toRaw)) of(e.id, e.baseRevision).edits.push(e);
   for (const p of store.pendingLinks.map(toRaw)) of(p.id, p.baseRevision).links = p;
-  for (const p of store.pendingAttrs.map(toRaw)) of(p.id, p.baseRevision).attrs = p;
+  for (const p of store.pendingAttrs.map(toRaw)) {
+    const batch = of(p.id, p.baseRevision);
+    batch.attrs = { ...batch.attrs, ...p.attrs };
+  }
   return [...out.values()];
 }
 
@@ -444,7 +485,11 @@ function settle(batch: Batch, revision: number | null, refused: Map<string, stri
     if (!sent) return [e];
     const name = e.field === "body_md" ? "body" : e.field;
     onServer(name === "body" ? "body_md" : name, sent.value);
-    if (!accepted(name)) return [e === sent ? { ...e, refused: refused.get(name) ?? "refused" } : e];
+    if (!accepted(name)) {
+      if (e === sent) return [{ ...e, refused: refused.get(name) ?? "refused" }];
+      // Typed back meanwhile to the value that the server still holds.
+      return originals.get(`${id}\n${e.field}`)?.value === e.value ? [] : [e];
+    }
     return e === sent ? [] : [{ ...e, baseRevision: revision ?? e.baseRevision }];
   });
 
@@ -456,35 +501,24 @@ function settle(batch: Batch, revision: number | null, refused: Map<string, stri
     return p === sent ? [] : [{ ...p, baseRevision: revision ?? p.baseRevision }];
   });
 
-  store.pendingAttrs = store.pendingAttrs.map(toRaw).flatMap((p) => {
-    const sent = batch.attrs;
-    if (!sent || p.id !== id) return [p];
-    const left: Record<string, string> = {};
-    let why = "";
-    for (const [key, value] of Object.entries(p.attrs)) {
-      const name = `attr:${key}`;
-      if (!(key in sent.attrs)) {
-        left[key] = value;
-        continue;
-      }
-      onServer(name, sent.attrs[key]);
-      if (!accepted(name)) {
-        left[key] = value;
-        why ||= refused.get(name) ?? "refused";
-      } else if (sent.attrs[key] !== value) {
-        left[key] = value;
-      }
-    }
-    if (Object.keys(left).length === 0) return [];
-    return [
-      {
-        id,
-        attrs: left,
-        baseRevision: why ? p.baseRevision : (revision ?? p.baseRevision),
-        ...(why && p === sent ? { refused: why } : {}),
-      },
-    ];
-  });
+  setAttrEdits(
+    attrEdits().flatMap((e): AttrEdit[] => {
+      const sent = e.id === id ? batch.attrs?.[e.key] : undefined;
+      if (sent === undefined) return [e];
+      const name = `attr:${e.key}`;
+      onServer(name, sent);
+      if (!accepted(name)) return [e.value === sent ? { ...e, refused: refused.get(name) ?? "refused" } : e];
+      return e.value === sent ? [] : [{ ...e, base: revision ?? e.base, refused: undefined }];
+    }),
+  );
+
+  // The statement on screen is that of the new revision, if it was sent, or if
+  // nobody else wrote in between.
+  const known = store.bodyRevs[id];
+  const sentBody = batch.edits.some((e) => e.field === "body_md") && accepted("body");
+  if (revision !== null && known !== undefined && (sentBody || (known === batch.base && revision === known + 1))) {
+    store.bodyRevs[id] = revision;
+  }
   prune();
 }
 
@@ -523,10 +557,11 @@ async function drain(): Promise<boolean> {
     const names = [
       ...batch.edits.map((e) => (e.field === "body_md" ? "body" : e.field)),
       ...(batch.links ? ["links"] : []),
-      ...Object.keys(batch.attrs?.attrs ?? {}).map((k) => `attr:${k}`),
+      ...Object.keys(batch.attrs ?? {}).map((k) => `attr:${k}`),
     ];
     let conflicts: PatchConflictDto[];
     let revision: number | null = null;
+    inFlight = batch;
     try {
       // ONE PATCH per item: scalars + links + attributes merged.
       const out = await api.patch(batch.id, {
@@ -534,7 +569,7 @@ async function drain(): Promise<boolean> {
         base_revision: batch.base,
         ...Object.fromEntries(batch.edits.map((e) => [e.field, e.value])),
         ...(batch.links ? { links: batch.links.links } : {}),
-        ...(batch.attrs ? { attrs: batch.attrs.attrs } : {}),
+        ...(batch.attrs ? { attrs: batch.attrs } : {}),
       });
       conflicts = out.conflicts ?? [];
       revision = out.revision ?? batch.base + 1;
@@ -546,6 +581,8 @@ async function drain(): Promise<boolean> {
       }
       const why = err.message;
       conflicts = err.conflicts.length ? err.conflicts : names.map((field) => ({ field, reason: why }));
+    } finally {
+      inFlight = null;
     }
     if (run !== queueRun) return false;
     const refused = new Map(conflicts.map((c) => [c.field, reason(c)]));
@@ -573,9 +610,23 @@ function pendingTotal(): number {
 
 /** Empties the queue and shows again what the server holds. */
 export function cancelPending(): void {
+  const project = routing.projectId;
+  const again = async (): Promise<void> => {
+    if (project === routing.projectId) await reload();
+  };
+  const reordered = discard();
+  // A request that is already sent may still be accepted: the views then show
+  // what it wrote.
+  if (running) void running.then(again).catch(() => undefined);
+  else if (reordered) void again().catch(() => undefined);
+}
+
+/** Empties the queue. Returns whether a reordering was waiting. */
+function discard(): boolean {
   const n = pendingTotal();
   const reordered = store.pendingAttrs.some((p) => "ord" in p.attrs);
   queueRun++;
+  inFlight = null;
   store.pending = [];
   store.pendingLinks = [];
   store.pendingAttrs = [];
@@ -586,7 +637,7 @@ export function cancelPending(): void {
   }
   originals.clear();
   store.status = `Edits discarded (${n})`;
-  if (reordered) void reload().catch(() => undefined);
+  return reordered;
 }
 
 /** Forgets the waiting edits of an item that is no longer there. */
@@ -596,11 +647,32 @@ function forget(id: string): void {
   store.pendingAttrs = store.pendingAttrs.filter((p) => p.id !== id);
 }
 
-/** Statements of a document, in the cache that the cards and the grid read. */
-function cacheBodies(items: ItemDto[]): void {
+/** Statements in the cache that the cards and the grid read. One that is older
+ * than the statement on screen is left out, unless its item did go back to that
+ * revision. Returns the items, without the statements left out. */
+function cacheBodies(items: ItemDto[]): ItemDto[] {
   const bodies = { ...store.bodies };
-  for (const it of items) if (it.body_md !== undefined) bodies[it.id] = it.body_md;
+  const revs = { ...store.bodyRevs };
+  const rows = new Map(store.items.map((i) => [i.id, i.revision]));
+  const out = items.map((it) => {
+    if (it.body_md === undefined) return { ...it };
+    const known = it.id in bodies ? revs[it.id] : undefined;
+    if (known !== undefined && it.revision < known && it.revision !== rows.get(it.id)) {
+      const { body_md: _older, ...rest } = it;
+      return rest;
+    }
+    bodies[it.id] = it.body_md;
+    revs[it.id] = it.revision;
+    return { ...it };
+  });
   store.bodies = bodies;
+  store.bodyRevs = revs;
+  return out;
+}
+
+/** Whether a statement of the grid is missing, or older than its row. */
+export function staleBodies(): boolean {
+  return store.items.some((i) => store.bodies[i.id] === undefined || (store.bodyRevs[i.id] ?? i.revision) < i.revision);
 }
 
 let bodiesRun = 0;
@@ -612,8 +684,7 @@ export async function loadAllBodies(): Promise<void> {
   const project = routing.projectId;
   const grid = await api.itemsAll(true);
   if (run !== bodiesRun || project !== routing.projectId) return;
-  cacheBodies(grid.items);
-  applyPending(new Map(grid.items.map((i) => [i.id, i])));
+  applyPending(new Map(cacheBodies(grid.items).map((i) => [i.id, i])), true);
 }
 
 /** Composite UIDs (reloaded at boot AND after each Ctrl+S / creation). */
@@ -829,11 +900,10 @@ export async function refreshDoc(): Promise<void> {
   }
   const [doc, grid] = await Promise.all([api.docView(docId), api.itemsAll()]);
   if (run !== mainRun || docId !== store.docId || project !== routing.projectId) return;
-  const cards = doc.sections.flatMap((s) => s.items);
-  cacheBodies(cards);
   store.doc = doc;
   store.items = grid.items;
-  applyPending(new Map([...grid.items, ...cards].map((i) => [i.id, { ...i }])));
+  const cards = cacheBodies(doc.sections.flatMap((s) => s.items));
+  applyPending(new Map([...grid.items.map((i) => ({ ...i })), ...cards].map((i) => [i.id, i])));
   await loadUidmap();
 }
 
@@ -845,10 +915,8 @@ export async function refreshSplit(): Promise<void> {
   const project = routing.projectId;
   const doc = await api.docView(docId);
   if (run !== splitRun || docId !== store.split.docId || project !== routing.projectId) return;
-  const cards = doc.sections.flatMap((s) => s.items);
-  cacheBodies(cards);
   store.split.doc = doc;
-  applyPending(new Map(cards.map((i) => [i.id, { ...i }])));
+  applyPending(new Map(cacheBodies(doc.sections.flatMap((s) => s.items)).map((i) => [i.id, i])));
 }
 
 /** Both panels. */
@@ -973,6 +1041,11 @@ export const docSynthetic = computed(
   () => !!store.boot?.docs.find((d) => d.id === store.docId)?.synthetic,
 );
 
+/** The document view shows a past state: nothing of it can be edited. */
+export const pastState = computed(
+  () => store.view === "document" && store.compare?.docId === store.docId && store.compare.baselineView,
+);
+
 /** v0.1.11 — project switch with a PENDING guard (never a silent
  * loss): non-empty queue -> modal (save / discard / stay). */
 export function switchProject(id: string): void {
@@ -987,7 +1060,7 @@ export function switchProject(id: string): void {
 /** Effective switch: resets PENDING/split/compare, full scoped re-boot.
  * Nothing of the former project stays, neither edits nor clipboard. */
 export async function doSwitchProject(id: string): Promise<void> {
-  cancelPending();
+  discard();
   store.projectGuard = null;
   // The request under way still belongs to the former project.
   await running?.catch(() => false);
@@ -1000,6 +1073,7 @@ export async function doSwitchProject(id: string): Promise<void> {
   store.doc = null;
   store.items = [];
   store.bodies = {};
+  store.bodyRevs = {};
   store.uidmap = {};
   store.doctree = { nodes: [] };
   clipboard.value = null;
@@ -1028,12 +1102,14 @@ export async function copyItem(id: string): Promise<void> {
 }
 
 export async function trashItem(id: string): Promise<void> {
+  const project = routing.projectId;
   try {
     await api.trashMove("item", id);
   } catch (err) {
     store.status = `Cannot move ${id} to trash: ${messageOf(err)}`;
     return;
   }
+  if (project !== routing.projectId) return;
   forget(id);
   await refreshAll();
   store.status = `${id} moved to trash (restorable)`;
@@ -1051,8 +1127,10 @@ export async function pasteItem(): Promise<void> {
     store.status = "Clipboard empty";
     return;
   }
+  const project = routing.projectId;
   try {
     const nid = await api.duplicateItem(c.id);
+    if (project !== routing.projectId) return;
     await refreshAll();
     store.selectedId = nid;
     store.status = `Pasted from ${c.id} -> ${nid}`;

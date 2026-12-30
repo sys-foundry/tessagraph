@@ -32,7 +32,7 @@ fn app() -> App {
     let project = Project::load(&root).unwrap();
     let mut index = Index::open(&root.join(Index::DEFAULT_PATH), &project.root).unwrap();
     index.sync().unwrap();
-    App::new(index, project).unwrap()
+    App::new(index, project, 0).unwrap()
 }
 
 fn send(app: &App, method: Method, path: &str, body: &Value) {
@@ -292,4 +292,61 @@ fn events_are_numbered_in_the_order_they_are_sent() {
     let expected: Vec<u64> = (1..=400).collect();
     assert_eq!(ids(rx.try_iter().collect()), expected);
     assert_eq!(ids(hub.since(0)), expected);
+}
+
+#[test]
+fn a_statement_always_comes_with_its_own_revision() {
+    let app = app();
+    cached_project(&app).unwrap();
+    // The index is ahead of the project that the server holds.
+    let path = app.root.join("items/REQ-0001.md");
+    std::fs::write(
+        &path,
+        md("REQ-0001", "Newer", "")
+            .replace("revision: 1", "revision: 2")
+            .replace("Body", "New body"),
+    )
+    .unwrap();
+    app.index.lock().unwrap().sync().unwrap();
+    let grid = items(&app, "bodies=1")["items"][0].clone();
+    for seen in [grid, item(&app, "REQ-0001")] {
+        let new = seen["revision"] == json!(2);
+        assert_eq!(
+            seen["body_md"].as_str().unwrap().starts_with("New body"),
+            new,
+            "{seen}"
+        );
+        assert_eq!(seen["title"] == json!("Newer"), new, "{seen}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_change_behind_a_linked_file_or_during_the_start_is_seen() {
+    let app = app();
+    let source = app.root.join("source.md");
+    std::fs::write(&source, md("REQ-0002", "Linked", "")).unwrap();
+    std::os::unix::fs::symlink(&source, app.root.join("items/REQ-0002.md")).unwrap();
+    let before = crate::state::tree_stamp(&app.root);
+    std::fs::write(&source, md("REQ-0002", "Linked and changed", "")).unwrap();
+    assert_ne!(before, crate::state::tree_stamp(&app.root));
+
+    // The stamp of a start is that of the files before they were read.
+    let project = Project::load(&app.root).unwrap();
+    let started = App::new(Index::open_memory(&app.root).unwrap(), project, before).unwrap();
+    write_item(&app.root, "REQ-0001", "Changed meanwhile", "");
+    std::thread::sleep(std::time::Duration::from_millis(1_100));
+    assert_eq!(
+        cached_project(&started).unwrap().items["REQ-0001"].title,
+        "Changed meanwhile"
+    );
+}
+
+#[test]
+fn a_document_type_stays_in_its_folder() {
+    let app = app();
+    for id in ["../config", "a/b", ""] {
+        assert!(crate::save_doctype(&app, id, r#"{"id":"x","label":"x","template":"spec"}"#).is_err());
+    }
+    crate::save_doctype(&app, "safety", r#"{"id":"x","label":"x","template":"spec"}"#).unwrap();
 }

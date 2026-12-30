@@ -239,8 +239,10 @@ async function fetchGuarded(url: string, init?: RequestInit, timeoutMs?: number)
   });
 }
 
-const jfetch = (path: string, init?: RequestInit): Promise<Response> =>
-  fetchGuarded(`${base()}${path.startsWith("/") ? "" : "/"}${path}`, init);
+/** `from`: the project that the request belongs to, the current one unless a
+ * suite of requests started in another. */
+const jfetch = (path: string, init?: RequestInit, from = base()): Promise<Response> =>
+  fetchGuarded(`${from}${path.startsWith("/") ? "" : "/"}${path}`, init);
 
 async function json<T>(resp: Response): Promise<T> {
   if (!resp.ok) throw new HttpError(resp.status, await resp.text());
@@ -330,8 +332,8 @@ export const api = {
     }
     return { items: out, total };
   },
-  item: (id: string) =>
-    jfetch(`item/${encodeURIComponent(id)}`).then((r) =>
+  item: (id: string, from = base()) =>
+    jfetch(`item/${encodeURIComponent(id)}`, undefined, from).then((r) =>
       json<ItemFullDto>(r),
     ),
   search: (q: string) =>
@@ -382,12 +384,12 @@ export const api = {
     }).then((r) => json<Record<string, unknown>>(r)),
 
   /** Item creation (`POST /api/item`) — returns the new item's id. */
-  createItem: async (payload: { kind: string; title: string; doc?: string; attrs?: Record<string, string> }): Promise<string> => {
+  createItem: async (payload: { kind: string; title: string; doc?: string; attrs?: Record<string, string> }, from = base()): Promise<string> => {
     const resp = await jfetch("/item", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
-    });
+    }, from);
     const text = await resp.text();
     if (!resp.ok) throw new HttpError(resp.status, text);
     let id = "";
@@ -428,12 +430,12 @@ export const api = {
     fetchGuarded(`${base()}/doc/${encodeURIComponent(id)}/redline?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, undefined, 120_000).then((r) => json<CompareDto>(r)),
 
   /** PATCH of an item (PENDING queue drained by the store, never on blur). */
-  patch: (id: string, body: PatchBody) =>
+  patch: (id: string, body: PatchBody, from = base()) =>
     jfetch(`item/${encodeURIComponent(id)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-    }).then((r) => json<PatchOutcomeDto>(r)),
+    }, from).then((r) => json<PatchOutcomeDto>(r)),
 
   /**
    * Excel import (Import modal) — raw bytes, name sanitized
@@ -463,16 +465,26 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ kind, id }),
     }).then((r) => json<Record<string, unknown>>(r)),
-  /** Duplication (paste): new id, same document/type/title/attrs + body. */
+  /** New section: it exists through its first item. Both requests go to the
+   * project where it was asked, even if another one is opened meanwhile. */
+  createSection: async (name: string, kind: string, doc: string): Promise<string> => {
+    const from = base();
+    const id = await api.createItem({ kind, title: `Section ${name}`, doc }, from);
+    await api.patch(id, { actor: "local", base_revision: 1, section: name }, from);
+    return id;
+  },
+  /** Duplication (paste): new id, same document/type/title/attrs + body, in
+   * the project of the original. */
   duplicateItem: async (id: string): Promise<string> => {
-    const it = await api.item(id);
+    const from = base();
+    const it = await api.item(id, from);
     const nid = await api.createItem({
       kind: it.kind ?? "requirement",
       title: `${it.title ?? id} (copy)`,
       doc: it.doc,
       attrs: it.attrs ?? {},
-    });
-    if (it.body_md) await api.patch(nid, { actor: "paste", base_revision: 1, body_md: it.body_md });
+    }, from);
+    if (it.body_md) await api.patch(nid, { actor: "paste", base_revision: 1, body_md: it.body_md }, from);
     return nid;
   },
   deleteProject: (id: string) =>

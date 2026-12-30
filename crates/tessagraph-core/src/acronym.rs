@@ -315,7 +315,8 @@ pub fn audit(p: &Project) -> Vec<Finding> {
     }
 
     // 3. Acronyms used without declaration, 4. declarations never used.
-    let mut counts: std::collections::BTreeMap<String, (usize, Vec<String>)> = Default::default();
+    // For each acronym: how many times, and the first item that uses it.
+    let mut counts: std::collections::BTreeMap<String, (usize, &str)> = Default::default();
     let mut used_declared: std::collections::HashSet<String> = Default::default();
     for item in p.items.values().filter(|i| i.kind.as_str() != "acronym") {
         for sigle in scan(&format!("{}\n{}", item.title, item.body)) {
@@ -323,19 +324,15 @@ pub fn audit(p: &Project) -> Vec<Finding> {
                 used_declared.insert(sigle);
                 continue;
             }
-            let entry = counts.entry(sigle).or_insert((0, Vec::new()));
-            entry.0 += 1;
-            if !entry.1.contains(&item.id) {
-                entry.1.push(item.id.clone());
-            }
+            counts.entry(sigle).or_insert((0, &item.id)).0 += 1;
         }
     }
-    for (sigle, (n, items)) in counts {
-        if n >= 2 || items.len() >= 2 {
+    for (sigle, (n, first)) in counts {
+        if n >= 2 {
             findings.push(Finding {
                 code: "W-ACR-03",
                 severity: Severity::Warning,
-                item: items[0].clone(),
+                item: first.to_string(),
                 message: format!(
                     "acronym `{sigle}` used {n} times without declaration — `tessagraph new acronym \"…\" --attr short={sigle}`"
                 ),

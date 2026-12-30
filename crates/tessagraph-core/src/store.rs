@@ -289,7 +289,13 @@ impl Project {
         let dir = config_dir(root).join("build");
         fs::create_dir_all(&dir)?;
         let path = dir.join("new-item.lock");
-        let file = fs::File::create(&path).with_context(|| format!("cannot open {}", path.display()))?;
+        // Never emptied: the file may be open in the process that holds it.
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(&path)
+            .with_context(|| format!("cannot open {}", path.display()))?;
         match file.lock() {
             // Some network file systems have no locks: nothing better to do.
             Err(e) if e.kind() != std::io::ErrorKind::Unsupported => {

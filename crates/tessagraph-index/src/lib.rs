@@ -979,9 +979,9 @@ fn tables_stamp(root: &Path) -> String {
         .follow_links(false)
         .into_iter()
         .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_file())
         .filter_map(|e| {
-            let meta = e.metadata().ok()?;
+            // Through a link: the loader reads what it leads to.
+            let meta = std::fs::metadata(e.path()).ok().filter(|m| m.is_file())?;
             let age = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
             Some(format!(
                 "{}|{}|{}",
@@ -1084,6 +1084,20 @@ mod tests {
         .unwrap();
         assert_eq!(idx.sync().unwrap().parsed, 1);
         assert_eq!(idx.rebuild().unwrap().parsed, 2);
+
+        // Behind a link, the file that changes is the one it leads to.
+        #[cfg(unix)]
+        {
+            let source = root.join("source.csv");
+            let link = root.join("tables/linked.csv");
+            std::fs::write(&source, "id,kind,title\nREQ-0003,requirement,C\n").unwrap();
+            std::os::unix::fs::symlink(&source, &link).unwrap();
+            assert_eq!(idx.sync().unwrap().parsed, 1);
+            std::fs::write(&source, "id,kind,title\nREQ-0003,requirement,Changed\n").unwrap();
+            assert_eq!(idx.sync().unwrap().parsed, 1);
+            std::fs::remove_file(&link).unwrap();
+            idx.sync().unwrap();
+        }
 
         // An invalid table is an error, and the rows stay.
         std::fs::write(root.join("tables/bad.csv"), "id,kind,title\n,requirement,no id\n").unwrap();

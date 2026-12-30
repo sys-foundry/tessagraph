@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { docSynthetic, exitCompare, pushSectionRename, refreshDoc, store, type CmpInfo } from "../store";
 import { api, type ItemDto, type CompareChanged } from "../api";
 import ItemCard from "../components/ItemCard.vue";
@@ -29,6 +29,7 @@ const grouped = computed(() =>
 /** Document title: editable in place (PUT /api/docspec/<id>). */
 const titleDraft = ref("");
 const titleEditing = ref(false);
+const secEditing = ref("");
 
 function startTitleEdit(): void {
   if (docSynthetic.value || locked.value) return;
@@ -51,10 +52,15 @@ async function saveTitle(): Promise<void> {
   }
 }
 
+// A title being written belongs to its document: elsewhere, it is dropped.
+watch([() => store.projectId, docId], () => {
+  titleEditing.value = false;
+  secEditing.value = "";
+});
+
 /** Section titles editable in place: clicking the <h2> then Enter/blur
  * queues a PENDING `section` field change for ALL the section's items
  * (Ctrl+S persists), Escape cancels. */
-const secEditing = ref("");
 const secDraft = ref("");
 
 function startSecEdit(name: string): void {

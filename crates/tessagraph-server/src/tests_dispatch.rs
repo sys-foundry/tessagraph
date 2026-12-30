@@ -26,7 +26,7 @@ fn build_app(tag: &str) -> App {
     )
     .expect("seed");
     let project = Project::load(&root).expect("load");
-    App::new(Index::open_memory(&project.root).expect("index"), project).expect("app state")
+    App::new(Index::open_memory(&project.root).expect("index"), project, 0).expect("app state")
 }
 
 #[test]

@@ -61,6 +61,7 @@ impl DocType {
     }
 
     pub fn save(&self, root: &Path) -> Result<PathBuf> {
+        crate::docspec::check_doc_id(&self.id)?;
         let p = Self::path(root, &self.id);
         if let Some(dir) = p.parent() {
             std::fs::create_dir_all(dir)?;

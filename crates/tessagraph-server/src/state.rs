@@ -49,8 +49,10 @@ pub struct Snapshot {
 }
 
 impl App {
-    /// State of a loaded project. The caller synchronises the index.
-    pub fn new(index: Index, project: Project) -> Result<App> {
+    /// State of a loaded project. The caller synchronises the index, and took
+    /// the `stamp` of the files before it read them: a change made since then
+    /// is seen by the next read.
+    pub(crate) fn new(index: Index, project: Project, stamp: u64) -> Result<App> {
         Ok(App {
             root: project.root.clone(),
             index: Mutex::new(index),
@@ -61,7 +63,7 @@ impl App {
             trace: Mutex::new(trace::TraceState::from_project(&project)),
             search: Mutex::new(search::SearchState::from_project(&project)?),
             project_cache: Mutex::new(Snapshot {
-                stamp: tree_stamp(&project.root),
+                stamp,
                 project: Arc::new(project),
                 checked: Instant::now(),
                 fresh: true,
@@ -162,7 +164,7 @@ pub(crate) fn refresh_app_states(app: &App) -> Result<()> {
 
 /// Fingerprint of the files a project is read from: name, size and time of
 /// each. The order of the walk does not matter.
-fn tree_stamp(root: &Path) -> u64 {
+pub(crate) fn tree_stamp(root: &Path) -> u64 {
     let config = tessagraph_core::store::config_dir(root);
     let build = config.join("build");
     [root.join("items"), root.join("tables"), config]
@@ -173,10 +175,10 @@ fn tree_stamp(root: &Path) -> u64 {
                 .filter_entry(|e| e.path() != build)
                 .filter_map(|e| e.ok())
         })
-        .filter(|e| e.file_type().is_file())
         .filter(|e| !e.file_name().to_string_lossy().starts_with("index.sqlite"))
         .filter_map(|e| {
-            let meta = e.metadata().ok()?;
+            // Through a link: that is the file the project reads.
+            let meta = std::fs::metadata(e.path()).ok().filter(|m| m.is_file())?;
             let mut h = std::collections::hash_map::DefaultHasher::new();
             (e.path(), meta.len(), meta.modified().ok()).hash(&mut h);
             Some(h.finish())

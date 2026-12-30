@@ -297,20 +297,47 @@ fn cartouche_typ(cart: &Cartouche, folio_no: usize) -> String {
     )
 }
 
+/// Where the diagram is drawn (x, y, width, height). It is scaled to fit between
+/// the frame and the title block, whose height is known: nothing it draws can
+/// reach either of them.
+fn drawing_box(d: &Dims) -> (f64, f64, f64, f64) {
+    let title_block: f64 = TITLE_ROWS.iter().sum();
+    (
+        d.inner_x() + CLEARANCE,
+        d.inner_y() + CLEARANCE,
+        d.inner_w() - 2.0 * CLEARANCE,
+        d.inner_h() - title_block - 2.0 * CLEARANCE,
+    )
+}
+
+/// Cell of the printed grid (`A1` to `F8`) that holds a point of a diagram of
+/// this size. The diagram keeps its proportions, centred in its box.
+pub fn printed_cell(format: PaperFormat, size: (f64, f64), point: (f64, f64)) -> String {
+    let d = Dims::new(format);
+    let (x, y, w, h) = drawing_box(&d);
+    let scale = (w / size.0).min(h / size.1);
+    let px = x + (w - size.0 * scale) / 2.0 + point.0 * scale;
+    let py = y + (h - size.1 * scale) / 2.0 + point.1 * scale;
+    let at = |v: f64, from: f64, length: f64, cells: usize| {
+        (((v - from) / length * cells as f64).max(0.0) as usize).min(cells - 1)
+    };
+    let row = at(py, d.content_y, d.content_h, ROWS);
+    let col = at(px, d.content_x, d.content_w, COLS);
+    format!("{}{}", LETTERS.get(row).unwrap_or(&""), col + 1)
+}
+
 /// Content of a folio: standard frame, diagram (SVG fitted above the
 /// title block, 4 mm safety margin) and title block — absolute positions.
 fn page_typ(svg_name: &str, cart: &Cartouche, d: &Dims, folio_no: usize) -> String {
     let mut out = String::new();
     out.push_str(&frame_typ(d));
-    // The diagram is scaled to fit between the frame and the title block,
-    // whose height is known: nothing it draws can reach either of them.
-    let title_block: f64 = TITLE_ROWS.iter().sum();
+    let (x, y, w, h) = drawing_box(d);
     out.push_str(&format!(
         "#place(top + left, dx: {}, dy: {}, box(width: {}, height: {}, image({}, width: 100%, height: 100%, fit: \"contain\")))\n",
-        mm(d.inner_x() + CLEARANCE),
-        mm(d.inner_y() + CLEARANCE),
-        mm(d.inner_w() - 2.0 * CLEARANCE),
-        mm(d.inner_h() - title_block - 2.0 * CLEARANCE),
+        mm(x),
+        mm(y),
+        mm(w),
+        mm(h),
         tessagraph_core::md::typst_str(svg_name)
     ));
     out.push_str(&cartouche_typ(cart, folio_no));
@@ -495,6 +522,17 @@ mod tests {
             );
             assert_ne!(line.trim(), ")", "isolated `)` on line {}", n + 1);
         }
+    }
+
+    #[test]
+    fn a_reference_names_the_printed_cell() {
+        // The box is 372 × 208 mm at (29, 19) on A3, 249 × 121 on A4.
+        let at = |f, x, y| printed_cell(f, (800.0, 576.0), (x, y));
+        assert_eq!(at(PaperFormat::A3, 420.0, 518.0), "E5");
+        assert_eq!(at(PaperFormat::A4, 420.0, 518.0), "D5");
+        assert_eq!(at(PaperFormat::A3, 0.0, 0.0), "A2");
+        // A flat diagram takes the whole width and stands in the middle.
+        assert_eq!(printed_cell(PaperFormat::A3, (800.0, 100.0), (799.0, 50.0)), "C8");
     }
 
     #[test]

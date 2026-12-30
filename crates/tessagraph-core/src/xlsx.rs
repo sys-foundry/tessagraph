@@ -264,8 +264,10 @@ fn import_workbook<R: std::io::Read + std::io::Seek>(mut wb: Xlsx<R>, out_csv: &
         let cell = |i: usize| row.get(i).map(|c| c.to_string()).unwrap_or_default();
         let id = cell(id_col).trim().to_string();
         let title = cell(title_col).trim().to_string();
-        if id.is_empty() && title.is_empty() {
-            continue; // empty row: silently ignored (like the CSV loader)
+        // A row left empty is skipped; anything else is data that must not be
+        // lost without a word.
+        if row.iter().all(|c| c.to_string().trim().is_empty()) {
+            continue;
         }
         if id.is_empty() || title.is_empty() {
             bail!("line {}: `id` and `title` are required", n + 2);
@@ -565,6 +567,14 @@ mod tests {
         );
         let err = import_to_csv(&xlsx, &dir.join("out.csv")).unwrap_err();
         assert!(err.to_string().contains("`id` and `title`"), "{err}");
+        // Neither one nor the other, but a statement: it would be lost.
+        ecrire_classeur(
+            &xlsx,
+            "items",
+            &[vec!["id", "title", "statement"], vec!["", "", "Shall brake."]],
+        );
+        let err = import_to_csv(&xlsx, &dir.join("out.csv")).unwrap_err();
+        assert!(err.to_string().contains("line 2"), "{err}");
     }
 
     #[test]
