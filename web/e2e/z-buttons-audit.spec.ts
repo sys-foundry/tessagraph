@@ -125,7 +125,7 @@ test("audit 100% of the UI buttons", async ({ page, request }) => {
   if (!titleOk) throw new Error("DIAG-DOCTITLE: h1 jamais rendu");
   await page.locator(".doctitle").first().click({ timeout: 15_000 });
   await page.locator(".doctitle-edit").press("Escape");
-  const editor = page.locator(".tiptap-body .ProseMirror").first();
+  const editor = page.locator(".tiptap-body .ProseMirror[contenteditable=true]").first();
   await editor.waitFor({ state: "visible", timeout: 15_000 });
   await editor.click();
   await page.keyboard.type(" AUDIT-BOUTONS");

@@ -5,6 +5,7 @@ import { useEditor, EditorContent, type Editor } from "@tiptap/vue-3";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
 import { TableKit } from "@tiptap/extension-table";
+import { keepRefs } from "../markdown";
 import type { ItemDto } from "../api";
 
 const props = defineProps<{
@@ -59,7 +60,7 @@ function cleanPaste(html: string): string {
 }
 
 /** The statement is Markdown on both sides: read as such, saved as such. */
-const markdown = (ed: Editor): string => ed.getMarkdown();
+const markdown = (ed: Editor): string => keepRefs(ed.getMarkdown());
 
 const editor = useEditor({
   extensions: [StarterKit, Markdown, ...(TableKit ? [TableKit] : [])],

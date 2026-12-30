@@ -123,12 +123,12 @@ function openImport(): void {
 </script>
 
 <template>
-  <header class="relative z-20 flex h-11 shrink-0 items-center gap-1.5 border-b border-line bg-surface px-3">
+  <header class="relative z-20 flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap border-b border-line bg-surface px-3">
     <button class="iconbtn" :class="{ 'bg-accent-soft text-accent': store.leftOpen }" title="Left panel" @click="store.leftOpen = !store.leftOpen">◧</button>
     <button class="iconbtn" :class="{ 'bg-accent-soft text-accent': store.rightOpen }" title="Right panel" @click="store.rightOpen = !store.rightOpen">◨</button>
     <button class="iconbtn" :class="{ 'bg-accent-soft text-accent': store.split.open }" title="Split View (Alt+S)" @click="toggleSplit()">◫</button>
-    <span class="ml-1 text-sm font-semibold tracking-tight">{{ title }}</span>
-    <select aria-label="Active document" class="ml-2 h-7 rounded border border-line bg-surface px-2 text-xs" :value="store.docId" @change="pickDoc">
+    <span class="ml-1 min-w-0 truncate text-sm font-semibold tracking-tight" :title="title">{{ title }}</span>
+    <select aria-label="Active document" class="ml-2 h-7 min-w-24 rounded border border-line bg-surface px-2 text-xs" :value="store.docId" @change="pickDoc">
       <option v-for="d in store.boot?.docs ?? []" :key="d.id" :value="d.id">{{ d.id }} — {{ d.title }}</option>
     </select>
     <nav class="ml-1 flex gap-1">
@@ -167,7 +167,7 @@ function openImport(): void {
     </div>
 
     <!-- Tantivy search: live results dropdown. -->
-    <div ref="searchBox" class="relative ml-auto w-64">
+    <div ref="searchBox" class="relative ml-auto w-64 min-w-32">
       <input
         aria-label="Search (Tantivy)"
         class="searchq h-7 w-full rounded border border-line bg-canvas px-3 text-xs outline-none focus:border-accent"

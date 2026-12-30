@@ -136,7 +136,7 @@ test("3 · WYSIWYG Document View: composite UID, TipTap + Rationale + title -> C
   // TipTap edit of the first item — intermittent rendering observed
   // ("Ready" boot without an editor): explicit wait + fallback reloads,
   // same mechanism as the waitReady watchdog.
-  const editor = page.locator(".tiptap-body .ProseMirror").first();
+  const editor = page.locator(".tiptap-body .ProseMirror[contenteditable=true]").first();
   let editorOk = false;
   for (let i = 0; i < 3 && !editorOk; i++) {
     editorOk = await editor

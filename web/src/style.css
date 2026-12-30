@@ -33,3 +33,42 @@ body {
 .reading-width {
   @apply mx-auto w-full max-w-[860px];
 }
+
+/* Statements: the blocks that the base reset flattens (paragraph spacing,
+ * list markers, headings, tables, code) get their shape back. */
+.tiptap-body .ProseMirror {
+  @apply outline-none;
+}
+.tiptap-body .ProseMirror > * + * {
+  @apply mt-2;
+}
+.tiptap-body ul {
+  @apply list-disc pl-6;
+}
+.tiptap-body ol {
+  @apply list-decimal pl-6;
+}
+.tiptap-body :is(h1, h2, h3, h4, h5, h6) {
+  @apply font-semibold;
+}
+.tiptap-body h1 {
+  @apply text-lg;
+}
+.tiptap-body blockquote {
+  @apply border-l-2 border-line pl-3 text-ink-soft;
+}
+.tiptap-body code {
+  @apply rounded bg-canvas px-1 font-mono text-[0.9em];
+}
+.tiptap-body pre {
+  @apply overflow-x-auto rounded bg-canvas p-2;
+}
+.tiptap-body table {
+  @apply w-full border-collapse text-sm;
+}
+.tiptap-body :is(th, td) {
+  @apply border border-line px-2 py-1 text-left align-top;
+}
+.tiptap-body th {
+  @apply bg-canvas font-semibold;
+}

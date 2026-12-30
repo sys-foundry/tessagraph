@@ -117,7 +117,7 @@ test.describe.serial("multi-project", () => {
   test("PENDING guard: warning, no silent loss", async ({ page }) => {
     await ensureReady(page);
     await expect(page.locator(".projectselect")).toHaveValue("acme-aeb");
-    const editor = page.locator(".tiptap-body .ProseMirror").first();
+    const editor = page.locator(".tiptap-body .ProseMirror[contenteditable=true]").first();
     await editor.waitFor({ state: "visible", timeout: 30_000 });
     await editor.click();
     await page.keyboard.type(" GARDE-PENDING");
