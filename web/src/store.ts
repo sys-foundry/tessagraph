@@ -687,9 +687,14 @@ function cacheBodies(items: ItemDto[]): ItemDto[] {
   return out;
 }
 
+/** Whether the statement of a row is missing, or older than the row. */
+export function staleBody(row: ItemDto): boolean {
+  return store.bodies[row.id] === undefined || (store.bodyRevs[row.id] ?? row.revision) < row.revision;
+}
+
 /** Whether a statement of the grid is missing, or older than its row. */
 export function staleBodies(): boolean {
-  return store.items.some((i) => store.bodies[i.id] === undefined || (store.bodyRevs[i.id] ?? i.revision) < i.revision);
+  return store.items.some(staleBody);
 }
 
 let bodiesRun = 0;

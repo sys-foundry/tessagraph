@@ -476,6 +476,13 @@ describe("grid", () => {
     expect(gridAfterEdit(edit)).toBe(false);
     await loadAllBodies();
     expect(gridRows().find((r) => r.id === "T1")?.statement).toBe("body T1");
+    // The row moves on, its statement not yet: what is shown is out of date.
+    Object.assign(db.items.get("T1")!, { body_md: "newer T1", revision: 2 });
+    await refreshDoc();
+    expect(gridAfterEdit(edit)).toBe(false);
+    expect(store.status).toContain("still loading");
+    await loadAllBodies();
+    expect(gridRows().find((r) => r.id === "T1")?.statement).toBe("newer T1");
     expect(gridAfterEdit(edit)).toBe(true);
   });
 

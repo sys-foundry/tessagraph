@@ -16,11 +16,32 @@ use std::path::Path;
 /// gets its name: a failed write leaves nothing at `path`.
 /// ANSSI: a strong key is useless if it is readable by every
 /// account on the machine — 0600 on Unix, unchanged behavior elsewhere.
+/// Where the file system has no hard links, this is an error: the ways around
+/// them can leave an empty or partial key under its final name.
 fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    use craft_atomic::{NewFilePermissions, WriteOptions};
-    WriteOptions::default()
-        .with_new_file_permissions(NewFilePermissions::Private)
-        .write_new(path, data)
+    use std::io::Write;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let staged = path.with_file_name(format!(".{name}.{}-{nanos}.tmp", std::process::id()));
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&staged)?;
+    let written = file
+        .write_all(data)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| fs::hard_link(&staged, path));
+    let _ = fs::remove_file(&staged);
+    written?;
+    // The name must survive a power cut as well as the content.
+    #[cfg(unix)]
+    if let Some(dir) = path.parent() {
+        fs::File::open(dir)?.sync_all()?;
+    }
+    Ok(())
 }
 
 const BLOCK: usize = 64;
@@ -119,7 +140,7 @@ fn ignore_key(dir: &Path) -> Result<()> {
         Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
     };
     // The key, and the file it is written to before it takes its name.
-    let missing: Vec<&str> = ["/signing.key", "/.signing.key.*.craft_tmp"]
+    let missing: Vec<&str> = ["/signing.key", "/.signing.key.*.tmp"]
         .into_iter()
         .filter(|rule| {
             !text
@@ -197,7 +218,7 @@ mod tests {
         assert_eq!(cle.len(), 32);
         let ignored = std::fs::read_to_string(key_path(&root).with_file_name(".gitignore")).unwrap();
         assert_eq!(
-            ignored, "/signing.key\n/.signing.key.*.craft_tmp\n",
+            ignored, "/signing.key\n/.signing.key.*.tmp\n",
             "the key stays out of version control"
         );
         assert!(

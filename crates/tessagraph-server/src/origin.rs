@@ -82,11 +82,15 @@ fn check(
         // name on the usual port, or on the port given with --allow-host, is
         // that of a proxy, whose origin is in the list, and its unprotected
         // twin is not the same site.
-        let proxied = |h: &str| !h.contains(':') || public_origin(h).is_ok_and(|o| allowed.contains(&o));
+        let proxied = |h: &str| public_origin(h).is_ok_and(|o| allowed.contains(&o));
         origin.split_once("://").is_some_and(|(scheme, authority)| {
             host.is_some_and(|h| {
                 h.eq_ignore_ascii_case(authority)
-                    && (own(h) || (scheme.eq_ignore_ascii_case("http") && !proxied(h)))
+                    && if scheme.eq_ignore_ascii_case("http") {
+                        (own(h) || h.contains(':')) && !proxied(h)
+                    } else {
+                        own(h)
+                    }
             })
         })
     };
@@ -195,6 +199,18 @@ mod tests {
         ] {
             let refused = check(&Method::Post, Some(host), Some(origin), &allowed);
             assert_eq!(refused.is_none(), accepted, "{host} {origin}");
+        }
+        // An address and the local machine follow the same rule.
+        for name in ["127.0.0.1", "localhost", "[::1]"] {
+            let allowed = vec![public_origin(&format!("https://{name}:8443")).unwrap()];
+            for (port, scheme, accepted) in
+                [(8443, "https", true), (8443, "http", false), (7801, "http", true)]
+            {
+                let host = format!("{name}:{port}");
+                let origin = format!("{scheme}://{host}");
+                let refused = check(&Method::Post, Some(&host), Some(&origin), &allowed);
+                assert_eq!(refused.is_none(), accepted, "{origin}");
+            }
         }
         let usual = vec![public_origin("alm.example.org").unwrap()];
         let twin = Some("http://alm.example.org:443");

@@ -1,7 +1,7 @@
 /** v0.1.9 — Grid View logic extracted from the store (tested in
  * Vitest without mounting): scope, filters, statement/UID, readonly
  * lock, afteredit (mirror + PENDING). */
-import { store, editField, pushAttr, docHolds, uidOf } from "./store";
+import { store, editField, pushAttr, docHolds, staleBody, uidOf } from "./store";
 import type { ItemDto } from "./api";
 
 /** v0.1.9 — Grid View row (logic extracted from the component so it can
@@ -48,7 +48,8 @@ function editCell(row: GridRow | undefined, prop: string, value: string): boolea
   if (!row || row.readonly) return false;
   if (prop === "rationale") return pushAttr(row.id, { rationale: value });
   if (prop === "statement") {
-    if (store.bodies[row.id] === undefined) {
+    const item = store.items.find((i) => i.id === row.id);
+    if (!item || staleBody(item)) {
       store.status = `The statement of ${row.id} is still loading`;
       return false;
     }
