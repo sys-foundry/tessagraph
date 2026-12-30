@@ -27,7 +27,8 @@ jobs:
       postgres:
         image: postgres:16
         env:
-          POSTGRES_PASSWORD: postgres
+          # Throwaway database on the runner: no password to store.
+          POSTGRES_HOST_AUTH_METHOD: trust
           POSTGRES_DB: tessagraph_test
         ports:
           - 5432:5432
@@ -38,7 +39,7 @@ jobs:
           --health-retries 10
 
     env:
-      TESSAGRAPH_PG_URL: postgres://postgres:postgres@localhost:5432/tessagraph_test
+      TESSAGRAPH_PG_URL: postgres://postgres@localhost:5432/tessagraph_test
 
     steps:
       - name: Checkout repository
