@@ -127,13 +127,15 @@ test.describe.serial("20k load", () => {
     }
     expect(bl?.status(), "POST /api/baselines (doc)").toBe(200);
     await sleep(2_000);
+    // The corpus outlives a run: the same title again would change nothing.
+    const stamp = Date.now();
     for (const id of ["DD-00001", "DD-00002"]) {
       const gr = await request.get(`/api/item/${id}`, { timeout: 60_000 }).catch(() => null);
       const obj = gr ? await gr.json().catch(() => null) : null;
       let done = false;
       for (let a = 0; a < 3 && !done; a++) {
         const pr = await request.patch(`/api/item/${id}`, {
-          data: JSON.stringify({ actor: "e2e", base_revision: obj?.revision ?? 1, title: `Design decision ${id} — REV-E2E` }),
+          data: JSON.stringify({ actor: "e2e", base_revision: obj?.revision ?? 1, title: `Design decision ${id} — REV-E2E ${stamp}` }),
           headers: { "Content-Type": "application/json" },
           timeout: 60_000,
         }).catch(() => null);

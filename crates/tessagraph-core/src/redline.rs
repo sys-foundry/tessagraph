@@ -152,34 +152,26 @@ pub(crate) fn snapshot_from_vcs(root: &Path, doc_id: &str, revision: &str) -> Re
     };
     let doc: Document = crate::yaml::from_str(&doc_yaml)
         .with_context(|| format!("document `{doc_id}` invalid at revision `{revision}`"))?;
-    // The routing rules in force at that revision, not today's.
+    // The routing rules in force at that revision, never today's: without a
+    // configuration of its own, the revision gets the default one.
     let config: Config = match backend.show(root, revision, &format!("{config_dir}/config.yaml")) {
         Some(text) => crate::yaml::from_str(&text)
             .with_context(|| format!("invalid configuration at revision `{revision}`"))?,
-        None => Project::load(root)
-            .map(|p| p.config)
-            .unwrap_or_else(|_| crate::config::default_config("", "")),
+        None => crate::config::default_config("", ""),
     };
 
     let mut all_items: BTreeMap<String, WorkItem> = BTreeMap::new();
-    for path in backend.list_dir(root, revision, "items").unwrap_or_default() {
-        if !path.ends_with(".md") {
-            continue;
-        }
-        let text = backend
-            .show(root, revision, &path)
-            .with_context(|| format!("unreadable item at revision `{revision}`: {path}"))?;
+    // The same files as the working tree would load.
+    let mut files = backend.list_dir(root, revision, "items").unwrap_or_default();
+    files.retain(|path| path.ends_with(".md"));
+    for (path, text) in backend.show_all(root, revision, &files)? {
         let item = WorkItem::parse(&text)
             .with_context(|| format!("invalid item at revision `{revision}`: {path}"))?;
         all_items.insert(item.id.clone(), item);
     }
-    for path in backend.list_dir(root, revision, "tables").unwrap_or_default() {
-        if !crate::tables::is_table(&path) {
-            continue;
-        }
-        let text = backend
-            .show(root, revision, &path)
-            .with_context(|| format!("unreadable table at revision `{revision}`: {path}"))?;
+    let mut files = backend.list_dir(root, revision, "tables").unwrap_or_default();
+    files.retain(|path| crate::tables::is_loaded(path));
+    for (path, text) in backend.show_all(root, revision, &files)? {
         for item in crate::tables::parse(&path, &text)
             .with_context(|| format!("invalid table at revision `{revision}`: {path}"))?
         {
@@ -195,7 +187,7 @@ pub(crate) fn snapshot_from_vcs(root: &Path, doc_id: &str, revision: &str) -> Re
 pub fn snapshot_for(root: &Path, p: &Project, doc_id: &str, raw_ref: &str) -> Result<(Snapshot, String)> {
     let raw = raw_ref.trim();
     if raw.eq_ignore_ascii_case("worktree") || raw == "@" {
-        return Ok((snapshot_worktree(root, doc_id)?, "arbre de travail".to_string()));
+        return Ok((snapshot_worktree(root, doc_id)?, "working tree".to_string()));
     }
     if let Ok(b) = baseline::load(p, raw) {
         let Some(vcs) = b.vcs else {

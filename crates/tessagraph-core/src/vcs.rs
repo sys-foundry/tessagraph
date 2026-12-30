@@ -9,8 +9,10 @@
 //! engine can change without touching the rest of the code. See ADR-006 for
 //! `jj-lib` decision (in-process engine instead of a CLI) stays open.
 
+use anyhow::Context;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 /// Version engine used by the repository.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,6 +119,80 @@ impl Backend {
         Some(String::from_utf8_lossy(&out.stdout).to_string())
     }
 
+    /// Contents of several files at a revision, in the given order. Git reads
+    /// them all in one process: thousands of `git show` take minutes.
+    pub fn show_all(
+        self,
+        root: &Path,
+        revision: &str,
+        paths: &[String],
+    ) -> anyhow::Result<Vec<(String, String)>> {
+        let missing = |path: &str| format!("cannot read `{path}` at revision `{revision}`");
+        if self != Backend::Git || paths.len() < 2 || is_option(revision) {
+            return paths
+                .iter()
+                .map(|path| {
+                    let text = self.show(root, revision, path).with_context(|| missing(path))?;
+                    Ok((path.clone(), text))
+                })
+                .collect();
+        }
+        // Asked by object: a path would make git read the whole folder again
+        // for each file.
+        let listing = Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["ls-tree", "-r", "-z", "--full-tree", revision])
+            .output()?;
+        let listing = String::from_utf8_lossy(&listing.stdout).into_owned();
+        // `<mode> <type> <oid>`, a tab, the path.
+        let objects: std::collections::HashMap<&str, &str> = listing
+            .split('\0')
+            .filter_map(|line| line.split_once('\t'))
+            .filter_map(|(meta, path)| Some((path, meta.rsplit(' ').next()?)))
+            .collect();
+        let mut names = String::new();
+        for path in paths {
+            names.push_str(objects.get(path.as_str()).with_context(|| missing(path))?);
+            names.push('\n');
+        }
+        let mut child = Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["cat-file", "--batch"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut stdin = child.stdin.take().context("git has no input")?;
+        let mut answers = BufReader::new(child.stdout.take().context("git has no output")?);
+        // Written from another thread: git answers while it still reads.
+        let writer = std::thread::spawn(move || stdin.write_all(names.as_bytes()));
+        let mut read = || -> anyhow::Result<Vec<(String, String)>> {
+            let mut out = Vec::with_capacity(paths.len());
+            for path in paths {
+                // `<oid> blob <size>`, the content, then a line break.
+                let mut header = String::new();
+                answers.read_line(&mut header)?;
+                let size = match header.split_whitespace().collect::<Vec<_>>().as_slice() {
+                    [_, "blob", size] => size.parse::<u64>().with_context(|| missing(path))?,
+                    _ => anyhow::bail!(missing(path)),
+                };
+                let mut content = Vec::new();
+                answers.by_ref().take(size).read_to_end(&mut content)?;
+                answers.read_exact(&mut [0u8; 1])?;
+                out.push((path.clone(), String::from_utf8_lossy(&content).into_owned()));
+            }
+            Ok(out)
+        };
+        let result = read();
+        // Git stops on a closed output if the reading ended early.
+        drop(answers);
+        let _ = writer.join();
+        child.wait()?;
+        result
+    }
+
     /// Relative paths of a folder's files at a revision, sorted.
     pub fn list_dir(self, root: &Path, revision: &str, dir: &str) -> Option<Vec<String>> {
         if is_option(revision) {
@@ -151,8 +227,13 @@ impl Backend {
         if !out.status.success() {
             return None;
         }
+        // A name may hold a line break: git's NUL is the only separator then.
+        let separator = match self {
+            Backend::Git => '\0',
+            Backend::Jj => '\n',
+        };
         let mut paths: Vec<String> = String::from_utf8_lossy(&out.stdout)
-            .split(['\0', '\n'])
+            .split(separator)
             .filter(|l| !l.trim().is_empty())
             .map(str::to_string)
             .collect();
@@ -274,6 +355,22 @@ mod tests {
             Backend::Git.list_dir(&root, &rev2, "items"),
             Some(vec!["items/a.md".to_string(), "items/b.md".to_string()])
         );
+        // all at once: same contents, line breaks and accents included
+        std::fs::write(root.join("items/é\nx.md"), "two\nlines").unwrap();
+        std::fs::write(root.join("items/c.md"), "").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-q", "-m", "third"]);
+        let listed = Backend::Git.list_dir(&root, "HEAD", "items").unwrap();
+        assert_eq!(listed.len(), 4, "{listed:?}");
+        let all = Backend::Git.show_all(&root, "HEAD", &listed).unwrap();
+        assert_eq!(all[3], ("items/é\nx.md".to_string(), "two\nlines".to_string()));
+        let plain = &listed[..3];
+        let batch = Backend::Git.show_all(&root, "HEAD", plain).unwrap();
+        assert_eq!(batch, all[..3]);
+        assert_eq!(batch[1].1, "autre\n");
+        let missing = ["items/a.md".to_string(), "items/none.md".to_string()];
+        let error = Backend::Git.show_all(&root, "HEAD", &missing).unwrap_err();
+        assert!(error.to_string().contains("items/none.md"), "{error}");
         // unknown revision: None
         assert_eq!(Backend::Git.list_dir(&root, "0123456789abcdef", "items"), None);
         // dirty tree after an uncommitted change
