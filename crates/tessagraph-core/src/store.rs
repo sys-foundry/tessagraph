@@ -798,6 +798,7 @@ mod atomic_write_tests {
         std::fs::create_dir_all(&dir).unwrap();
         for (name, place) in [
             ("a.md", place_new as fn(&Path, &Path) -> std::io::Result<()>),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             ("b.md", rename_new),
         ] {
             let path = dir.join(name);
@@ -806,7 +807,11 @@ mod atomic_write_tests {
             assert_eq!(again.kind(), std::io::ErrorKind::AlreadyExists);
             assert_eq!(std::fs::read(&path).unwrap(), b"first");
         }
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "no temporary file");
+        let left = std::fs::read_dir(&dir).unwrap().flatten();
+        assert!(
+            left.map(|e| e.file_name()).all(|n| n == "a.md" || n == "b.md"),
+            "no temporary file"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 

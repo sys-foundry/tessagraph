@@ -30,6 +30,8 @@ export interface SplitState {
 export interface PendingLink {
   id: string;
   links: LinkDto[];
+  /** The list of the server that `links` was made from. */
+  seen: LinkDto[];
   baseRevision: number;
   refused?: string;
 }
@@ -307,13 +309,28 @@ export function pushAttr(id: string, patch: Record<string, string>): boolean {
   return true;
 }
 
+const sameLink = (a: LinkDto, b: LinkDto): boolean => a.rel === b.rel && a.to === b.to;
+const without = (from: LinkDto[], links: LinkDto[]): LinkDto[] =>
+  from.filter((l) => !links.some((other) => sameLink(l, other)));
+
+/** The waiting links over what the server now holds: what was added and what
+ * was removed here, and the links that someone else changed meanwhile. */
+function rebased(p: PendingLink, fresh: ItemDto): PendingLink {
+  if (p === inFlight?.links || fresh.revision < p.baseRevision) return p;
+  const held = fresh.links ?? [];
+  const kept = without(held, without(p.seen, p.links));
+  const added = without(without(p.links, p.seen), kept);
+  return { ...p, links: [...kept, ...added], seen: held, baseRevision: fresh.revision };
+}
+
 function queueLinks(item: ItemDto, links: LinkDto[]): void {
-  remember(item.id, "links", item.links ?? []);
   const existing = store.pendingLinks.find((p) => p.id === item.id);
+  const seen = existing?.seen ?? item.links ?? [];
+  remember(item.id, "links", item.links ?? []);
   applyLocalLink(item.id, links);
   store.pendingLinks = [
     ...store.pendingLinks.filter((p) => p.id !== item.id),
-    { id: item.id, links, baseRevision: baseOf(existing, item.revision) },
+    { id: item.id, links, seen, baseRevision: baseOf(existing, item.revision) },
   ];
 }
 
@@ -426,6 +443,10 @@ function applyPending(fresh: Map<string, ItemDto>, bodiesOnly = false): void {
     put(e.id, e.field, String(item?.[e.field] ?? ""));
     applyLocal(e.id, e.field, e.value);
   }
+  store.pendingLinks = store.pendingLinks.map(toRaw).map((p) => {
+    const item = bodiesOnly ? undefined : fresh.get(p.id);
+    return item ? rebased(p, item) : p;
+  });
   for (const p of store.pendingLinks) {
     put(p.id, "links", fresh.get(p.id)?.links ?? []);
     applyLocalLink(p.id, p.links);
@@ -509,7 +530,9 @@ function settle(batch: Batch, revision: number | null, conflicts: PatchConflictD
     if (!sent || p.id !== id) return [p];
     onServer("links", sent.links);
     if (!accepted("links")) return [p === sent ? { ...p, refused: refused.get("links") ?? "refused" } : p];
-    return p === sent ? [] : [{ ...p, baseRevision: revision ?? p.baseRevision }];
+    if (p === sent) return [];
+    // Unless a later state of the server was read meanwhile.
+    return [revision !== null && revision > p.baseRevision ? { ...p, seen: sent.links, baseRevision: revision } : p];
   });
 
   setAttrEdits(

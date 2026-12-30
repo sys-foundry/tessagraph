@@ -91,6 +91,38 @@ fn patch_links_persiste_et_reflete_dans_l_impact() {
 }
 
 #[test]
+fn a_stale_list_of_links_is_a_conflict_and_drops_nothing() {
+    let root = corpus();
+    let app = app_for(&root);
+    let save = |base: u32, to: &[&str]| {
+        let links: Vec<Value> = to
+            .iter()
+            .map(|t| json!({"rel": "verified_by", "to": t}))
+            .collect();
+        patch_item(
+            &app,
+            "TST-0001",
+            &json!({"actor": "test", "base_revision": base, "links": links}),
+        )
+    };
+    save(1, &["TST-0010"]).unwrap();
+    // Someone else still sees revision 1, without that link.
+    let refused = save(1, &["TST-0011"]).unwrap_err();
+    let conflict = refused.downcast_ref::<crate::Conflict>().expect("a conflict");
+    let field = &conflict.current_state["conflicts"][0];
+    assert_eq!(field["field"], "links");
+    assert_eq!(field["changed_at_revision"], 2);
+    assert_eq!(field["current"][0]["to"], "TST-0010");
+    // The same list again is no disagreement.
+    save(1, &["TST-0010"]).unwrap();
+    // A removal counts as a change too.
+    save(2, &[]).unwrap();
+    assert!(save(2, &["TST-0010", "TST-0011"]).is_err());
+    save(3, &["TST-0011"]).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn linkrels_sert_le_vocabulaire_du_schema() {
     let root = corpus();
     let app = app_for(&root);

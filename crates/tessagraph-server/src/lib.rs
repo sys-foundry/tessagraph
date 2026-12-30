@@ -2132,10 +2132,19 @@ fn patch_item(app: &App, id: &str, patch: &Value) -> Result<String> {
     let mut item = before.clone();
 
     let moved_since = |field: &str| -> Option<u32> {
-        match base {
-            Some(b) => field_revs.get(field).copied().filter(|r| *r > b),
-            None => None,
-        }
+        let base = base?;
+        let last = if field == "links" {
+            // The history has one key per link, `link:{rel}->{to}`, while a
+            // patch replaces the whole list.
+            field_revs
+                .iter()
+                .filter(|(key, _)| key.starts_with("link:"))
+                .map(|(_, revision)| *revision)
+                .max()
+        } else {
+            field_revs.get(field).copied()
+        };
+        last.filter(|revision| *revision > base)
     };
 
     for (field, value) in &candidates {

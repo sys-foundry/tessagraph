@@ -18,6 +18,7 @@ import {
   pushLinks,
   pushSectionRename,
   refreshDoc,
+  removeLink,
   saveDoctree,
   saveNow,
   staleBodies,
@@ -257,6 +258,23 @@ describe("saving", () => {
       expect(urls.length).toBeGreaterThan(1);
       expect(urls.every((u) => u.startsWith("/api/p/p1/"))).toBe(true);
     }
+  });
+
+  it("links changed by two people are all kept", async () => {
+    const link = (to: string): { rel: string; to: string } => ({ rel: "relates_to", to });
+    Object.assign(db.items.get("A1") ?? {}, { links: [link("OLD"), link("KEPT")] });
+    await openDoc("SRS");
+    removeLink("A1", "relates_to", "OLD");
+    pushLinks("A1", "relates_to", "A2");
+    // Someone else adds a link meanwhile.
+    patch("", "A1", { base_revision: 1, links: [link("OLD"), link("KEPT"), link("T1")] });
+    expect(await saveNow()).toBe(false);
+    expect(store.status).toContain("A1 links: changed by someone else in revision 2");
+    const both = [link("KEPT"), link("T1"), link("A2")];
+    expect(card("A1")?.links).toEqual(both);
+    pushLinks("A1", "relates_to", "A3");
+    expect(await saveNow()).toBe(true);
+    expect(db.items.get("A1")?.links).toEqual([...both, link("A3")]);
   });
 
   it("keeps the refused fields of a save accepted in part, with the reason", async () => {
