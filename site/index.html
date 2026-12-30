@@ -103,16 +103,16 @@
 
 <section class="band" id="scale">
   <div class="head">
-    <h2>Measured with a million items</h2>
+    <h2>Measured with 100,000 items</h2>
     <p>The files are the reference. A search index is built from them and can be rebuilt at any time.</p>
   </div>
   <ul class="nums">
-    <li><b>53 s</b><span>to index 1,000,000 files the first time</span></li>
-    <li><b>4 s</b><span>to check them again when nothing changed</span></li>
-    <li><b>0.4 ms</b><span>to find one item by its identifier</span></li>
-    <li><b>0.9 ms</b><span>for a text search, first 100 results</span></li>
+    <li><b>5.9 s</b><span>to index all the files the first time</span></li>
+    <li><b>0.4 s</b><span>to check them again when nothing changed</span></li>
+    <li><b>1.1 ms</b><span>to list 100 items with a given status</span></li>
+    <li><b>4.7 s</b><span>to run the consistency rules in the index</span></li>
   </ul>
-  <p class="note">Generated data, measured on 30 December 2026 with 4 virtual CPUs and 15 GB of memory. Reproduce it with <code>tessagraph bench</code>. First indexing depends on the machine: the <a href="https://github.com/sys-foundry/tessagraph/blob/main/docs/benchmark.md">published benchmark</a> took 238 s with 2 virtual CPUs and 4 GB.</p>
+  <p class="note">Generated data, version 0.1.0, with 4 virtual CPUs and 15 GB of memory. This is the practical limit today: a million items can be indexed, in about a minute, but the rules and the coverage do not scale that far yet. See the <a href="https://github.com/sys-foundry/tessagraph/blob/main/docs/benchmark.md">full benchmark</a>.</p>
 </section>
 
 <section class="band alt">
@@ -149,14 +149,14 @@
     </div>
     <div>
       <h3>Create a project with a requirement and its test</h3>
-<pre tabindex="0"><span>mkdir my-project &amp;&amp; cd my-project &amp;&amp; git init</span><span>tessagraph init "My project" --key DEMO</span><span>tessagraph new requirement "Stop within 40 m" --doc SRS</span><span>tessagraph new testcase "Braking distance on dry road" --doc STP</span><span>tessagraph link REQ-0001 verified_by TC-0001</span></pre>
+<pre tabindex="0"><span>tessagraph --root my-project init "My project" --key DEMO</span><span>cd my-project &amp;&amp; git init</span><span>tessagraph new requirement "Stop within 40 m" --doc SRS -a priority=must -a verification=test</span><span>tessagraph new testcase "Braking distance on a dry track" --doc STP -a method=track</span><span>tessagraph link REQ-0001 verified_by TC-0001</span></pre>
     </div>
     <div>
       <h3>Open it in the browser</h3>
 <pre tabindex="0"><span>tessagraph serve</span></pre>
     </div>
   </div>
-  <p>Then go to <code>http://localhost:7801</code>. The <a href="https://github.com/sys-foundry/tessagraph/blob/main/docs/user-manual.md">user manual</a> covers the rest, including building from source.</p>
+  <p>Then go to <code>http://localhost:7801</code>. The <a href="https://github.com/sys-foundry/tessagraph/blob/main/docs/getting-started.md">ten-minute guide</a> continues to a baseline and a printed specification. The <a href="https://github.com/sys-foundry/tessagraph/blob/main/docs/user-manual.md">user manual</a> covers the rest.</p>
 </section>
 </main>
 
