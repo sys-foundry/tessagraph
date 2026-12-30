@@ -456,3 +456,47 @@ fn reindex_path_rafraichit_un_fichier() {
 fn config_only_erreur_sur_racine_absente() {
     assert!(config_only(std::path::Path::new("/nonexistent-tessagraph-pg")).is_err());
 }
+
+#[test]
+fn tables_filters_and_invalid_files() {
+    let Some((mut s, _g)) = fresh() else { return };
+    let root = std::env::temp_dir().join(format!("tessagraph-pg-tables-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("items")).unwrap();
+    std::fs::create_dir_all(root.join("tables")).unwrap();
+    let file = root.join("items/REQ-0001.md");
+    std::fs::write(&file, item_md("REQ-0001", "requirement", "A", "draft", "")).unwrap();
+    std::fs::write(
+        root.join("tables/t.csv"),
+        "id,kind,title\nREQ-0002,requirement,B\nTC-0001,testcase,C\n",
+    )
+    .unwrap();
+    assert_eq!(s.sync(&root).unwrap().parsed, 3);
+    let warm = s.sync(&root).unwrap();
+    assert_eq!((warm.parsed, warm.unchanged, warm.deleted), (0, 3, 0));
+
+    let ids = |s: &PgStore, q: tessagraph_index::Query| -> Vec<String> {
+        s.query(&q).unwrap().into_iter().map(|r| r.id).collect()
+    };
+    let by_id = tessagraph_index::Query {
+        id: Some("REQ-0002".into()),
+        ..Default::default()
+    };
+    assert_eq!(ids(&s, by_id), ["REQ-0002"]);
+    let by_doc = tessagraph_index::Query {
+        doc: Some("srs".into()),
+        doc_kinds: vec!["requirement".into()],
+        ..Default::default()
+    };
+    assert_eq!(ids(&s, by_doc), ["REQ-0001", "REQ-0002"]);
+
+    // An invalid table changes nothing, an invalid file leaves the index.
+    std::fs::write(root.join("tables/bad.csv"), "id,kind,title\n,requirement,x\n").unwrap();
+    assert!(s.sync(&root).is_err());
+    assert_eq!(s.count().unwrap(), 3);
+    std::fs::remove_dir_all(root.join("tables")).unwrap();
+    std::fs::write(&file, "broken").unwrap();
+    assert_eq!(s.sync(&root).unwrap().deleted, 3);
+    assert_eq!(s.count().unwrap(), 0);
+    std::fs::remove_dir_all(&root).unwrap();
+}

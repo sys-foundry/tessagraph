@@ -11,6 +11,7 @@ name = "tessagraph"
 path = "src/main.rs"
 
 [dependencies]
+unicode-normalization = "0.1.26"
 craft-jsonrpc = { git = "https://github.com/storytold/craft-libs", rev = "8625c2b5c9f94f10e4b44aaaf2b3e37fcb473e30", version = "0.1.0" }
 tessagraph-core = { path = "../tessagraph-core", version = "0.1.0" }
 tessagraph-index = { path = "../tessagraph-index", version = "0.1.0" }

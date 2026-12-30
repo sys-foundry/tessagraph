@@ -4,7 +4,7 @@
 //! the server tools will follow behind the same contract.
 use std::io::{BufRead, Write};
 
-use craft_jsonrpc::{error_response, parse_error_response, read_line, RpcError};
+use craft_jsonrpc::{error_response, parse_error_response, read_line, skip_line, LineError, RpcError};
 use serde_json::Value;
 
 /// Size guard: a JSON-RPC line larger than 1 MiB is rejected.
@@ -19,19 +19,6 @@ pub fn refuse_without_roots(
         (Some(r), Some(w)) if !r.is_empty() && !w.is_empty() => Ok((r.into(), w.into())),
         _ => Err("mcp requires --automation-read-root and --automation-write-root".into()),
     }
-}
-
-/// Extracts --flag value / --flag=value from the argument list.
-pub fn flag(args: &[String], name: &str) -> Option<String> {
-    for (i, a) in args.iter().enumerate() {
-        if a == name {
-            return args.get(i + 1).cloned();
-        }
-        if let Some(v) = a.strip_prefix(&format!("{name}=")) {
-            return Some(v.to_string());
-        }
-    }
-    None
 }
 
 /// One line -> one response (None: nothing to write, notification or noise).
@@ -61,7 +48,12 @@ pub fn run(mut input: impl BufRead, mut output: impl Write) -> std::io::Result<(
                     writeln!(output, "{resp}")?;
                 }
             }
-            Err(_) => writeln!(output, "{}", parse_error_response())?,
+            Err(LineError::TooLong) => {
+                writeln!(output, "{}", parse_error_response())?;
+                // The rest of the refused line is not another message.
+                skip_line(&mut input)?;
+            }
+            Err(LineError::Io(error)) => return Err(error),
         }
     }
 }
@@ -98,22 +90,29 @@ mod mcp_skeleton_tests {
     }
 
     #[test]
-    fn flags_read_in_both_syntaxes() {
-        let args: Vec<String> = ["--automation-read-root", "/r", "--automation-write-root=/w"]
-            .iter()
-            .map(|s| s.to_string())
+    fn oversized_line_gets_parse_error() {
+        let mut input = vec![b'a'; MAX_LINE.saturating_add(1)];
+        input.extend_from_slice(b"{\"id\":7,\"method\":\"x\"}\n{\"id\":8,\"method\":\"x\"}\n");
+        let mut out: Vec<u8> = Vec::new();
+        run(BufReader::new(&input[..]), &mut out).unwrap();
+        let answers: Vec<Value> = String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
             .collect();
-        assert_eq!(flag(&args, "--automation-read-root").as_deref(), Some("/r"));
-        assert_eq!(flag(&args, "--automation-write-root").as_deref(), Some("/w"));
-        assert_eq!(flag(&args, "--absent"), None);
+        assert_eq!(answers.len(), 2, "one refusal, one answer: {answers:?}");
+        assert_eq!(answers[0]["error"]["code"], -32700);
+        assert_eq!(answers[1]["id"], 8);
     }
 
     #[test]
-    fn oversized_line_gets_parse_error() {
-        let big = vec![b'a'; MAX_LINE.saturating_add(1)];
-        let mut out: Vec<u8> = Vec::new();
-        run(BufReader::new(&big[..]), &mut out).unwrap();
-        let s = String::from_utf8_lossy(&out);
-        assert!(s.contains("-32700"), "expected -32700, got: {s}");
+    fn a_failing_input_ends_the_session() {
+        struct Broken;
+        impl std::io::Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("unplugged"))
+            }
+        }
+        assert!(run(BufReader::new(Broken), Vec::new()).is_err());
     }
 }

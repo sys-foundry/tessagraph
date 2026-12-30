@@ -39,48 +39,19 @@ use std::sync::Arc;
 use tiny_http::{Method, Request, Response, Server};
 
 use tessagraph_core::model::{Kind, Link, Status, WorkItem};
-use tessagraph_core::store::Project;
+use tessagraph_core::store::{write_atomic, Project};
 
 // SPIKE-17: timestamped instrumentation (ms since server start).
 static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 fn el() -> u128 {
     START.get().map(|t| t.elapsed().as_millis()).unwrap_or(0)
 }
-fn load_project(app: &App) -> Result<Project> {
-    let t0 = std::time::Instant::now();
-    let _g = app.load_lock.lock().unwrap_or_else(|e| e.into_inner());
-    let t_lock = t0.elapsed().as_millis();
-    let project = Project::load(&app.root)?;
-    eprintln!(
-        "[load] +{}ms lock_wait={}ms load={}ms",
-        el(),
-        t_lock,
-        t0.elapsed().as_millis()
-    );
-    Ok(project)
-}
-
-/// v0.1.16 — read-only project cache: `Project::load` re-parses
-/// the ENTIRE tree (~360 ms for 20,000 items) and was paid by
-/// every request (bootstrap, doc, redline, exports…). The read
-/// routes share this Arc; any write invalidates it (see
-/// `invalidate_project`, called by `serve_registry` after POST/PATCH/PUT).
-pub fn cached_project(app: &App) -> Result<std::sync::Arc<Project>> {
-    let mut c = app.project_cache.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(p) = c.as_ref() {
-        return Ok(p.clone());
-    }
-    let project = std::sync::Arc::new(load_project(app)?);
-    *c = Some(project.clone());
-    Ok(project)
-}
-
-/// v0.1.16 — invalidates the project cache after a disk write
-/// (item created/modified, import, baseline, schema…).
-pub fn invalidate_project(app: &App) {
-    *app.project_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
-}
 use tessagraph_index::{Index, Query};
+
+mod origin;
+mod state;
+pub use state::{cached_project, invalidate_project, App};
+use state::{load_project, refresh_app_states};
 
 // SPIKE-49: Tantivy full-text search (Lucene-like syntax).
 pub mod search;
@@ -121,6 +92,8 @@ mod security_tests;
 mod table_409_tests;
 
 // v0.1.1 — proofs of the Excel import (`POST /api/import/xlsx`).
+#[cfg(test)]
+mod consistency_tests;
 #[cfg(test)]
 mod import_xlsx_tests;
 #[cfg(test)]
@@ -188,6 +161,14 @@ pub struct Hub {
 /// How many events are kept for replay after a dropped connection.
 const REPLAY_CAP: usize = 2_000;
 
+/// Events after `last`, as frames of the stream.
+fn framed_since(log: &std::collections::VecDeque<(u64, String)>, last: u64) -> Vec<String> {
+    log.iter()
+        .filter(|(seq, _)| *seq > last)
+        .map(|(seq, ev)| format!("id: {seq}\ndata: {ev}\n\n"))
+        .collect()
+}
+
 impl Hub {
     /// Subscribe, replaying every event the client missed since `last`.
     pub fn subscribe_at(
@@ -195,7 +176,11 @@ impl Hub {
         actor: String,
         last: Option<u64>,
     ) -> (u64, std::sync::mpsc::Receiver<String>, Vec<String>) {
-        let replay = last.map(|l| self.since(l)).unwrap_or_default();
+        // The log stays locked until the client is registered, as `publish` does
+        // until its event is sent: an event is replayed or live, never missed.
+        // Everywhere, `log` is taken before `clients`.
+        let log = self.log.lock().unwrap_or_else(|e| e.into_inner());
+        let replay = last.map(|l| framed_since(&log, l)).unwrap_or_default();
         let (tx, rx) = std::sync::mpsc::channel();
         let id = self.next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.clients
@@ -220,23 +205,18 @@ impl Hub {
 
     /// Every framed event after `last`, oldest first.
     pub fn since(&self, last: u64) -> Vec<String> {
-        let log = self.log.lock().unwrap_or_else(|e| e.into_inner());
-        log.iter()
-            .filter(|(seq, _)| *seq > last)
-            .map(|(seq, ev)| format!("id: {seq}\ndata: {ev}\n\n"))
-            .collect()
+        framed_since(&self.log.lock().unwrap_or_else(|e| e.into_inner()), last)
     }
 
     /// Record an event with a monotonic id, then fan it out.
     pub fn publish(&self, event: String) {
+        let mut log = self.log.lock().unwrap_or_else(|e| e.into_inner());
         let seq = self.seq.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-        {
-            let mut log = self.log.lock().unwrap_or_else(|e| e.into_inner());
-            log.push_back((seq, event.clone()));
-            while log.len() > REPLAY_CAP {
-                log.pop_front();
-            }
+        log.push_back((seq, event.clone()));
+        while log.len() > REPLAY_CAP {
+            log.pop_front();
         }
+        // Sent under the same lock: clients receive the events in their order.
         self.broadcast(format!("id: {seq}\ndata: {event}\n\n"));
     }
 
@@ -289,25 +269,6 @@ mod tests_tables;
 #[cfg(test)]
 mod multiproject_tests;
 
-pub struct App {
-    pub root: PathBuf,
-    pub index: std::sync::Mutex<Index>,
-    pub load_lock: std::sync::Mutex<()>,
-    pub hub: Hub,
-    /// Live metamodel: types, attributes, link vocabulary and export branding.
-    pub schema: std::sync::Mutex<tessagraph_core::schema::Schema>,
-    /// Shared traceability state (petgraph) — built at startup, updated
-    /// node by node on each write (never rebuilt per request).
-    pub trace: std::sync::Mutex<trace::TraceState>,
-    /// Shared search state (Tantivy in RAM) — built at startup, updated
-    /// on each write.
-    pub search: std::sync::Mutex<search::SearchState>,
-    /// v0.1.16 — read-only cache of the project (`Project::load` re-parses
-    /// the whole tree: ~360 ms for 20,000 items, paid by
-    /// every request before this cache). Invalidated after any write.
-    pub project_cache: std::sync::Mutex<Option<std::sync::Arc<Project>>>,
-}
-
 const ACTOR_DEFAULT: &str = "you";
 
 /// v0.1.11 — building a project's state (one instance per project).
@@ -325,18 +286,7 @@ pub fn load_app(root: PathBuf) -> Result<Arc<App>> {
         stats.elapsed_ms
     );
 
-    let trace_state = trace::TraceState::from_project(&project);
-    let search_state = search::SearchState::from_project(&project)?;
-    Ok(Arc::new(App {
-        root: project.root.clone(),
-        index: std::sync::Mutex::new(index),
-        load_lock: std::sync::Mutex::new(()),
-        hub: Hub::default(),
-        schema: std::sync::Mutex::new(project.schema.clone()),
-        trace: std::sync::Mutex::new(trace_state),
-        search: std::sync::Mutex::new(search_state),
-        project_cache: std::sync::Mutex::new(None),
-    }))
+    Ok(Arc::new(App::new(index, project)?))
 }
 
 /// A registry entry: the project state + its display name.
@@ -353,6 +303,8 @@ pub struct Registry {
     pub dir: Option<PathBuf>,
     pub default_id: String,
     pub projects: std::sync::RwLock<std::collections::HashMap<String, ProjectEntry>>,
+    /// Host names accepted on top of `localhost` and plain addresses.
+    pub allowed_hosts: Vec<String>,
 }
 
 /// Project slug: `[a-z0-9][a-z0-9-]{0,63}` — rejects `..`, `/`, `%`, etc.
@@ -464,19 +416,6 @@ fn trash_dir(app: &App) -> std::path::PathBuf {
     app.root.join("trash")
 }
 
-/// Reload the shared states (graph, search, index, schema) from
-/// disk — after a file move (trash/restore).
-fn refresh_app_states(app: &App) -> Result<()> {
-    let project = tessagraph_core::store::Project::load(&app.root)?;
-    *app.trace.lock().unwrap_or_else(|e| e.into_inner()) = crate::trace::TraceState::from_project(&project);
-    *app.search.lock().unwrap_or_else(|e| e.into_inner()) =
-        crate::search::SearchState::from_project(&project)?;
-    *app.index.lock().unwrap_or_else(|e| e.into_inner()) = tessagraph_index::Index::open_memory(&app.root)?;
-    *app.schema.lock().unwrap_or_else(|e| e.into_inner()) = project.schema.clone();
-    *app.project_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    Ok(())
-}
-
 /// Safe identifier: refuses `..`, `/`, `\`, `%` and empties (anti-traversal).
 fn trash_safe_id(id: &str) -> bool {
     !id.is_empty()
@@ -495,14 +434,26 @@ fn trash_safe_id(id: &str) -> bool {
 fn trash_source_path(app: &App, kind: &str, id: &str) -> Result<std::path::PathBuf> {
     let root = &app.root;
     Ok(match kind {
-        "item" => root.join("items").join(format!("{id}.md")),
-        "doc" => tessagraph_core::store::config_dir(root)
-            .join("docs")
-            .join(format!("{id}.md")),
+        // The file the item was read from, or its place in the layout.
+        "item" => cached_project(app)?.item_path(id),
+        "doc" => tessagraph_core::docspec::DocSpec::path(root, id),
         "collection" => root.join("collections").join(format!("{id}.yaml")),
         "table" => root.join("tables").join(format!("{id}.csv")),
         other => anyhow::bail!("unknown item kind: {other}"),
     })
+}
+
+/// Extension of the file that stands for an entry of the trash.
+fn trash_extension(kind: &str) -> &'static str {
+    match kind {
+        "item" => "md",
+        "table" => "csv",
+        _ => "yaml",
+    }
+}
+
+fn trash_file_name(kind: &str, id: &str) -> String {
+    format!("{id}.{}", trash_extension(kind))
 }
 
 /// Trash an item: `trash/<kind>/…` keeps the original file
@@ -511,13 +462,17 @@ fn trash_move(app: &App, kind: &str, id: &str) -> Result<serde_json::Value> {
     if !trash_safe_id(id) {
         return Err(anyhow::anyhow!("invalid identifier: {id}"));
     }
+    refresh_app_states(app)?;
+    if kind == "item" && cached_project(app)?.items.get(id).is_some_and(|i| i.table) {
+        return Err(TableLocked { item: id.to_string() }.into());
+    }
     let src = trash_source_path(app, kind, id)?;
     if !src.exists() {
         return Err(anyhow::anyhow!("{kind} {id} not found"));
     }
     let dst_dir = trash_dir(app).join(kind);
     std::fs::create_dir_all(&dst_dir)?;
-    let dst = dst_dir.join(src.file_name().unwrap_or_default());
+    let dst = dst_dir.join(trash_file_name(kind, id));
     if dst.exists() {
         return Err(anyhow::anyhow!("trash: {kind} {id} already in it"));
     }
@@ -548,6 +503,10 @@ fn trash_list(app: &App) -> Result<serde_json::Value> {
         };
         for e in entries.flatten() {
             let p = e.path();
+            // `signals.meta.yaml` follows `signals.csv`: it is no entry of its own.
+            if p.extension().and_then(|x| x.to_str()) != Some(trash_extension(&kind)) {
+                continue;
+            }
             let Some(fid) = p.file_stem().and_then(|x| x.to_str()) else {
                 continue;
             };
@@ -598,19 +557,13 @@ fn trash_restore(app: &App, kind: &str, id: &str) -> Result<serde_json::Value> {
         return Err(anyhow::anyhow!("invalid identifier: {id}"));
     }
     let dir = trash_dir(app).join(kind);
-    let file_name = if kind == "collection" {
-        format!("{id}.yaml")
-    } else if kind == "table" {
-        format!("{id}.csv")
-    } else {
-        format!("{id}.md")
-    };
-    let src = dir.join(&file_name);
+    let src = dir.join(trash_file_name(kind, id));
     if !src.exists() {
         return Err(anyhow::anyhow!("{kind} {id} is not in the trash"));
     }
+    refresh_app_states(app)?;
     let dst = trash_source_path(app, kind, id)?;
-    if dst.exists() {
+    if dst.exists() || (kind == "item" && cached_project(app)?.items.contains_key(id)) {
         return Err(anyhow::anyhow!(
             "item {id} already exists — identifiers are not reusable"
         ));
@@ -626,7 +579,12 @@ fn trash_restore(app: &App, kind: &str, id: &str) -> Result<serde_json::Value> {
             }
         }
     }
-    refresh_app_states(app)?;
+    if let Err(e) = refresh_app_states(app) {
+        // The entry clashes with the current project: back to the trash.
+        std::fs::rename(&dst, &src)?;
+        refresh_app_states(app)?;
+        return Err(e.context(format!("{kind} {id} cannot be restored")));
+    }
     Ok(json!({ "kind": kind, "id": id, "restored": true }))
 }
 
@@ -859,6 +817,12 @@ pub fn serve_registry(server: Server, reg: Arc<Registry>) -> Result<()> {
         eprintln!("[acc] +{}ms spawn {}", el(), u);
         std::thread::spawn(move || {
             eprintln!("[thd] +{}ms start {}", el(), u);
+            if let Some(reason) = origin::refusal(&request, &reg.allowed_hosts) {
+                if let Err(err) = respond_error(request, 403, reason) {
+                    eprintln!("request failed: {err:#}");
+                }
+                return;
+            }
             let path_only = u.split('?').next().unwrap_or("/").to_string();
             if path_only == "/api/projects" {
                 if let Err(err) = projects_route(&reg, request) {
@@ -866,16 +830,10 @@ pub fn serve_registry(server: Server, reg: Arc<Registry>) -> Result<()> {
                 }
                 return;
             }
-            // v0.1.16 — any write (POST/PATCH/PUT/DELETE) invalidates the
-            // project cache: the next read re-parses the tree.
-            let wrote = *request.method() != Method::Get && *request.method() != Method::Head;
             match resolve_request(&reg, &u) {
                 Ok((app, rewritten)) => {
                     if let Err(err) = handle(&app, request, Some(rewritten)) {
                         eprintln!("request failed: {err:#}");
-                    }
-                    if wrote {
-                        invalidate_project(&app);
                     }
                 }
                 Err((code, msg)) => {
@@ -889,9 +847,19 @@ pub fn serve_registry(server: Server, reg: Arc<Registry>) -> Result<()> {
     Ok(())
 }
 
+/// Where the server listens, and the host names it answers to on top of
+/// `localhost` and plain addresses.
+#[derive(Debug, Clone)]
+pub struct Listen {
+    pub host: std::net::IpAddr,
+    pub port: u16,
+    pub allowed_hosts: Vec<String>,
+}
+
 /// The API has no authentication: listening beyond the local machine is an
 /// explicit choice of the operator (`--host`), and it is announced.
-fn listen_addr(host: std::net::IpAddr, port: u16) -> std::net::SocketAddr {
+fn listen_addr(listen: &Listen) -> std::net::SocketAddr {
+    let Listen { host, port, .. } = *listen;
     if !host.is_loopback() {
         eprintln!(
             "warning: listening on {host} — the API has no authentication, \
@@ -902,7 +870,7 @@ fn listen_addr(host: std::net::IpAddr, port: u16) -> std::net::SocketAddr {
 }
 
 /// Single-project mode (backward-compatible `--root`): one default project.
-pub fn serve(root: PathBuf, host: std::net::IpAddr, port: u16) -> Result<()> {
+pub fn serve(root: PathBuf, listen: Listen) -> Result<()> {
     let id = root
         .file_name()
         .and_then(|n| n.to_str())
@@ -912,9 +880,12 @@ pub fn serve(root: PathBuf, host: std::net::IpAddr, port: u16) -> Result<()> {
     let name = project_display_name(&app.root);
     let mut map = std::collections::HashMap::new();
     map.insert(id.clone(), ProjectEntry { app, name });
-    let addr = listen_addr(host, port);
+    let addr = listen_addr(&listen);
     let server = Server::http(addr).map_err(|e| anyhow::anyhow!("cannot bind {addr}: {e}"))?;
-    println!("tessagraph ui on http://localhost:{port}  (single project: {id})");
+    println!(
+        "tessagraph ui on http://localhost:{}  (single project: {id})",
+        addr.port()
+    );
     serve_registry(
         server,
         Arc::new(Registry {
@@ -922,13 +893,14 @@ pub fn serve(root: PathBuf, host: std::net::IpAddr, port: u16) -> Result<()> {
             dir: None,
             default_id: id,
             projects: std::sync::RwLock::new(map),
+            allowed_hosts: listen.allowed_hosts,
         }),
     )
 }
 
 /// Multi-project mode (`--projects-dir <DIR>`): every subdirectory
 /// carrying a canonical config is exposed as an independent project.
-pub fn serve_projects(dir: PathBuf, host: std::net::IpAddr, port: u16) -> Result<()> {
+pub fn serve_projects(dir: PathBuf, listen: Listen) -> Result<()> {
     let scanned = scan_projects_dir(&dir);
     if scanned.is_empty() {
         anyhow::bail!("no valid project in {}", dir.display());
@@ -939,10 +911,11 @@ pub fn serve_projects(dir: PathBuf, host: std::net::IpAddr, port: u16) -> Result
     for (id, name) in &scanned {
         println!("project: {id} — {name}");
     }
-    let addr = listen_addr(host, port);
+    let addr = listen_addr(&listen);
     let server = Server::http(addr).map_err(|e| anyhow::anyhow!("cannot bind {addr}: {e}"))?;
     println!(
-        "tessagraph ui on http://localhost:{port}  (multi-project: {} projects)",
+        "tessagraph ui on http://localhost:{}  (multi-project: {} projects)",
+        addr.port(),
         scanned.len()
     );
     serve_registry(
@@ -952,6 +925,7 @@ pub fn serve_projects(dir: PathBuf, host: std::net::IpAddr, port: u16) -> Result
             dir: Some(dir),
             default_id,
             projects: std::sync::RwLock::new(std::collections::HashMap::new()),
+            allowed_hosts: listen.allowed_hosts,
         }),
     )
 }
@@ -976,6 +950,17 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
     let path = url.split('?').next().unwrap_or("/").to_string();
     let query = url.split_once('?').map(|(_, q)| q).unwrap_or("");
     let method = request.method().clone();
+    let writes = !matches!(method, Method::Get | Method::Head);
+    // The body is read before the lock below: a slow client delays nobody.
+    let bytes = if writes {
+        match read_bytes(&mut request, MAX_BODY)? {
+            Some(bytes) => bytes,
+            None => return respond_error(request, 413, "request body too large"),
+        }
+    } else {
+        Vec::new()
+    };
+    let writing = writes.then(|| app.write_lock.lock().unwrap_or_else(|e| e.into_inner()));
 
     // SPIKE-20: nomenclature — the UID (type-context-number display template,
     // same number as the ID key-number) serves the UI views; computed by the
@@ -1036,6 +1021,8 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
         };
         let (code, bytes, ctype) = match web_files::lookup(rel) {
             Some((bytes, ctype)) => (200u16, bytes, ctype),
+            // Built from the sources without the front end.
+            None if path == "/" => (503u16, NO_WEB_UI.as_bytes(), "text/html; charset=utf-8"),
             None => (
                 404u16,
                 b"{\"error\":\"web asset not found\"}" as &[u8],
@@ -1082,7 +1069,10 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
         }
         (Method::Post, "/api/import/xlsx") => {
             // v0.1.1 — Excel import (menu "Data ▾ → Import Excel (.xlsx)…").
-            return import_xlsx_route(app, request, query);
+            match import_xlsx_route(app, query, &bytes) {
+                Ok(v) => (200, v, "application/json"),
+                Err(e) => (400, error_json(&format!("{e:#}")), "application/json"),
+            }
         }
         (Method::Get, p) if p.starts_with("/api/doc/") && p.ends_with("/export.pdf") => {
             // SPIKE-55: PDF export of a document (PDF button of the bar).
@@ -1205,35 +1195,12 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
         }
         (Method::Get, p) if p.starts_with("/api/item/") => {
             let id = p.trim_start_matches("/api/item/");
-            // SPIKE-37: self-healing — the in-memory index can be stale (item
-            // created outside the server, on-disk index fresher than startup).
-            // The document view read the disk and displayed the item while
-            // GET answered 404: inconsistency. We resync the index from disk ONCE
-            // before admitting failure.
             match item_json(app, id, true) {
                 Ok(v) => (200, v, "application/json"),
                 Err(first) => {
-                    let healed = (|| -> Result<String> {
-                        // v0.1.9 — serialise the self-healing path: N concurrent
-                        // failing requests must not launch N `Index::open` +
-                        // `sync()` simultaneously on the same sqlite (storm of
-                        // "database is locked" → 404, up to the ABBA deadlock
-                        // sqlite lock ↔ `app.index` observed at browser boot:
-                        // 2 requests left hanging forever, empty #app, zero error).
-                        // SPIKE-37b (kept): release every lock BEFORE re-calling
-                        // `item_json`, which re-takes `load_lock` via `load_project` and
-                        // `app.index` — std Mutex is not reentrant.
-                        let _heal = app.load_lock.lock().unwrap_or_else(|e| e.into_inner());
-                        let project = Project::load(&app.root)?;
-                        let mut idx = Index::open(&project.root.join(Index::DEFAULT_PATH), &project.root)?;
-                        idx.sync()?;
-                        {
-                            let mut guard = app.index.lock().unwrap_or_else(|e| e.into_inner());
-                            *guard = idx;
-                        }
-                        drop(_heal);
-                        item_json(app, id, true)
-                    })();
+                    // Written outside the server a moment ago: look at the files
+                    // once before giving up.
+                    let healed = refresh_app_states(app).and_then(|()| item_json(app, id, true));
                     match healed {
                         Ok(v) => (200, v, "application/json"),
                         Err(_) => (404, error_json(&first.to_string()), "application/json"),
@@ -1243,12 +1210,12 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
         }
         // SPIKE-35: item creation from the UI.
         (Method::Post, "/api/item") => {
-            let body = read_body(&mut request)?;
+            let body = text_body(&bytes)?;
             match item_create(app, &body) {
                 Ok(v) => {
                     // MIGRATION-TESSAGRAPH: the shared states see the created
                     // item immediately — no client retry.
-                    caches_after_create(app, &v);
+                    caches_after_create(app);
                     (200, v, "application/json")
                 }
                 Err(e) => (400, error_json(&e.to_string()), "application/json"),
@@ -1256,7 +1223,7 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
         }
         (Method::Patch, p) if p.starts_with("/api/item/") => {
             let id = p.trim_start_matches("/api/item/").to_string();
-            let body = read_body(&mut request)?;
+            let body = text_body(&bytes)?;
             let parsed: Result<Value> = serde_json::from_str(&body).context("invalid patch payload");
             let outcome = parsed.and_then(|patch| patch_item(app, &id, &patch));
             match outcome {
@@ -1290,7 +1257,7 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
             }
         }
         (Method::Post, "/api/trash") => {
-            let body = read_body(&mut request)?;
+            let body = text_body(&bytes)?;
             let parsed: Value =
                 serde_json::from_str(&body).map_err(|e| anyhow::anyhow!("invalid payload: {e}"))?;
             let kind = parsed
@@ -1313,7 +1280,7 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
             Err(e) => (400, error_json(&e.to_string()), "application/json"),
         },
         (Method::Post, "/api/trash/restore") => {
-            let body = read_body(&mut request)?;
+            let body = text_body(&bytes)?;
             let parsed: Value =
                 serde_json::from_str(&body).map_err(|e| anyhow::anyhow!("invalid payload: {e}"))?;
             let kind = parsed
@@ -1333,7 +1300,7 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
         }
         (Method::Get, "/api/workflow") => (200, workflow_json(app)?, "application/json"),
         (Method::Put, "/api/workflow") => {
-            let body = read_body(&mut request)?;
+            let body = text_body(&bytes)?;
             match save_workflow(app, &body) {
                 Ok(v) => (200, v, "application/json"),
                 Err(e) => (400, error_json(&e.to_string()), "application/json"),
@@ -1353,7 +1320,7 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
             (200, doctree_normalize(&parsed)?.to_string(), "application/json")
         }
         (Method::Put, "/api/doctree") => {
-            let body = read_body(&mut request)?;
+            let body = text_body(&bytes)?;
             let parsed: Value = serde_json::from_str(&body).context("invalid tree payload")?;
             // Recursive validation WITHOUT truncation: every node must carry
             // a `name`, `docs`/`children` stay arrays, ids
@@ -1361,15 +1328,15 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
             let normalized = doctree_normalize(&parsed)?;
             let dir = tessagraph_core::store::config_dir(&app.root);
             std::fs::create_dir_all(&dir)?;
-            std::fs::write(
-                dir.join("doctree.json"),
-                serde_json::to_string_pretty(&normalized)?,
+            write_atomic(
+                &dir.join("doctree.json"),
+                serde_json::to_string_pretty(&normalized)?.as_bytes(),
             )?;
             (200, json!({"ok": true}).to_string(), "application/json")
         }
         (Method::Get, "/api/baselines") => (200, baselines_json(app)?, "application/json"),
         (Method::Post, "/api/baselines") => {
-            let body = read_body(&mut request)?;
+            let body = text_body(&bytes)?;
             match create_baseline(app, &body) {
                 Ok(v) => (200, v, "application/json"),
                 Err(e) => (400, error_json(&e.to_string()), "application/json"),
@@ -1386,7 +1353,7 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
         }
         (Method::Get, "/api/collections") => (200, collections_json(app)?, "application/json"),
         (Method::Post, "/api/collections") => {
-            let body = read_body(&mut request)?;
+            let body = text_body(&bytes)?;
             match create_collection(app, &body) {
                 Ok(v) => (200, v, "application/json"),
                 Err(e) => (400, error_json(&e.to_string()), "application/json"),
@@ -1424,7 +1391,7 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
             }
         }
         (Method::Post, "/api/comments") => {
-            let body = read_body(&mut request)?;
+            let body = text_body(&bytes)?;
             let payload: Value = serde_json::from_str(&body).context("invalid comment")?;
             match add_comment(app, &payload) {
                 Ok(v) => (200, v, "application/json"),
@@ -1432,7 +1399,7 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
             }
         }
         (Method::Post, "/api/comments/resolve") => {
-            let body = read_body(&mut request)?;
+            let body = text_body(&bytes)?;
             let payload: Value = serde_json::from_str(&body).context("invalid payload")?;
             let uid = payload
                 .get("uid")
@@ -1444,7 +1411,7 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
             (200, json!({"ok": true}).to_string(), "application/json")
         }
         (Method::Post, "/api/approvals") => {
-            let body = read_body(&mut request)?;
+            let body = text_body(&bytes)?;
             let payload: Value = serde_json::from_str(&body).context("invalid approval")?;
             match add_approval(app, &payload) {
                 Ok(v) => (200, v, "application/json"),
@@ -1452,7 +1419,7 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
             }
         }
         (Method::Post, "/api/bulk") => {
-            let body = read_body(&mut request)?;
+            let body = text_body(&bytes)?;
             let payload: Value = serde_json::from_str(&body).context("invalid bulk payload")?;
             match bulk_status(app, &payload) {
                 Ok(v) => (200, v, "application/json"),
@@ -1468,7 +1435,7 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
         }
         (Method::Put, p) if p.starts_with("/api/docspec/") => {
             let id = p.trim_start_matches("/api/docspec/").to_string();
-            let body = read_body(&mut request)?;
+            let body = text_body(&bytes)?;
             match save_doc_spec(app, &id, &body) {
                 Ok(v) => (200, v, "application/json"),
                 Err(e) => (400, error_json(&e.to_string()), "application/json"),
@@ -1479,7 +1446,7 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
             Err(e) => (400, error_json(&e.to_string()), "application/json"),
         },
         (Method::Put, "/api/template") => {
-            let body = read_body(&mut request)?;
+            let body = text_body(&bytes)?;
             match write_template(app, query, &body) {
                 Ok(v) => (200, v, "application/json"),
                 Err(e) => (400, error_json(&e.to_string()), "application/json"),
@@ -1487,7 +1454,7 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
         }
         (Method::Get, "/api/presentation") => (200, presentation_json(app)?, "application/json"),
         (Method::Put, "/api/presentation") => {
-            let body = read_body(&mut request)?;
+            let body = text_body(&bytes)?;
             match save_presentation(app, &body) {
                 Ok(v) => (200, v, "application/json"),
                 Err(e) => (400, error_json(&e.to_string()), "application/json"),
@@ -1496,7 +1463,7 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
         (Method::Get, "/api/doctypes") => (200, doctypes_json(app), "application/json"),
         (Method::Put, p) if p.starts_with("/api/doctypes/") => {
             let id = p.trim_start_matches("/api/doctypes/").to_string();
-            let body = read_body(&mut request)?;
+            let body = text_body(&bytes)?;
             match save_doctype(app, &id, &body) {
                 Ok(v) => (200, v, "application/json"),
                 Err(e) => (400, error_json(&e.to_string()), "application/json"),
@@ -1504,7 +1471,7 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
         }
         (Method::Get, "/api/schema") => (200, schema_json(app), "application/json"),
         (Method::Put, "/api/schema") => {
-            let body = read_body(&mut request)?;
+            let body = text_body(&bytes)?;
             match save_schema(app, &body) {
                 Ok(v) => (200, v, "application/json"),
                 Err(e) => (400, error_json(&e.to_string()), "application/json"),
@@ -1522,6 +1489,11 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
         _ => (404, error_json("not found"), "application/json"),
     };
 
+    // Before the answer leaves: whoever reads next sees what was written.
+    if writes && !path.starts_with("/api/comments") && path != "/api/approvals" {
+        invalidate_project(app);
+    }
+    drop(writing);
     let header = http_header(b"Content-Type", ctype.as_bytes())?;
     let response = Response::from_string(body)
         .with_status_code(status)
@@ -1530,14 +1502,35 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
     Ok(())
 }
 
-fn read_body(request: &mut Request) -> Result<String> {
-    let mut buf = String::new();
-    request.as_reader().read_to_string(&mut buf)?;
-    if buf.is_empty() {
+/// Largest body accepted, whatever the route.
+const MAX_BODY: u64 = 32 * 1024 * 1024;
+
+/// Body of a request, or `None` when it is larger than `max`.
+fn read_bytes(request: &mut Request, max: u64) -> Result<Option<Vec<u8>>> {
+    use std::io::Read as _;
+    let mut bytes = Vec::new();
+    request.as_reader().take(max + 1).read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= max).then_some(bytes))
+}
+
+fn text_body(bytes: &[u8]) -> Result<String> {
+    if bytes.is_empty() {
         bail!("empty request body");
     }
-    Ok(buf)
+    Ok(std::str::from_utf8(bytes)
+        .context("the request body is not UTF-8 text")?
+        .to_string())
 }
+
+fn read_body(request: &mut Request) -> Result<String> {
+    let bytes = read_bytes(request, MAX_BODY)?.context("request body too large")?;
+    text_body(&bytes)
+}
+
+/// Page served on `/` when the binary was built without the web interface.
+const NO_WEB_UI: &str = "<!doctype html><title>Tessagraph</title>\
+    <p>This binary was built without the web interface.\
+    <p>Run <code>scripts/build-web.sh</code>, then build it again. The API is available.";
 
 fn error_json(msg: &str) -> String {
     json!({ "error": msg }).to_string()
@@ -1633,31 +1626,19 @@ fn diagram_svg(app: &App, doc: &str, folio_no: usize) -> Result<String> {
         layouts.push(tessagraph_layout::layout_folio(f)?);
     }
     tessagraph_layout::match_connectors(&mut folios);
-    // Unique directory per call: a plain PID shares it across all the
-    // tests of the same process, and the final `remove_dir_all` of a concurrent
-    // render deletes another's SVG (io NotFound). An atomic counter isolates
-    // each render.
-    static DIAG_SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "tessagraph-diagram-{}-{}",
-        std::process::id(),
-        DIAG_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&dir)?;
+    let dir = ScratchDir::new(&project)?;
     let idx = folio_no - 1;
-    let path = dir.join(format!("{doc}-F{folio_no:02}.svg"));
+    let path = dir.0.join("folio.svg");
     let layout = layouts.get(idx).context("folio missing (layouts)")?;
     let folio = folios.get(idx).context("folio missing (folios)")?;
     tessagraph_layout::render_svg(layout, folio, &path)?;
     let svg = std::fs::read_to_string(&path)?;
     let total = folios.len();
-    let _ = std::fs::remove_dir_all(&dir);
     Ok(svg.replacen("<svg ", &format!("<svg data-folios=\"{total}\" "), 1))
 }
 
 fn list_items(app: &App, raw_query: &str) -> Result<String> {
     let mut q = Query::default();
-    let mut total_filters = Query::default();
     for pair in raw_query.split('&').filter(|p| !p.is_empty()) {
         let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
         let v = urldecode(v);
@@ -1673,39 +1654,26 @@ fn list_items(app: &App, raw_query: &str) -> Result<String> {
             _ => {}
         }
     }
-    // Filter-only query to know how many rows match, not just this page.
-    total_filters.kind = q.kind.clone();
-    total_filters.status = q.status.clone();
-    total_filters.text = q.text.clone();
-    total_filters.doc = q.doc.clone();
-    total_filters.doc_kinds = q.doc_kinds.clone();
-    total_filters.limit = 1;
-    total_filters.offset = 0;
-
     // v0.1.8 — grid membership = document membership: explicit `doc`
     // OR (empty doc AND kind routed by default to the document) — same rule
     // as `Project::doc_items`. The doctree ranking is organisational:
     // it can no longer make an item "disappear" from the grid.
+    // The project first: it takes the lock of the index itself.
+    let project = cached_project(app)?;
     if let Some(doc_id) = q.doc.clone() {
-        let project = cached_project(app)?;
         if let Some(def) = project.config.doc(&doc_id) {
             q.doc_kinds = def.kinds.iter().map(|k| k.as_str().to_string()).collect();
         }
     }
     let index = app.index.lock().unwrap_or_else(|e| e.into_inner());
     let rows = index.query(&q)?;
-    let total = index
-        .query(&Query {
-            limit: 1_000_000,
-            ..total_filters.clone()
-        })?
-        .len();
+    let total = index.total(&q)?;
+    drop(index);
 
     // MIGRATION-TESSAGRAPH: typed response by the shared contract — same
     // fields as the historical JSON (mirror of the index row).
     // v0.1.0 — tabular provenance: the index does not carry the flag, the
     // loaded project (in memory) knows whether the item comes from `tables/`.
-    let project = cached_project(app)?;
     let items: Vec<tessagraph_dto::GridItemDto> = rows
         .iter()
         .map(|r| tessagraph_dto::GridItemDto {
@@ -1717,6 +1685,11 @@ fn list_items(app: &App, raw_query: &str) -> Result<String> {
             owner: r.owner.clone(),
             doc: r.doc.clone(),
             section: r.section.clone(),
+            context: project
+                .items
+                .get(&r.id)
+                .map(|i| i.context.clone())
+                .unwrap_or_default(),
             attrs: r.attrs.clone(),
             links: r
                 .links
@@ -1828,6 +1801,7 @@ fn embed_local_images(html: &str, root: &std::path::Path) -> String {
 }
 
 fn item_json(app: &App, id: &str, with_body: bool) -> Result<String> {
+    let project = cached_project(app)?;
     let index = app.index.lock().unwrap_or_else(|e| e.into_inner());
     // v0.1.16 — lookup by identifier (SQL index, O(log n)): the old
     // linear scan capped at 5,000 rows (only DDs in id order) returned
@@ -1841,20 +1815,15 @@ fn item_json(app: &App, id: &str, with_body: bool) -> Result<String> {
         .into_iter()
         .next()
         .with_context(|| format!("no item `{id}` in the index — run `tessagraph index sync`"))?;
-    // Release the index lock before `item_path`, which takes it again:
-    // std::sync::Mutex is not reentrant, so nesting it deadlocks the request.
     drop(index);
-    // v0.1.0 — tabular provenance: the index does not carry the flag, the
-    // loaded project (in memory) knows whether the item comes from `tables/`.
-    let readonly = cached_project(app)?
+    // The index does not carry the context nor the origin of an item. The body
+    // comes from the project too: a table row has no file of its own.
+    let item = project
         .items
         .get(id)
-        .map(|i| i.table)
-        .unwrap_or(false);
-    let path = item_path(app, id)?;
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
+        .with_context(|| format!("no item `{id}` in the project"))?;
     let body_html = if with_body {
-        embed_local_images(&tessagraph_core::md::to_html(&extract_body(&text)), &app.root)
+        embed_local_images(&tessagraph_core::md::to_html(&item.body), &app.root)
     } else {
         String::new()
     };
@@ -1868,6 +1837,7 @@ fn item_json(app: &App, id: &str, with_body: bool) -> Result<String> {
         owner: row.owner.clone(),
         doc: row.doc.clone(),
         section: row.section.clone(),
+        context: item.context.clone(),
         attrs: row.attrs.clone(),
         links: row
             .links
@@ -1877,8 +1847,8 @@ fn item_json(app: &App, id: &str, with_body: bool) -> Result<String> {
                 to: dst.clone(),
             })
             .collect(),
-        readonly,
-        body_md: extract_body(&text),
+        readonly: item.table,
+        body_md: item.body.clone(),
         body_html,
     })?)
 }
@@ -1903,6 +1873,7 @@ fn doc_view(app: &App, doc_id: &str) -> Result<tessagraph_dto::DocViewDto> {
         }
     }
     let items = project.doc_items(&doc);
+    let context = project.doc_context(&doc.id);
 
     // SPIKE-55: merge by name (not only consecutive runs) — otherwise
     // items of the same non-adjacent section rendered the title twice.
@@ -1929,12 +1900,7 @@ fn doc_view(app: &App, doc_id: &str) -> Result<tessagraph_dto::DocViewDto> {
             status: item.status.as_str().to_string(),
             revision: item.revision,
             // SPIKE-78: composed name (type-context-number template)
-            uid: tessagraph_core::render::document_id(
-                &project.config.prefix(item.kind),
-                &item.pid,
-                &item.id,
-                &item.context,
-            ),
+            uid: tessagraph_core::render::item_document_id(&project, item, &context),
             // SPIKE-66: the context is exposed at item level
             context: item.context.clone(),
             // v0.1.0 — tabular provenance exposed to clients (CSV badge).
@@ -1996,59 +1962,13 @@ fn item_path(app: &App, id: &str) -> Result<PathBuf> {
         .with_context(|| format!("no item `{id}` in the index — run `tessagraph index sync`"))
 }
 
-/// MIGRATION-TESSAGRAPH: after a creation (the CLI `new` subcommand has
-/// written the tree), the shared traceability and search states must see
-/// the item immediately. The `item_create` response carries the identifier;
-/// failing that, the states are rebuilt (rare path).
-fn caches_after_create(app: &App, response_json: &str) {
-    let parsed: Value = serde_json::from_str(response_json).unwrap_or(Value::Null);
-    let id = parsed
-        .get("id")
-        .or_else(|| parsed.get("item").and_then(|i| i.get("id")))
-        .and_then(|i| i.as_str())
-        .unwrap_or("")
-        .to_string();
-    let item = if id.is_empty() {
-        None
-    } else {
-        item_path(app, &id).ok().and_then(|p| {
-            std::fs::read_to_string(&p)
-                .ok()
-                .and_then(|t| WorkItem::parse(&t).ok())
-        })
-    };
-    match item {
-        Some(item) => {
-            {
-                let mut t = app.trace.lock().unwrap_or_else(|e| e.into_inner());
-                t.refresh_item(&item);
-            }
-            let mut s = app.search.lock().unwrap_or_else(|e| e.into_inner());
-            let _ = s.reindex_item(&item);
-        }
-        None => {
-            if let Ok(project) = load_project(app) {
-                let mut t = app.trace.lock().unwrap_or_else(|e| e.into_inner());
-                *t = trace::TraceState::from_project(&project);
-                if let Ok(s) = search::SearchState::from_project(&project) {
-                    let mut guard = app.search.lock().unwrap_or_else(|e| e.into_inner());
-                    *guard = s;
-                }
-            }
-        }
+/// After a creation by the `new` subcommand: every shared state sees the item
+/// at once. The item is written already, so a failure here is not one of the
+/// creation: the next read tries again.
+fn caches_after_create(app: &App) {
+    if let Err(e) = refresh_app_states(app) {
+        eprintln!("cannot refresh the project after a creation: {e:#}");
     }
-}
-
-fn extract_body(text: &str) -> String {
-    let mut parts = text.splitn(3, "---");
-    let _ = parts.next();
-    let _ = parts.next();
-    parts
-        .next()
-        .unwrap_or("")
-        .trim_start_matches('\n')
-        .trim_end()
-        .to_string()
 }
 
 /// Field-level merge.
@@ -2116,14 +2036,6 @@ fn item_create(app: &App, payload: &str) -> Result<String> {
         })
         .unwrap_or("")
         .to_string();
-    // SPIKE-35b: the subcommand wrote the tree — refresh the server's
-    // index (same construction as at boot) without restarting.
-    let index_path = project.root.join(Index::DEFAULT_PATH);
-    let fresh = Index::open(&index_path, &project.root)?;
-    {
-        let mut guard = app.index.lock().unwrap_or_else(|e| e.into_inner());
-        *guard = fresh;
-    }
     // MIGRATION-TESSAGRAPH: typed response by the shared contract.
     Ok(serde_json::to_string(&tessagraph_dto::NewItemIdDto { id })?)
 }
@@ -2361,7 +2273,8 @@ fn patch_item(app: &App, id: &str, patch: &Value) -> Result<String> {
 
     item.revision += 1;
     let rendered = tessagraph_core::text::patch_preserving(&text, &item).unwrap_or(item.to_text()?);
-    std::fs::write(&path, rendered)?;
+    write_atomic(&path, rendered.as_bytes())?;
+    invalidate_project(app);
 
     {
         let mut index = app.index.lock().unwrap_or_else(|e| e.into_inner());
@@ -2550,7 +2463,8 @@ impl std::io::Read for SseStream {
         if self.pos >= self.buf.len() {
             match self.rx.recv_timeout(std::time::Duration::from_secs(15)) {
                 Ok(event) => {
-                    self.buf = format!("data: {event}\n\n").into_bytes();
+                    // Already a complete frame, with its id: see `Hub::broadcast`.
+                    self.buf = event.into_bytes();
                     self.pos = 0;
                 }
                 Err(_) => {
@@ -2607,7 +2521,7 @@ fn stream_events(app: &App, request: Request, actor: String, query: &str) -> Res
 
 fn param(query: &str, key: &str) -> Option<String> {
     for pair in query.split('&') {
-        let (k, v) = pair.split_once('=')?;
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
         if k == key {
             return Some(urldecode(v));
         }
@@ -2878,7 +2792,8 @@ fn dossier_pdf(app: &App, request: Request) -> Result<()> {
             key.as_deref(),
         )?
     };
-    let out = project.build_dir().join("review-dossier.pdf");
+    let dir = ScratchDir::new(&project)?;
+    let out = dir.0.join("review-dossier.pdf");
     tessagraph_core::render::render_template_json(&project, "dossier", "dossier", &data, &out)?;
     let len = std::fs::metadata(&out)?.len() as usize;
     let file = std::fs::File::open(&out)?;
@@ -3021,8 +2936,8 @@ fn export_preview(app: &App, request: Request, query: &str) -> Result<()> {
     let doc = param(query, "doc")
         .or_else(|| project.config.docs.first().map(|d| d.id.clone()))
         .context("no document to preview")?;
-    let out_dir = project.build_dir().join("preview");
-    let path = tessagraph_core::render::render_doc_as(&project, &doc, &out_dir, true)?;
+    let dir = ScratchDir::new(&project)?;
+    let path = tessagraph_core::render::render_doc_as(&project, &doc, &dir.0, true)?;
     let len = std::fs::metadata(&path)?.len() as usize;
     let file = std::fs::File::open(&path)?;
     let headers = vec![
@@ -3116,8 +3031,24 @@ fn doc_spec_json(app: &App, id: &str) -> Result<String> {
 fn save_doc_spec(app: &App, id: &str, body: &str) -> Result<String> {
     let raw: Value = serde_json::from_str(body).context("invalid document structure payload")?;
     let inner = raw.get("spec").cloned().unwrap_or(raw);
+    // The title editor sends the title alone: what a request leaves out keeps
+    // its stored value.
+    let project = cached_project(app)?;
+    let mut merged = match project.config.doc(id) {
+        Some(doc) => serde_json::to_value(tessagraph_core::docspec::DocSpec::load_or_default(
+            &project.root,
+            doc,
+        ))?,
+        None => json!({}),
+    };
+    let sent = inner.as_object().context("invalid document structure payload")?;
+    if let Some(fields) = merged.as_object_mut() {
+        for (key, value) in sent {
+            fields.insert(key.clone(), value.clone());
+        }
+    }
     let mut spec: tessagraph_core::docspec::DocSpec =
-        serde_json::from_value(inner).context("invalid document structure payload")?;
+        serde_json::from_value(merged).context("invalid document structure payload")?;
     if !spec.id.eq_ignore_ascii_case(id) {
         spec.id = id.to_string();
     }
@@ -3177,7 +3108,7 @@ fn write_template(app: &App, query: &str, body: &str) -> Result<String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(&path, content)?;
+    write_atomic(&path, content.as_bytes())?;
     app.hub
         .publish(json!({"type": "template", "path": rel}).to_string());
     Ok(json!({"ok": true, "path": rel, "bytes": content.len()}).to_string())
@@ -3411,7 +3342,7 @@ fn save_workflow(app: &App, body: &str) -> Result<String> {
     }
     cfg.verify()?;
     let text = tessagraph_core::config::dump_yaml(&cfg)?;
-    std::fs::write(Project::config_path(&app.root), text)?;
+    write_atomic(&Project::config_path(&app.root), text.as_bytes())?;
     app.hub.publish(json!({"type": "workflow"}).to_string());
     Ok(json!({"ok": true, "persisted": Project::config_path(&app.root).display().to_string()}).to_string())
 }
@@ -3622,13 +3553,12 @@ fn aggrid_js(_app: &App, request: Request) -> Result<()> {
 fn uid_map(app: &App, request: Request) -> Result<()> {
     let project = cached_project(app)?;
     let mut m = serde_json::Map::new();
+    let mut contexts: std::collections::HashMap<&str, String> = Default::default();
     for it in project.items.values() {
-        let uid = tessagraph_core::render::document_id(
-            &project.config.prefix(it.kind),
-            &it.pid,
-            &it.id,
-            &it.context,
-        );
+        let context = contexts
+            .entry(it.doc.as_str())
+            .or_insert_with(|| project.doc_context(&it.doc));
+        let uid = tessagraph_core::render::item_document_id(&project, it, context);
         m.insert(it.id.clone(), serde_json::Value::String(uid));
     }
     let body = serde_json::Value::Object(m).to_string();
@@ -3692,83 +3622,27 @@ fn import_xlsx_core(app: &App, name: &str, body: &[u8]) -> Result<usize> {
     if !body.starts_with(b"PK") {
         anyhow::bail!("unrecognized file: a .xlsx workbook is expected");
     }
-    // v0.1.12 — a project without a `tables/` directory (fresh corpus) stays
-    // importable: the directory is created before the CSV write (the import
-    // answered 400 "CSV write impossible" on a blank project).
-    let tables_dir = app.root.join("tables");
-    std::fs::create_dir_all(&tables_dir)
-        .map_err(|e| anyhow::anyhow!("cannot create {}: {e}", tables_dir.display()))?;
-    let out_csv = tables_dir.join(format!("{name}.csv"));
-    let imported = tessagraph_core::xlsx::import_bytes_to_csv(body, &out_csv).inspect_err(|_| {
-        let _ = std::fs::remove_file(&out_csv); // no partial CSV left on disk
-    })?;
-    // Full re-ingestion from disk — the CSV was just written.
-    // Project::load FIRST: if the CSV makes the project unreadable (e.g.
-    // an id duplicate with the existing Markdown items), it is
-    // REMOVED from disk — a refused import leaves nothing behind and
-    // the shared states stay those of the previous ingestion.
-    let reload = (|| -> Result<()> {
-        let project = Project::load(&app.root)?;
-        let mut idx = Index::open(&project.root.join(Index::DEFAULT_PATH), &project.root)?;
-        idx.sync()?;
-        {
-            let mut guard = app.index.lock().unwrap_or_else(|e| e.into_inner());
-            *guard = idx;
-        }
-        {
-            let mut guard = app.trace.lock().unwrap_or_else(|e| e.into_inner());
-            *guard = trace::TraceState::from_project(&project);
-        }
-        {
-            let mut guard = app.search.lock().unwrap_or_else(|e| e.into_inner());
-            *guard = search::SearchState::from_project(&project)?;
-        }
-        Ok(())
-    })();
-    if let Err(e) = reload {
-        let _ = std::fs::remove_file(&out_csv);
-        return Err(e);
-    }
+    let out_csv = app.root.join("tables").join(format!("{name}.csv"));
+    let imported = tessagraph_core::xlsx::import_into_project(&app.root, &out_csv, body)?;
+    refresh_app_states(app)?;
     Ok(imported)
 }
 
 /// Route `POST /api/import/xlsx?name=<name>` — body = raw `.xlsx`
 /// bytes (10 MiB max). Answers 200 `{"imported": N, "table": …}` or a clean
 /// 400 JSON; the response only leaves after the full re-ingestion.
-fn import_xlsx_route(app: &App, mut request: Request, query: &str) -> Result<()> {
-    const MAX_XLSX: u64 = 10 * 1024 * 1024;
-    let name = query
-        .split('&')
-        .find_map(|kv| kv.strip_prefix("name="))
-        .unwrap_or("");
-    let mut body = Vec::new();
-    {
-        use std::io::Read as _;
-        let mut reader = request.as_reader().take(MAX_XLSX + 1);
-        reader.read_to_end(&mut body)?;
+fn import_xlsx_route(app: &App, query: &str, body: &[u8]) -> Result<String> {
+    const MAX_XLSX: usize = 10 * 1024 * 1024;
+    if body.len() > MAX_XLSX {
+        bail!("file too large (max 10 MiB)");
     }
-    let imported = match import_xlsx_core(app, name, &body) {
-        Ok(n) if body.len() as u64 <= MAX_XLSX => n,
-        Ok(_) => {
-            let _ = std::fs::remove_file(app.root.join("tables").join(format!("{name}.csv")));
-            return respond_json_error(request, 400, "file too large (max 10 MiB)");
-        }
-        Err(e) => return respond_json_error(request, 400, &e.to_string()),
-    };
-    let payload = serde_json::json!({
+    let name = param(query, "name").unwrap_or_default();
+    let imported = import_xlsx_core(app, &name, body)?;
+    Ok(json!({
         "imported": imported,
         "table": format!("{name}.csv"),
     })
-    .to_string();
-    let len = payload.len();
-    request.respond(Response::new(
-        tiny_http::StatusCode(200),
-        vec![http_header(b"Content-Type", b"application/json")?],
-        std::io::Cursor::new(payload.into_bytes()),
-        Some(len),
-        None,
-    ))?;
-    Ok(())
+    .to_string())
 }
 
 /// HTTP header built from program-known name/value —
@@ -3851,12 +3725,29 @@ fn export_chrome(project: &Project, doc: &str, title: &str) -> Result<tessagraph
     })
 }
 
-// Sequence of the temporary schema compilation directories — two
-// concurrent calls (parallel tests, simultaneous requests) share the
-// same PID: without a sequence, one race's `remove_dir_all` destroys the
-// other's directory before the PDF write (Typst's "No such file or
-// directory").
-static DIAG_PDF_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Temporary directory of one export, inside the project so that Typst can
+/// read its images, removed when the export ends, whether it succeeds or
+/// not. Two exports never share one.
+struct ScratchDir(PathBuf);
+
+impl ScratchDir {
+    fn new(project: &Project) -> Result<Self> {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = project.build_dir().join(format!(
+            "export-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir)?;
+        Ok(Self(dir))
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 /// PDF of a document's schemas (`GET /api/doc/{id}/diagram.pdf`) — all
 /// the folios of the typed graph (`tessagraph-layout`) compiled by Typst on
@@ -3873,12 +3764,10 @@ fn diagram_pdf_bytes(app: &App, doc: &str, format: tessagraph_typst::folio::Pape
         layouts.push(tessagraph_layout::layout_folio(f)?);
     }
     tessagraph_layout::match_connectors(&mut folios);
-    let seq = DIAG_PDF_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let dir = std::env::temp_dir().join(format!("tessagraph-diagrampdf-{}-{seq}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
+    let dir = ScratchDir::new(&project)?;
     let mut svg_paths = Vec::new();
     for (folio, laid) in folios.iter().zip(layouts.iter()) {
-        let path = dir.join(format!("{}-F{:02}.svg", doc, folio.index));
+        let path = dir.0.join(format!("F{:02}.svg", folio.index));
         tessagraph_layout::render_svg(laid, folio, &path)?;
         svg_paths.push(path);
     }
@@ -3897,7 +3786,7 @@ fn diagram_pdf_bytes(app: &App, doc: &str, format: tessagraph_typst::folio::Pape
         checker: String::new(),
         folio_total: folios.len(),
     };
-    let out = dir.join(format!("{doc}-schemas.pdf"));
+    let out = dir.0.join("diagram.pdf");
     let pdf = tessagraph_typst::folio::export_folios_pdf(
         &out,
         &svg_paths,
@@ -3905,9 +3794,7 @@ fn diagram_pdf_bytes(app: &App, doc: &str, format: tessagraph_typst::folio::Pape
         format,
         &tessagraph_core::render::typst_bin(),
     )?;
-    let bytes = std::fs::read(&pdf)?;
-    let _ = std::fs::remove_dir_all(&dir);
-    Ok(bytes)
+    Ok(std::fs::read(&pdf)?)
 }
 
 /// Redline PDF of a document (`GET /api/doc/{id}/redline.pdf?from=&to=`) —
@@ -3926,7 +3813,8 @@ fn redline_pdf_bytes(app: &App, doc: &str, from: &str, to: &str) -> Result<Vec<u
     let view = doc_view(app, doc)?;
     let title = view.doc.title.clone();
     let chrome = export_chrome(&project, doc, &title)?;
-    let out = project.build_dir().join(format!("redline-{doc}.pdf"));
+    let dir = ScratchDir::new(&project)?;
+    let out = dir.0.join("redline.pdf");
     let pdf = tessagraph_typst::redline::export_redline_pdf(
         &out,
         &report,
@@ -4064,7 +3952,7 @@ fn redline_json(app: &App, doc: &str, from: &str, to: &str) -> Result<String> {
     .to_string())
 }
 
-fn doc_export_pdf(app: &App, id: &str, request: Request) -> Result<()> {
+fn document_pdf_bytes(app: &App, id: &str) -> Result<Vec<u8>> {
     let project = cached_project(app)?;
     let view = doc_view(app, id)?;
     let title = &view.doc.title;
@@ -4110,17 +3998,21 @@ fn doc_export_pdf(app: &App, id: &str, request: Request) -> Result<()> {
         footer_center: fcenter,
         footer_right: tessagraph_typst::esc_typst(&tessagraph_typst::iso_stamp()),
     };
-    let build_dir = project.build_dir();
+    let dir = ScratchDir::new(&project)?;
     let pdf_path = tessagraph_typst::export_document_pdf(
         &project.root,
-        &build_dir,
+        &dir.0,
         id,
         &view,
         &chrome,
         &tessagraph_core::render::typst_bin(),
     )?;
-    let len = std::fs::metadata(&pdf_path)?.len() as usize;
-    let file = std::fs::File::open(&pdf_path)?;
+    Ok(std::fs::read(&pdf_path)?)
+}
+
+fn doc_export_pdf(app: &App, id: &str, request: Request) -> Result<()> {
+    let bytes = document_pdf_bytes(app, id)?;
+    let len = bytes.len();
     let headers = vec![
         http_header(b"Content-Type", b"application/pdf")?,
         http_header(
@@ -4131,7 +4023,7 @@ fn doc_export_pdf(app: &App, id: &str, request: Request) -> Result<()> {
     request.respond(Response::new(
         tiny_http::StatusCode(200),
         headers,
-        file,
+        std::io::Cursor::new(bytes),
         Some(len),
         None,
     ))?;

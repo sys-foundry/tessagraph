@@ -11,7 +11,7 @@
 
 use crate::{App, Index, ProjectEntry, Registry};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tessagraph_core::store::Project;
 
 fn nanos_unique() -> u128 {
@@ -25,16 +25,7 @@ fn build_app(tag: &str) -> App {
     let root: PathBuf = std::env::temp_dir().join(format!("tsg-stat-{tag}-{}", nanos_unique()));
     Project::init(&root, "Test", "TST").expect("init");
     let project = Project::load(&root).expect("load");
-    App {
-        root: project.root.clone(),
-        index: Mutex::new(Index::open_memory(&project.root).expect("index")),
-        load_lock: Mutex::new(()),
-        hub: Default::default(),
-        schema: Mutex::new(project.schema.clone()),
-        trace: Mutex::new(crate::trace::TraceState::from_project(&project)),
-        search: Mutex::new(crate::search::SearchState::from_project(&project).expect("search")),
-        project_cache: std::sync::Mutex::new(Some(std::sync::Arc::new(project.clone()))),
-    }
+    App::new(Index::open_memory(&project.root).expect("index"), project).expect("app state")
 }
 
 fn route(app: &App, req: tiny_http::Request) {
@@ -94,6 +85,7 @@ fn registry_multi(tag: &str, ids: &[&str]) -> (Registry, PathBuf) {
             dir: Some(dir.clone()),
             default_id,
             projects: std::sync::RwLock::new(map),
+            allowed_hosts: Vec::new(),
         },
         dir,
     )
@@ -107,6 +99,7 @@ fn projects_delete_refus_puis_suppression_en_corbeille() {
         dir: None,
         default_id: "tst".to_string(),
         projects: std::sync::RwLock::new(std::collections::HashMap::new()),
+        allowed_hosts: Vec::new(),
     };
     crate::projects_delete(&reg_mono, req_projects("autre")).expect("mono refusal");
 

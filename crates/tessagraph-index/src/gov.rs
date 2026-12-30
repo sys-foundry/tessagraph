@@ -42,6 +42,8 @@ pub struct Approval {
 #[derive(Debug, Clone, Serialize)]
 pub struct ReviewRow {
     pub id: String,
+    pub kind: String,
+    pub owner: String,
     pub title: String,
     pub status: String,
     pub revision: u32,
@@ -54,6 +56,18 @@ impl Index {
     pub fn add_comment(&self, item: &str, author: &str, body: &str, parent: Option<i64>) -> Result<i64> {
         if body.trim().is_empty() {
             anyhow::bail!("a comment cannot be empty");
+        }
+        // A reply to a comment that is missing, or that belongs to another item,
+        // would be stored and never shown.
+        if let Some(parent) = parent {
+            let known: bool = self.conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM comments WHERE uid = ?1 AND item_id = ?2)",
+                params![parent, item],
+                |r| r.get(0),
+            )?;
+            if !known {
+                anyhow::bail!("no comment {parent} on `{item}` to reply to");
+            }
         }
         self.conn.execute(
             "INSERT INTO comments(item_id, author, body, parent_uid, created_at)
@@ -145,7 +159,7 @@ impl Index {
             "SELECT i.id, i.title, i.status, i.revision,
                     (SELECT COUNT(*) FROM comments c WHERE c.item_id = i.id AND c.resolved = 0 AND c.parent_uid IS NULL),
                     (SELECT MAX(c.created_at) FROM comments c WHERE c.item_id = i.id),
-                    (SELECT COUNT(*) FROM approvals a WHERE a.item_id = i.id)
+                    (SELECT COUNT(*) FROM approvals a WHERE a.item_id = i.id), i.kind, i.owner
              FROM items i
              WHERE EXISTS (SELECT 1 FROM comments c WHERE c.item_id = i.id)
                 OR EXISTS (SELECT 1 FROM approvals a WHERE a.item_id = i.id)
@@ -161,6 +175,8 @@ impl Index {
                 open_threads: r.get::<_, i64>(4)? as usize,
                 last_activity: r.get(5)?,
                 approvals: r.get::<_, i64>(6)? as usize,
+                kind: r.get(7)?,
+                owner: r.get(8)?,
             })
         })?;
         let mut out = Vec::new();

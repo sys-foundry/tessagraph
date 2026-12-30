@@ -39,6 +39,17 @@ impl Index {
         let at = now();
         let tx = self.conn.transaction()?;
 
+        // The first change of an item known only from its file: keep the text it
+        // replaces, or that revision could never be shown or compared again.
+        if before.revision > 0 && before.revision < after.revision {
+            tx.execute(
+                "INSERT INTO revisions(uid, revision, at, actor, body, hash)
+                 VALUES (?1, ?2, ?3, '', ?4, ?5)
+                 ON CONFLICT(uid, revision) DO NOTHING",
+                params![uid, before.revision as i64, at, before.body, sha(&before.body)],
+            )?;
+        }
+
         tx.execute(
             "INSERT INTO revisions(uid, revision, at, actor, body, hash)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)

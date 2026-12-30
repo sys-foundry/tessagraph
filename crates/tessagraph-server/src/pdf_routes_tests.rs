@@ -5,9 +5,8 @@
 //! reference produces an explicit error.
 #![allow(clippy::unwrap_used)]
 
-use crate::{diagram_pdf_bytes, redline_pdf_bytes, search::SearchState, trace::TraceState, App};
+use crate::{diagram_pdf_bytes, redline_pdf_bytes, App};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use tessagraph_core::store::Project;
 use tessagraph_index::Index;
 use tessagraph_typst::folio::PaperFormat;
@@ -45,16 +44,7 @@ fn corpus() -> PathBuf {
 
 fn app_for(root: &Path) -> App {
     let project = Project::load(root).unwrap();
-    App {
-        root: project.root.clone(),
-        index: Mutex::new(Index::open_memory(&project.root).unwrap()),
-        load_lock: Mutex::new(()),
-        hub: Default::default(),
-        schema: Mutex::new(project.schema.clone()),
-        trace: Mutex::new(TraceState::from_project(&project)),
-        search: Mutex::new(SearchState::from_project(&project).unwrap()),
-        project_cache: std::sync::Mutex::new(None),
-    }
+    App::new(Index::open_memory(&project.root).unwrap(), project).expect("app state")
 }
 
 #[test]
@@ -146,7 +136,7 @@ fn route_export_xlsx_repond_pour_un_document_connu() {
 }
 
 #[test]
-fn route_export_pdf_compose_le_fichier_sous_build() {
+fn route_export_pdf_answers_and_leaves_nothing_behind() {
     let root = corpus();
     let app = app_for(&root);
     route(
@@ -156,27 +146,16 @@ fn route_export_pdf_compose_le_fichier_sous_build() {
             .with_path("/api/doc/SRS/export.pdf")
             .into(),
     );
-    // Observable EFFECT: at least one signed PDF under the build directory.
+    let bytes = crate::document_pdf_bytes(&app, "SRS").unwrap();
+    assert!(bytes.starts_with(b"%PDF"), "missing PDF signature");
+    // Each export works in a directory of its own, and leaves none behind.
     let build = tessagraph_core::store::config_dir(&root).join("build");
-    let mut pdfs: Vec<PathBuf> = Vec::new();
-    fn pdfs_sous(dir: &Path, out: &mut Vec<PathBuf>) {
-        for e in std::fs::read_dir(dir).unwrap().flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                pdfs_sous(&p, out);
-            } else if p.extension().map(|x| x == "pdf").unwrap_or(false) {
-                out.push(p);
-            }
-        }
-    }
-    pdfs_sous(&build, &mut pdfs);
-    assert!(!pdfs.is_empty(), "no PDF composed under {}", build.display());
-    let bytes = std::fs::read(&pdfs[0]).unwrap();
-    assert!(
-        bytes.starts_with(b"%PDF"),
-        "missing PDF signature in {:?}",
-        pdfs[0]
-    );
+    let left = std::fs::read_dir(&build)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("export-"))
+        .count();
+    assert_eq!(left, 0);
     // Unknown document: clean failure (never a panic).
     let res = crate::handle_inner(
         &app,

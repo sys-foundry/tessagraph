@@ -70,15 +70,10 @@ impl XlsxRow {
 pub fn export_doc(project: &Project, doc: &DocDef) -> Result<Vec<u8>> {
     let mut items = project.doc_items(doc);
     items.sort_by(|a, b| a.id.cmp(&b.id));
+    let context = project.doc_context(&doc.id);
     let rows: Vec<XlsxRow> = items
         .into_iter()
-        .map(|item| {
-            let prefix = project.config.prefix(item.kind);
-            XlsxRow::of(
-                item,
-                crate::render::document_id(&prefix, &item.pid, &item.id, &item.context),
-            )
-        })
+        .map(|item| XlsxRow::of(item, crate::render::item_document_id(project, item, &context)))
         .collect();
     export_rows(&rows, &doc.title)
 }
@@ -197,6 +192,29 @@ pub fn import_bytes_to_csv(data: &[u8], out_csv: &Path) -> Result<usize> {
         .map_err(anyhow::Error::msg)
         .with_context(|| "lecture xlsx impossible")?;
     import_workbook(wb, out_csv)
+}
+
+/// Import a workbook into a table of a project, or leave the project as it was:
+/// the former table comes back when the project cannot be read with the new one
+/// (an id that exists elsewhere, for instance).
+pub fn import_into_project(root: &Path, out_csv: &Path, data: &[u8]) -> Result<usize> {
+    if let Some(dir) = out_csv.parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+    }
+    let former = match std::fs::read(out_csv) {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e).with_context(|| format!("cannot read {}", out_csv.display())),
+    };
+    let imported = import_bytes_to_csv(data, out_csv)?;
+    if let Err(e) = crate::store::Project::load(root) {
+        match former {
+            Some(bytes) => crate::store::write_atomic(out_csv, &bytes)?,
+            None => std::fs::remove_file(out_csv)?,
+        }
+        return Err(e.context("import refused, nothing was changed"));
+    }
+    Ok(imported)
 }
 
 /// Common body — reads the workbook's FIRST sheet and writes the CSV.

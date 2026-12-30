@@ -7,6 +7,7 @@ repository.workspace = true
 description = "Local editing server: document view (LiveDoc) and parametrable table view over one repository"
 
 [dependencies]
+walkdir = "3"
 # v0.1.7 — embed the whole `assets/web` directory (Vue/Vite bundle),
 # including the hashed filenames emitted by Vite (impossible to enumerate
 # them in hard-coded `include_bytes!`).

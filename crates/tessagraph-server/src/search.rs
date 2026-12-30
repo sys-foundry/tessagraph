@@ -138,6 +138,7 @@ pub fn search_all(app: &App, raw_query: &str) -> Result<String> {
     if q.trim().is_empty() {
         return Ok(serde_json::to_string(&SearchResultsDto { rows: vec![] })?);
     }
+    crate::cached_project(app)?;
     let st = app.search.lock().unwrap_or_else(|e| e.into_inner());
     Ok(serde_json::to_string(&st.query(&q)?)?)
 }

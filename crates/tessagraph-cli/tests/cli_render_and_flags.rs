@@ -320,7 +320,9 @@ fn import_xlsx_replays_export_and_rejects_invalid_file() {
     create_item_doc(&sb, "Imported requirement", "SRS", "2.1");
     let x = sb.ok(&["export-xlsx", "SRS", "--out", "out/export.xlsx"]);
     assert!(x.contains("export.xlsx"), "{x}");
-    // Round-trip: the export feeds the import.
+    // Round-trip: the export feeds another project, where its ids are free.
+    std::fs::remove_dir_all(sb.path().join("items")).expect("items emptied");
+    std::fs::create_dir_all(sb.path().join("items")).expect("items recreated");
     let imp = sb.ok(&["import-xlsx", "out/export.xlsx", "--out", "tables/imported.csv"]);
     assert!(imp.contains("item(s)"), "{imp}");
     let csv = std::fs::read_to_string(sb.path().join("tables/imported.csv")).expect("imported csv readable");
@@ -439,8 +441,28 @@ fn doc_structure_show_add_move_remove_and_release() {
         absent.status.success(),
         "removing an absent block must stay silent and succeed"
     );
-    // Release mark against a nonexistent baseline (tolerated, dated today).
-    let rel = sb.ok(&["doc", "release", "SRS", "--baseline", "ghost-milestone"]);
+    // A release needs a baseline that exists and can be read.
+    for name in ["ghost-milestone", "broken"] {
+        let dir = sb.path().join(".tessagraph/baselines");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("broken.yaml"), "name: [").unwrap();
+        for scope in [["doc", "release", "SRS"], ["collection", "release", "NONE"]] {
+            let mut args = scope.to_vec();
+            args.extend(["--baseline", name]);
+            assert!(!sb.run(&args).status.success(), "{args:?}");
+        }
+        std::fs::remove_file(dir.join("broken.yaml")).unwrap();
+    }
+    assert!(!sb.ok(&["doc", "list"]).contains("released"));
+    // Moving a block that is not in the document changes nothing.
+    for ghost in ["TYPO-0001", &id] {
+        assert!(!sb
+            .run(&["doc", "move", "SRS", ghost, "--section", "3.5 Final"])
+            .status
+            .success());
+    }
+    sb.ok(&["baseline", "create", "milestone"]);
+    let rel = sb.ok(&["doc", "release", "SRS", "--baseline", "milestone"]);
     assert!(rel.contains("sealed"), "{rel}");
     let list = sb.ok(&["doc", "list"]);
     assert!(list.contains("released"), "{list}");
@@ -566,4 +588,140 @@ fn init_without_seal_key_falls_back_to_name_or_directory() {
         stdout.contains("PROJ"),
         "key derived from the directory expected: {stdout}"
     );
+}
+
+#[test]
+fn links_transitions_and_checks_follow_the_project_rules() {
+    let sb = Sandbox::new("rules");
+    init_project(&sb);
+    let req = create_item(&sb, "Source");
+    let other = create_item(&sb, "Other");
+    // `verified_by` leads to a test case.
+    let bad = sb.run(&["link", &req, "verified_by", &other]);
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("test"), "{bad:?}");
+    assert!(!sb
+        .run(&["link", &req, "no_such_relation", &other])
+        .status
+        .success());
+    sb.ok(&["link", &req, "derived_from", &other]);
+    sb.ok(&["links", "check"]);
+
+    // A type may have a workflow of its own.
+    let config = sb.path().join(".tessagraph/config.yaml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        text.replacen(
+            "\nworkflows: {}",
+            "\nworkflows:\n  requirement:\n    draft: [approved]",
+            1,
+        ),
+    )
+    .unwrap();
+    assert!(!sb.run(&["status", &req, "in_review"]).status.success());
+    sb.ok(&["status", &req, "approved"]);
+}
+
+#[test]
+fn a_fresh_project_accepts_what_the_commands_create() {
+    let sb = Sandbox::new("fresh");
+    init_project(&sb);
+    sb.ok(&["new", "acronym", "AEB"]);
+    sb.ok(&["new", "testcase", "Bench", "-a", "method=hil", "--owner", "ana"]);
+    sb.ok(&["testrun", "record", "TC-0001", "--build", "42"]);
+    let check = sb.run(&["check"]);
+    let text = String::from_utf8_lossy(&check.stdout).to_string();
+    for code in ["E-S001", "E-L001", "E-L00", "E-S00"] {
+        assert!(!text.contains(code), "{text}");
+    }
+    // A second run gets its own number, and the first one stays.
+    sb.ok(&["testrun", "record", "TC-0001", "--verdict", "failed"]);
+    let list = sb.ok(&["testrun", "list"]);
+    assert!(list.contains("TR-0001") && list.contains("TR-0002"), "{list}");
+}
+
+#[test]
+fn simultaneous_creations_get_their_own_identifiers() {
+    let sb = Sandbox::new("race");
+    init_project(&sb);
+    std::thread::scope(|s| {
+        for n in 0..8 {
+            let sb = &sb;
+            s.spawn(move || sb.ok(&["new", "requirement", &format!("Item {n}")]));
+        }
+    });
+    let count = std::fs::read_dir(sb.path().join("items")).unwrap().count();
+    assert_eq!(count, 8);
+}
+
+#[test]
+fn identifiers_are_stored_whatever_the_form_of_the_file() {
+    let sb = Sandbox::new("pid-forms");
+    init_project(&sb);
+    let items = sb.path().join("items");
+    std::fs::write(
+        items.join("REQ-0001.md"),
+        "---\n\"id\": REQ-0001\nkind: requirement\ntitle: Quoted\n---\n\nB\n",
+    )
+    .unwrap();
+    std::fs::write(
+        items.join("REQ-0002.md"),
+        "---\nid: REQ-0002\npid: \"\"\nkind: requirement\ntitle: Empty\n---\n\nB\n",
+    )
+    .unwrap();
+    assert!(sb.ok(&["pid", "migrate"]).contains("2 project identifier(s)"));
+    assert!(sb.ok(&["pid", "migrate"]).contains("0 project identifier(s)"));
+    for id in ["REQ-0001", "REQ-0002"] {
+        let text = std::fs::read_to_string(items.join(format!("{id}.md"))).unwrap();
+        assert_eq!(text.matches("pid:").count(), 1, "{text}");
+    }
+}
+
+#[test]
+fn bench_never_empties_a_directory_it_did_not_fill() {
+    let sb = Sandbox::new("bench-guard");
+    let dir = sb.path().join("mine");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("notes.txt"), "keep").unwrap();
+    let target = dir.display().to_string();
+    let out = sb.run(&["bench", "--items", "3", "--dir", &target]);
+    assert!(!out.status.success());
+    assert_eq!(std::fs::read_to_string(dir.join("notes.txt")).unwrap(), "keep");
+}
+
+#[test]
+fn a_replayed_export_is_refused_and_the_project_stays_readable() {
+    let sb = Sandbox::new("replay");
+    init_project(&sb);
+    create_item_doc(&sb, "Exported", "SRS", "2.1");
+    sb.ok(&["export-xlsx", "SRS", "--out", "srs.xlsx"]);
+    let out = sb.run(&["import-xlsx", "srs.xlsx", "--out", "tables/srs.csv"]);
+    assert!(!out.status.success());
+    let message = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(message.contains("nothing was changed"), "{message}");
+    sb.ok(&["list"]);
+}
+
+#[test]
+fn mcp_and_spell_are_ordinary_commands() {
+    let sb = Sandbox::new("direct");
+    init_project(&sb);
+    create_item(&sb, "A");
+    assert_eq!(sb.run(&["mcp"]).status.code(), Some(2));
+    // Closed input: the session ends, and the command succeeds.
+    sb.ok(&[
+        "mcp",
+        "--automation-read-root",
+        "/r",
+        "--automation-write-root=/w",
+    ]);
+    let root = sb.path().display().to_string();
+    let here = bin();
+    let elsewhere = std::process::Command::new(here)
+        .args(["spell", "--root", &root])
+        .current_dir(std::env::temp_dir())
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&elsewhere.stdout).contains("unknown word(s)"));
 }

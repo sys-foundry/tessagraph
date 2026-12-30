@@ -87,6 +87,18 @@ enum TestrunCmd {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Report the words of item bodies that are in no dictionary. A project
+    /// adds its own words, one per line, in `.tessagraph/spell.dic`
+    Spell,
+    /// MCP server over stdio (experimental, no tool exposed yet)
+    Mcp {
+        /// Directory the automation may read (required)
+        #[arg(long, value_name = "DIR")]
+        automation_read_root: Option<String>,
+        /// Directory the automation may write (required)
+        #[arg(long, value_name = "DIR")]
+        automation_write_root: Option<String>,
+    },
     /// Create a new Tessagraph repository
     Init {
         /// Project name
@@ -97,7 +109,8 @@ enum Cmd {
     },
     /// Create a work item
     New {
-        /// requirement | arch | testcase | risk | defect | change | sop
+        /// requirement | arch | testcase | risk | defect | change | sop | acronym,
+        /// or a type of the project
         kind: String,
         /// Title
         title: String,
@@ -330,8 +343,11 @@ enum Cmd {
         /// default unless an authenticating proxy protects the server.
         #[arg(long, default_value = "127.0.0.1")]
         host: std::net::IpAddr,
-        /// v0.1.11 — multi-project mode: every valid subdirectory
-        /// becomes an independent project (single-project `--root` otherwise).
+        /// Host name to answer to, on top of `localhost` and plain addresses:
+        /// the name of an authenticating proxy, for instance. Repeatable.
+        #[arg(long = "allow-host", value_name = "NAME")]
+        allowed_hosts: Vec<String>,
+        /// Serve every project found in this directory, instead of `--root`
         #[arg(long)]
         projects_dir: Option<PathBuf>,
     },
@@ -343,8 +359,8 @@ enum Cmd {
         #[arg(short, long, default_value = "out/export.xlsx")]
         out: PathBuf,
     },
-    /// Import an .xlsx file (first sheet) into a tables/ CSV ingered by
-    /// Project::load — minimal required columns: `id`, `title`
+    /// Import an .xlsx file (first sheet) into a tables/ CSV of the
+    /// project. Required columns: `id`, `title`. Nothing changes if it is refused
     ImportXlsx {
         /// Input .xlsx file
         input: PathBuf,
@@ -494,39 +510,6 @@ enum CollectionCmd {
 }
 
 fn main() {
-    // MCP stdio (experimental), handled before clap: rule 18 (AGENTS.md)
-    // requires an explicit refusal without both automation roots.
-    let cli_args: Vec<String> = std::env::args().skip(1).collect();
-    if cli_args.first().map(String::as_str) == Some("mcp") {
-        let roots = mcp::refuse_without_roots(
-            mcp::flag(&cli_args, "--automation-read-root").as_deref(),
-            mcp::flag(&cli_args, "--automation-write-root").as_deref(),
-        );
-        match roots {
-            Ok((r, w)) => {
-                eprintln!("mcp: automation roots read={r} write={w}");
-                let _ = mcp::run(std::io::stdin().lock(), std::io::stdout().lock());
-            }
-            Err(msg) => {
-                eprintln!("{msg}");
-                std::process::exit(2);
-            }
-        }
-    }
-    // spell — dictionary check of item bodies (front matter skipped),
-    // dispatched before clap like the other direct-entry commands.
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().map(String::as_str) == Some("spell") {
-        let project = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        match spell::run(&project, &mut std::io::stdout().lock(), 20) {
-            Ok(n) => println!("\n{n} unknown word(s)"),
-            Err(err) => {
-                eprintln!("\x1b[31merror\x1b[0m {err:#}");
-                std::process::exit(1);
-            }
-        }
-        return;
-    }
     let cli = Cli::parse();
     if let Err(err) = run(cli) {
         eprintln!("\x1b[31merror\x1b[0m {err:#}");
@@ -536,6 +519,29 @@ fn main() {
 
 fn run(cli: Cli) -> Result<()> {
     match cli.cmd {
+        Cmd::Spell => {
+            let n = spell::run(&cli.root, &mut std::io::stdout().lock(), 20)?;
+            println!("\n{n} unknown word(s)");
+            Ok(())
+        }
+        Cmd::Mcp {
+            automation_read_root,
+            automation_write_root,
+        } => {
+            // Rule 18 (AGENTS.md): an explicit refusal without both roots.
+            match mcp::refuse_without_roots(automation_read_root.as_deref(), automation_write_root.as_deref())
+            {
+                Ok((read, write)) => {
+                    eprintln!("mcp: automation roots read={read} write={write}");
+                    mcp::run(std::io::stdin().lock(), std::io::stdout().lock())?;
+                    Ok(())
+                }
+                Err(message) => {
+                    eprintln!("{message}");
+                    std::process::exit(2);
+                }
+            }
+        }
         Cmd::Acr { cmd } => {
             let p = Project::load(&cli.root)?;
             match cmd {
@@ -546,19 +552,18 @@ fn run(cli: Cli) -> Result<()> {
                         .filter(|f| f.severity == ac::validate::Severity::Error)
                         .count();
                     if json {
-                        let rows: Vec<String> = findings
+                        let rows: Vec<_> = findings
                             .iter()
                             .map(|f| {
-                                format!(
-                                    "{{\"code\":\"{}\",\"severity\":\"{}\",\"item\":\"{}\",\"message\":\"{}\"}}",
-                                    f.code,
-                                    f.severity,
-                                    f.item,
-                                    f.message.replace('"', "'")
-                                )
+                                serde_json::json!({
+                                    "code": f.code,
+                                    "severity": f.severity.to_string(),
+                                    "item": f.item,
+                                    "message": f.message,
+                                })
                             })
                             .collect();
-                        println!("{{\"findings\":[{}],\"errors\":{}}}", rows.join(","), errors);
+                        println!("{}", serde_json::json!({"findings": rows, "errors": errors}));
                     } else if findings.is_empty() {
                         println!("acronyms: no findings");
                     } else {
@@ -621,6 +626,7 @@ fn run(cli: Cli) -> Result<()> {
             context,
             attrs,
         } => {
+            let _lock = Project::lock(&cli.root)?;
             let project = Project::load(&cli.root)?;
             let kind = Kind::from_str(&kind)?;
             // Object-level context first; the document's is only a default.
@@ -747,19 +753,9 @@ fn run(cli: Cli) -> Result<()> {
 
         Cmd::Link { from, rel, to } => {
             let mut project = Project::load(&cli.root)?;
-            project.get(&to)?;
-            let rule = project
-                .config
-                .link_rule(&rel)
-                .with_context(|| format!("unknown relation `{rel}`"))?;
-            let item = project.get(&from)?;
-            if item.kind != rule.from {
-                bail!(
-                    "`{rel}` starts from a {} but `{from}` is a {}",
-                    rule.from.label().to_lowercase(),
-                    item.kind.label().to_lowercase()
-                );
-            }
+            let (source, target) = (project.get(&from)?.kind, project.get(&to)?.kind);
+            check_relation(&project, &rel, source, target)
+                .with_context(|| format!("cannot link `{from}` to `{to}`"))?;
             let item = project.get_mut(&from)?;
             item.add_link(&rel, &to);
             item.revision += 1;
@@ -792,10 +788,11 @@ fn run(cli: Cli) -> Result<()> {
                 println!("{id} is already `{target}`");
                 return Ok(());
             }
-            if !project.config.can_transition(from, target) {
+            let kind = item.kind;
+            if !project.config.can_transition_kind(kind, from, target) {
                 let allowed: Vec<String> = project
                     .config
-                    .allowed_next(from)
+                    .allowed_next_kind(kind, from)
                     .iter()
                     .map(|s| s.to_string())
                     .collect();
@@ -1203,6 +1200,10 @@ fn run(cli: Cli) -> Result<()> {
                     position,
                 } => {
                     let mut doc = ac::doclib::Document::load(&project.root, &id)?;
+                    project.get(&item)?;
+                    if !doc.contains(&item) {
+                        bail!("{item} is not a block of {id}: use `doc add` first");
+                    }
                     doc.place(&item, &section, position);
                     doc.save(&project.root)?;
                     println!("{id}  {item} -> {section}  (rev {})", doc.revision);
@@ -1220,10 +1221,11 @@ fn run(cli: Cli) -> Result<()> {
                 }
                 DocCmd::Release { id, baseline } => {
                     let mut doc = ac::doclib::Document::load(&project.root, &id)?;
-                    let (bname, bdate) = match baseline::load(&project, &baseline) {
-                        Ok(b) => (b.name.clone(), b.created.clone()),
-                        Err(_) => (baseline.clone(), ac::baseline::today_iso()),
-                    };
+                    // A release points to what it froze: that baseline must exist
+                    // and be readable.
+                    let frozen = baseline::load(&project, &baseline)
+                        .with_context(|| format!("nothing released: baseline `{baseline}` cannot be used"))?;
+                    let (bname, bdate) = (frozen.name, frozen.created);
                     doc.release = Some(ac::doclib::Release {
                         revision: doc.revision,
                         baseline: bname.clone(),
@@ -1310,10 +1312,11 @@ fn run(cli: Cli) -> Result<()> {
                 }
                 CollectionCmd::Release { id, baseline } => {
                     let mut c = ac::doclib::Collection::load(&project.root, &id)?;
-                    let (bname, bdate) = match baseline::load(&project, &baseline) {
-                        Ok(b) => (b.name.clone(), b.created.clone()),
-                        Err(_) => (baseline.clone(), ac::baseline::today_iso()),
-                    };
+                    // A release points to what it froze: that baseline must exist
+                    // and be readable.
+                    let frozen = baseline::load(&project, &baseline)
+                        .with_context(|| format!("nothing released: baseline `{baseline}` cannot be used"))?;
+                    let (bname, bdate) = (frozen.name, frozen.created);
                     c.release = Some(ac::doclib::Release {
                         revision: 1,
                         baseline: bname.clone(),
@@ -1568,7 +1571,11 @@ fn run(cli: Cli) -> Result<()> {
                 std::fs::create_dir_all(parent)?;
             }
             std::fs::write(&out_path, &bytes)?;
-            println!("{doc}  {} ({} item(s))", out_path.display(), project.doc_items(&d).len());
+            println!(
+                "{doc}  {} ({} item(s))",
+                out_path.display(),
+                project.doc_items(&d).len()
+            );
             Ok(())
         }
 
@@ -1581,7 +1588,14 @@ fn run(cli: Cli) -> Result<()> {
             if let Some(parent) = out_path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            let n = tessagraph_core::xlsx::import_to_csv(&input, &out_path)?;
+            // Into a project: all or nothing, the project stays readable.
+            let n = if Project::load(&cli.root).is_ok() {
+                let data =
+                    std::fs::read(&input).with_context(|| format!("cannot read {}", input.display()))?;
+                tessagraph_core::xlsx::import_into_project(&cli.root, &out_path, &data)?
+            } else {
+                tessagraph_core::xlsx::import_to_csv(&input, &out_path)?
+            };
             println!("{}  -> {} ({} item(s))", input.display(), out_path.display(), n);
             Ok(())
         }
@@ -1589,20 +1603,25 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Serve {
             port,
             host,
+            allowed_hosts,
             projects_dir,
-        } => match projects_dir {
-            Some(dir) => {
+        } => {
+            let listen = tessagraph_server::Listen {
+                host,
+                port,
+                allowed_hosts,
+            };
+            if let Some(dir) = projects_dir {
                 let dir = std::env::current_dir()?.join(&dir).canonicalize().unwrap_or(dir);
-                tessagraph_server::serve_projects(dir, host, port)
-            }
-            None => {
+                tessagraph_server::serve_projects(dir, listen)
+            } else {
                 let root = std::env::current_dir()?
                     .join(&cli.root)
                     .canonicalize()
                     .unwrap_or_else(|_| cli.root.clone());
-                tessagraph_server::serve(root, host, port)
+                tessagraph_server::serve(root, listen)
             }
-        },
+        }
 
         Cmd::Ui { doc, out } => {
             let root = std::env::current_dir()?
@@ -1686,30 +1705,14 @@ fn run(cli: Cli) -> Result<()> {
                         data["seal"].as_str().unwrap_or("—"),
                         data["key_fingerprint"].as_str().unwrap_or("—")
                     );
-                    // Append-only ledger: the digest of every dossier ever issued.
-                    let ledger =
-                        tessagraph_core::store::config_dir(&project.root).join("dossier-ledger.jsonl");
-                    if let Some(dir) = ledger.parent() {
-                        let _ = std::fs::create_dir_all(dir);
-                    }
-                    let line = format!(
-                        "{{\"at\":\"{}\",\"digest\":\"{}\",\"seal\":\"{}\",\"items\":{}}}\n",
-                        data["generated_at"].as_str().unwrap_or(""),
-                        digest,
-                        data["seal"].as_str().unwrap_or(""),
-                        data["counts"]["items"]
-                    );
-                    use std::io::Write;
-                    if let Ok(mut f) = std::fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(&ledger)
-                    {
-                        let _ = f.write_all(line.as_bytes());
-                    }
                     let path = tessagraph_core::render::render_template_json(
                         &project, "dossier", "dossier", &data, &out,
                     )?;
+                    // Append-only ledger: the digest of every dossier ever issued.
+                    // Without its entry, the dossier does not count as issued.
+                    record_dossier(&project.root, &data).with_context(|| {
+                        format!("{} was written but could not be recorded", path.display())
+                    })?;
                     println!("{}", path.display());
                 }
             };
@@ -1719,48 +1722,37 @@ fn run(cli: Cli) -> Result<()> {
             let mut project = Project::load(&cli.root)?;
             match cmd {
                 PidCmd::Migrate => {
-                    let missing: Vec<String> = project
+                    let _lock = Project::lock(&cli.root)?;
+                    project = Project::load(&cli.root)?;
+                    let missing: Vec<ac::WorkItem> = project
                         .items
                         .values()
                         .filter(|i| i.pid.trim().is_empty())
-                        .map(|i| i.id.clone())
+                        .cloned()
                         .collect();
+                    let mut number: u64 = Project::pid_number(&project.next_pid()).parse()?;
                     let mut assigned = 0usize;
-                    for id in missing {
-                        // Re-load each time: next_pid reads the current state.
-                        project = Project::load(&cli.root)?;
-                        let pid = project.next_pid();
-                        let path = project.item_path(&id);
-                        let text = std::fs::read_to_string(&path)?;
-                        let mut out = String::with_capacity(text.len() + 24);
-                        let mut done = false;
-                        for line in text.lines() {
-                            out.push_str(line);
-                            out.push('\n');
-                            if !done && line.starts_with("id:") {
-                                out.push_str(&format!("pid: {pid}\n"));
-                                done = true;
-                            }
+                    let mut in_tables = 0usize;
+                    for mut item in missing {
+                        if item.table {
+                            in_tables += 1;
+                            continue;
                         }
-                        std::fs::write(&path, out)?;
+                        item.pid = project.pid(number);
+                        project.save(&item)?;
+                        number += 1;
                         assigned += 1;
+                    }
+                    if in_tables > 0 {
+                        println!("{in_tables} row(s) of tables/ left as they are: add a `pid` column there");
                     }
                     println!("{assigned} project identifier(s) assigned");
                 }
                 PidCmd::List { limit } => {
                     println!("{:<14} {:<10} document identifier", "internal id", "project");
                     for item in project.items.values().take(limit) {
-                        let ctx = if item.context.trim().is_empty() {
-                            project.doc_context(&item.doc)
-                        } else {
-                            item.context.clone()
-                        };
-                        let doc_id = ac::render::document_id(
-                            &project.config.prefix(item.kind),
-                            &item.pid,
-                            &item.id,
-                            &ctx.to_ascii_uppercase(),
-                        );
+                        let doc_id =
+                            ac::render::item_document_id(&project, item, &project.doc_context(&item.doc));
                         println!(
                             "{:<14} {:<10} {}",
                             item.id,
@@ -1797,6 +1789,79 @@ fn run(cli: Cli) -> Result<()> {
     }
 }
 
+/// Marks a directory that `bench` filled, and may therefore empty.
+const CORPUS_MARK: &str = ".tessagraph/bench-corpus";
+
+/// Empty the directory of a former corpus. Anything else in it was not made by
+/// `bench`: it is never deleted.
+fn clear_corpus(dir: &Path) -> Result<()> {
+    let empty = match std::fs::read_dir(dir) {
+        Ok(mut entries) => entries.next().is_none(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e).with_context(|| format!("cannot read {}", dir.display())),
+    };
+    if empty {
+        return Ok(());
+    }
+    if !dir.join(CORPUS_MARK).is_file() {
+        bail!(
+            "{} is not empty and is not a benchmark corpus: choose another directory",
+            dir.display()
+        );
+    }
+    std::fs::remove_dir_all(dir).with_context(|| format!("cannot empty {}", dir.display()))
+}
+
+/// Whether the project's own metamodel, or `config.links` without one, lets a
+/// relation go from one type to the other.
+fn check_relation(project: &Project, rel: &str, from: Kind, to: Kind) -> Result<()> {
+    let label = |k: Kind| k.label().to_lowercase();
+    if project.schema.customised {
+        let link = project
+            .schema
+            .link(rel)
+            .with_context(|| format!("unknown relation `{rel}`"))?;
+        if !link.allows(&from, &to) {
+            bail!("`{rel}` does not go from a {} to a {}", label(from), label(to));
+        }
+        return Ok(());
+    }
+    let rule = project
+        .config
+        .link_rule(rel)
+        .with_context(|| format!("unknown relation `{rel}`"))?;
+    if from != rule.from {
+        bail!(
+            "`{rel}` starts from a {}, not from a {}",
+            label(rule.from),
+            label(from)
+        );
+    }
+    if to != rule.to {
+        bail!("`{rel}` leads to a {}, not to a {}", label(rule.to), label(to));
+    }
+    Ok(())
+}
+
+fn record_dossier(root: &Path, data: &serde_json::Value) -> Result<()> {
+    use std::io::Write;
+    let ledger = tessagraph_core::store::config_dir(root).join("dossier-ledger.jsonl");
+    let entry = serde_json::json!({
+        "at": data["generated_at"],
+        "digest": data["digest"],
+        "seal": data["seal"],
+        "items": data["counts"]["items"],
+    });
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&ledger)
+        .with_context(|| format!("cannot open {}", ledger.display()))?;
+    file.write_all(format!("{entry}\n").as_bytes())
+        .and_then(|()| file.sync_all())
+        .with_context(|| format!("cannot write {}", ledger.display()))
+}
+
 /// Synthetic corpus generator + measurements. This is the honest answer to
 /// "does it hold at 10^6?": the numbers below come from a real run.
 fn bench(dir: &Path, count: usize, reuse: bool) -> Result<()> {
@@ -1816,10 +1881,11 @@ fn bench(dir: &Path, count: usize, reuse: bool) -> Result<()> {
     let shard = |n: u64| n / 5000;
 
     if !reuse {
-        let _ = std::fs::remove_dir_all(dir);
+        clear_corpus(dir)?;
         println!("generating {count} artefacts in {} …", dir.display());
         let t = Instant::now();
         std::fs::create_dir_all(dir.join(".tessagraph"))?;
+        std::fs::write(dir.join(CORPUS_MARK), "generated by `tessagraph bench`\n")?;
         let mut cfg = tessagraph_core::config::default_config("Benchmark corpus", "BEN");
         cfg.layout = "shard".into();
         std::fs::write(
@@ -2035,6 +2101,10 @@ fn derive_key(name: &str) -> String {
 
 // ------------------------------------------------------------------ test runs
 fn cmd_testrun(root: &std::path::Path, action: TestrunCmd) -> anyhow::Result<()> {
+    let _lock = match action {
+        TestrunCmd::Record { .. } => Some(Project::lock(root)?),
+        TestrunCmd::List { .. } => None,
+    };
     let p = tessagraph_core::store::Project::load(root)?;
     match action {
         TestrunCmd::List { case } => {
@@ -2088,24 +2158,8 @@ fn cmd_testrun(root: &std::path::Path, action: TestrunCmd) -> anyhow::Result<()>
             if !["passed", "failed", "blocked", "skipped"].contains(&verdict.as_str()) {
                 anyhow::bail!("unknown verdict `{verdict}` — passed | failed | blocked | skipped");
             }
-            let cfg_text = std::fs::read_to_string(tessagraph_core::store::Project::config_path(root))?;
-            let cfg: tessagraph_core::yaml::Value = tessagraph_core::yaml::from_str(&cfg_text)?;
-            let prefix = cfg
-                .get("prefixes")
-                .and_then(|m| m.get("testrun"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("TR")
-                .to_string();
-            let head = format!("{prefix}-");
-            let mut max = 0u32;
-            for id in p.items.keys() {
-                if let Some(rest) = id.strip_prefix(&head) {
-                    if let Ok(n) = rest.parse::<u32>() {
-                        max = max.max(n);
-                    }
-                }
-            }
-            let id = format!("{head}{:04}", max + 1);
+            let kind = Kind::from_str("testrun")?;
+            let id = p.next_id(kind, "");
             let date = if at.trim().is_empty() {
                 today_iso()
             } else {
@@ -2121,37 +2175,30 @@ fn cmd_testrun(root: &std::path::Path, action: TestrunCmd) -> anyhow::Result<()>
             } else {
                 executor.trim().to_string()
             };
-            let title = format!("{} — {}", target.title, verdict);
-            let pid = p.next_pid();
-            let body = if notes.trim().is_empty() {
+            let mut run = ac::WorkItem::new(&id, kind, format!("{} — {}", target.title, verdict));
+            run.pid = p.next_pid();
+            run.status = Status::from_str(status)?;
+            run.owner = executor.clone();
+            run.doc = target.doc.clone();
+            run.section = target.section.clone();
+            for (key, value) in [
+                ("results", results.join("\n")),
+                ("verdict", verdict.clone()),
+                ("executed_at", date.clone()),
+                ("executor", executor),
+                ("build", build),
+            ] {
+                if !value.trim().is_empty() {
+                    run.attrs.insert(key.to_string(), value);
+                }
+            }
+            run.add_link("executes", &target.id);
+            run.body = if notes.trim().is_empty() {
                 format!("Run of `{}`: **{verdict}**.", target.id)
             } else {
                 notes.trim().to_string()
             };
-            let path = p.item_path(&id);
-            if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir)?;
-            }
-            let yaml = tessagraph_core::yaml::to_string(&serde_json::json!({
-                "id": id,
-                "pid": pid,
-                "kind": "testrun",
-                "title": title,
-                "status": status,
-                "revision": 1,
-                "owner": executor,
-                "doc": target.doc,
-                "section": target.section,
-                "attrs": {
-                    "results": results.join("\n"),
-                    "verdict": verdict,
-                    "executed_at": date,
-                    "executor": executor,
-                    "build": build,
-                },
-                "links": [{ "rel": "executes", "to": target.id }],
-            }))?;
-            std::fs::write(&path, format!("---\n{}---\n\n{}\n", yaml, body))?;
+            p.save(&run)?;
             println!("{id}  {case}  {verdict}  {date}");
             Ok(())
         }
@@ -2216,6 +2263,9 @@ fn cmd_links(root: &std::path::Path, action: LinksCmd) -> anyhow::Result<()> {
                 println!("{:<12} {}", id, msg);
             }
             println!("\n{} link metamodel deviation(s)", rows.len());
+            if !rows.is_empty() {
+                std::process::exit(1);
+            }
             Ok(())
         }
     }

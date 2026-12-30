@@ -7,7 +7,6 @@
 
 use crate::{search, trace};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use tessagraph_core::store::Project;
 use tessagraph_index::Index;
 
@@ -63,16 +62,7 @@ fn corpus_1200() -> PathBuf {
 
 fn app_for(root: &Path) -> crate::App {
     let project = Project::load(root).unwrap();
-    crate::App {
-        root: project.root.clone(),
-        index: Mutex::new(Index::open_memory(&project.root).unwrap()),
-        load_lock: Mutex::new(()),
-        hub: Default::default(),
-        schema: Mutex::new(project.schema.clone()),
-        trace: Mutex::new(trace::TraceState::from_project(&project)),
-        search: Mutex::new(search::SearchState::from_project(&project).unwrap()),
-        project_cache: std::sync::Mutex::new(None),
-    }
+    crate::App::new(Index::open_memory(&project.root).unwrap(), project).expect("app state")
 }
 
 fn check(label: &str, d: std::time::Duration) {
