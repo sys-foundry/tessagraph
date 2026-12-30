@@ -19,6 +19,11 @@ pub const BAND: f64 = 5.0;
 /// ISO 5457 margins: binding on the left, 10 mm elsewhere.
 pub const MARGIN_BINDING: f64 = 20.0;
 pub const MARGIN_OTHER: f64 = 10.0;
+/// Clearance between the diagram and what surrounds it.
+const CLEARANCE: f64 = 4.0;
+/// Rows of the title block: fixed, so that no field can push it into the
+/// diagram. The title has two lines, the others one.
+const TITLE_ROWS: [f64; 5] = [10.0, 14.0, 10.0, 10.0, 7.0];
 const COLS: usize = 8;
 const ROWS: usize = 6;
 const LETTERS: [&str; ROWS] = ["A", "B", "C", "D", "E", "F"];
@@ -125,14 +130,27 @@ fn mm(v: f64) -> String {
     format!("{:.2}mm", v)
 }
 
-/// Title-block field: small capitalised legend + value (or "—").
-fn field(label: &str, value: &str) -> String {
-    let v = if value.trim().is_empty() {
+/// Title-block field: small capitalised legend + value (or "—"), cut at
+/// `max_chars` with an ellipsis and clipped to the `row` it stands in.
+fn field(label: &str, value: &str, row: usize, max_chars: usize) -> String {
+    let value = value.trim();
+    let v = if value.is_empty() {
         "—".to_string()
     } else {
-        format!("#text(size: 9pt)[{}]", super::esc_typst(value))
+        let mut text: String = value.chars().take(max_chars).collect();
+        if value.chars().count() > max_chars {
+            text.pop();
+            text.push('…');
+        }
+        format!("#text(size: 9pt)[{}]", super::esc_typst(&text))
     };
-    format!("#text(size: 6pt, fill: rgb(\"{FADED}\"))[{}] \\ {}", label, v)
+    let height = TITLE_ROWS.get(row).copied().unwrap_or(BAND);
+    format!(
+        "#block(width: 100%, height: {}, inset: (x: 5pt, y: 4pt), clip: true)[#set par(leading: 0.5em); #text(size: 6pt, fill: rgb(\"{FADED}\"))[{}] \\ {}]",
+        mm(height),
+        label,
+        v
+    )
 }
 
 /// Trait dans la bande de zonage, position absolue depuis le coin de page.
@@ -260,20 +278,20 @@ fn frame_typ(d: &Dims) -> String {
 /// its bottom edge rests on the inner frame (above the bottom band),
 /// i.e. right margin + band = 15 mm from the page edge.
 fn cartouche_typ(cart: &Cartouche, folio_no: usize) -> String {
-    let f = |label: &str, value: &str| field(label, value);
+    let rows = TITLE_ROWS.map(mm).join(", ");
     format!(
-        "#place(bottom + right, dx: {}, dy: {}, box(width: 180mm, table(columns: (1fr, 1fr, 1fr, 1fr), stroke: 0.6pt + rgb(\"{INK}\"), inset: 5pt, align: left + horizon, table.cell(colspan: 4)[{}], table.cell(colspan: 2)[{}], table.cell(colspan: 2)[{}], table.cell(colspan: 2)[{}], table.cell(colspan: 2)[{}], [{}], [{}], [{}], [{}], table.cell(colspan: 4, align: right + horizon)[#text(size: 8pt)[Folio {}/{}]])))\n",
+        "#place(bottom + right, dx: {}, dy: {}, box(width: 180mm, table(columns: (1fr, 1fr, 1fr, 1fr), rows: ({rows}), stroke: 0.6pt + rgb(\"{INK}\"), inset: 0pt, align: left + top, table.cell(colspan: 4)[{}], table.cell(colspan: 2)[{}], table.cell(colspan: 2)[{}], table.cell(colspan: 2)[{}], table.cell(colspan: 2)[{}], [{}], [{}], [{}], [{}], table.cell(colspan: 4, align: right + horizon, inset: 5pt)[#text(size: 8pt)[Folio {}/{}]])))\n",
         mm(-(MARGIN_OTHER + BAND)),
         mm(-(MARGIN_OTHER + BAND)),
-        f("ORGANISATION", &cart.org),
-        f("DOCUMENT TITLE", &cart.title),
-        f("SUBTITLE / SECTION", &cart.subtitle),
-        f("IDENTIFICATION NO.", &cart.doc_id),
-        f("DOCUMENT TYPE", &cart.doc_type),
-        f("REVISION", &cart.revision),
-        f("ISSUE DATE", &cart.date),
-        f("AUTHOR", &cart.author),
-        f("CHECKED", &cart.checker),
+        field("ORGANISATION", &cart.org, 0, 100),
+        field("DOCUMENT TITLE", &cart.title, 1, 100),
+        field("SUBTITLE / SECTION", &cart.subtitle, 1, 100),
+        field("IDENTIFICATION NO.", &cart.doc_id, 2, 50),
+        field("DOCUMENT TYPE", &cart.doc_type, 2, 50),
+        field("REVISION", &cart.revision, 3, 24),
+        field("ISSUE DATE", &cart.date, 3, 24),
+        field("AUTHOR", &cart.author, 3, 24),
+        field("CHECKED", &cart.checker, 3, 24),
         folio_no,
         cart.folio_total
     )
@@ -284,16 +302,16 @@ fn cartouche_typ(cart: &Cartouche, folio_no: usize) -> String {
 fn page_typ(svg_name: &str, cart: &Cartouche, d: &Dims, folio_no: usize) -> String {
     let mut out = String::new();
     out.push_str(&frame_typ(d));
-    // SVG area: usable frame (width − 8 mm) height-limited to the inner
-    // area minus the title block (~30 mm) and the 4 mm safety;
-    // `fit: "contain"` guarantees no block touches frame or title block.
+    // The diagram is scaled to fit between the frame and the title block,
+    // whose height is known: nothing it draws can reach either of them.
+    let title_block: f64 = TITLE_ROWS.iter().sum();
     out.push_str(&format!(
-        "#place(top + left, dx: {}, dy: {}, box(width: {}, height: {}, image(\"{}\", width: 100%, height: 100%, fit: \"contain\")))\n",
-        mm(d.inner_x() + 4.0),
-        mm(d.inner_y() + 4.0),
-        mm(d.inner_w() - 8.0),
-        mm(d.inner_h() - 40.0),
-        super::esc_typst(svg_name)
+        "#place(top + left, dx: {}, dy: {}, box(width: {}, height: {}, image({}, width: 100%, height: 100%, fit: \"contain\")))\n",
+        mm(d.inner_x() + CLEARANCE),
+        mm(d.inner_y() + CLEARANCE),
+        mm(d.inner_w() - 2.0 * CLEARANCE),
+        mm(d.inner_h() - title_block - 2.0 * CLEARANCE),
+        tessagraph_core::md::typst_str(svg_name)
     ));
     out.push_str(&cartouche_typ(cart, folio_no));
     out
@@ -385,6 +403,17 @@ mod tests {
             checker: String::new(),
             folio_total: 2,
         }
+    }
+
+    #[test]
+    fn names_and_long_fields_keep_the_page_valid() {
+        let mut long = cart();
+        long.title = "Electronic braking system ".repeat(40);
+        let typ = folio_typ(&["SYS\"REQ-F01.svg".to_string()], &long, PaperFormat::A4);
+        assert!(typ.contains(r#"image("SYS\"REQ-F01.svg","#), "{typ}");
+        assert!(typ.contains('…') && !typ.contains(long.title.trim()));
+        // 180 mm of drawing area, minus the title block and the clearances.
+        assert!(typ.contains("height: 121.00mm, image("), "{typ}");
     }
 
     #[test]

@@ -44,6 +44,11 @@ pub const GAP_X: f64 = 90.0;
 pub const GAP_Y: f64 = 36.0;
 pub const MARGIN: f64 = 30.0;
 
+/// Connector boxes: height, gap between two of them and distance to the edge.
+const CONN_H: f64 = 30.0;
+const CONN_GAP: f64 = 8.0;
+const CONN_EDGE: f64 = 4.0;
+
 const LETTERS: [&str; 6] = ["A", "B", "C", "D", "E", "F"];
 
 /// Side of a constrained port on a block.
@@ -224,9 +229,34 @@ fn rel_short(rel: &str) -> String {
 /// the column `1`–`8` (left → right) and the row `A`–`F` (top → bottom).
 /// An exit connector on the right of the folio therefore lands in column 7–8.
 fn cell_at(x: f64, y: f64, w: f64, h: f64, total_w: f64, total_h: f64) -> String {
-    let col = (((x + w / 2.0) / total_w * 8.0).floor() as usize).clamp(1, 8);
-    let row = (((y + h / 2.0) / total_h * 6.0).floor() as usize).clamp(1, 6);
+    let col = (((x + w / 2.0) / total_w * 8.0).floor() as usize + 1).clamp(1, 8);
+    let row = (((y + h / 2.0) / total_h * 6.0).floor() as usize + 1).clamp(1, 6);
     format!("{}{}", LETTERS[row - 1], col)
+}
+
+/// Width of a connector box: the longest of its two lines, so that no
+/// identifier is ever truncated.
+fn connector_width(c: &Connector) -> f64 {
+    let longest = c.ref_text().chars().count().max(c.remote_label().chars().count());
+    (longest as f64 * 5.6 + 18.0).max(70.0)
+}
+
+/// Width of the widest connector of a side, 0 when it has none.
+fn connector_column_width(folio: &Folio, side: ConnDir) -> f64 {
+    folio
+        .connectors
+        .iter()
+        .filter(|c| c.dir == side)
+        .map(connector_width)
+        .fold(0.0, f64::max)
+}
+
+/// Bottom of the connectors of a side once stacked, 0 when it has none.
+fn connector_column_bottom(folio: &Folio, side: ConnDir) -> f64 {
+    match folio.connectors.iter().filter(|c| c.dir == side).count() {
+        0 => 0.0,
+        n => MARGIN + n as f64 * (CONN_H + CONN_GAP) - CONN_GAP,
+    }
 }
 
 /// Cuts a title into word lines (`max_chars` per line, at most
@@ -446,12 +476,26 @@ impl LayoutEngine for OrthogonalLayeredEngine {
             }
         }
         let nlayers = layer.values().copied().max().unwrap_or(0) + 1;
+        // Connector boxes stand in gutters of their own, on either side of the
+        // blocks: they never cover one, and the links have room to turn.
+        let in_w = connector_column_width(folio, ConnDir::In);
+        let out_w = connector_column_width(folio, ConnDir::Out);
+        let left = if in_w > 0.0 {
+            CONN_EDGE + in_w + GAP_X
+        } else {
+            MARGIN
+        };
+        let right = if out_w > 0.0 {
+            CONN_EDGE + out_w + GAP_X
+        } else {
+            MARGIN
+        };
         let mut col: Vec<usize> = vec![0; nlayers];
         let mut rects: HashMap<String, Rect> = HashMap::new();
         let mut placed: Vec<PlacedBlock> = Vec::new();
         for b in &folio.blocks {
             let l = layer.get(&b.id).copied().unwrap_or(0);
-            let x = MARGIN + l as f64 * (BLOCK_W + GAP_X);
+            let x = left + l as f64 * (BLOCK_W + GAP_X);
             let y = MARGIN + col[l] as f64 * (BLOCK_H + GAP_Y);
             col[l] += 1;
             // The block height is fitted to its text BEFORE the layout:
@@ -466,9 +510,14 @@ impl LayoutEngine for OrthogonalLayeredEngine {
                 rect: r,
             });
         }
-        let max_col = col.iter().copied().max().unwrap_or(1);
-        let width = MARGIN * 2.0 + nlayers as f64 * BLOCK_W + (nlayers as f64 - 1.0) * GAP_X;
-        let height = MARGIN * 2.0 + max_col as f64 * BLOCK_H + (max_col as f64 - 1.0) * GAP_Y;
+        let width = left + nlayers as f64 * BLOCK_W + (nlayers as f64 - 1.0) * GAP_X + right;
+        // As high as the tallest column, blocks or connectors.
+        let bottom = [ConnDir::In, ConnDir::Out]
+            .into_iter()
+            .map(|side| connector_column_bottom(folio, side))
+            .chain(placed.iter().map(|b| b.rect.y + b.rect.h))
+            .fold(0.0, f64::max);
+        let height = bottom + MARGIN;
 
         let mut routes: Vec<Route> = Vec::new();
         for e in &folio.edges {
@@ -489,99 +538,58 @@ impl LayoutEngine for OrthogonalLayeredEngine {
             });
         }
 
-        // Off-page connectors: boxes on the folio edges, connected to the
-        // carrying block by an orthogonal polyline. Grid cell recomputed
-        // from the real coordinates of the box; final width
-        // fitted to the text.
-        const CONN_H: f64 = 30.0;
-        const CONN_GAP: f64 = 8.0;
-        // Vertical alignment: every reference targets the vertical centre of its
-        // carrying block (as horizontal a link as possible) instead of
-        // stacking at the edge head. Minimal collision resolution: one
-        // sliding pass per side (sort by desired y, push by one gap,
-        // re-clamping into the usable area).
-        let mut desired: Vec<f64> = Vec::new();
-        for c in &folio.connectors {
-            let dy = match rects.get(&c.block_id) {
+        // Off-page connectors: one box per reference in its gutter, linked to
+        // the carrying block. Each box aims at the centre of its block; the
+        // ones that would touch are spread out, downwards then back up, which
+        // always fits because the folio is as high as the whole stack.
+        let mut tops: Vec<f64> = folio
+            .connectors
+            .iter()
+            .map(|c| match rects.get(&c.block_id) {
                 Some(rb) => rb.y + rb.h / 2.0 - CONN_H / 2.0,
                 None => MARGIN,
-            };
-            desired.push(dy);
-        }
+            })
+            .collect();
         for side in [ConnDir::Out, ConnDir::In] {
             let mut order: Vec<usize> = (0..folio.connectors.len())
                 .filter(|&k| folio.connectors[k].dir == side)
                 .collect();
-            order.sort_by(|&a, &b| desired[a].total_cmp(&desired[b]));
-            let mut prev_bottom = MARGIN - CONN_GAP;
-            for k in order {
-                let y = desired[k]
-                    .max(prev_bottom + CONN_GAP)
-                    .clamp(MARGIN, height - MARGIN - CONN_H);
-                desired[k] = y;
-                prev_bottom = y + CONN_H;
+            order.sort_by(|&a, &b| tops[a].total_cmp(&tops[b]));
+            let mut free_from = MARGIN;
+            for &k in &order {
+                tops[k] = tops[k].max(free_from);
+                free_from = tops[k] + CONN_H + CONN_GAP;
+            }
+            let mut free_to = height - MARGIN;
+            for &k in order.iter().rev() {
+                tops[k] = tops[k].min(free_to - CONN_H);
+                free_to = tops[k] - CONN_GAP;
             }
         }
-        let mut boxes: Vec<Rect> = Vec::new();
-        for (k, c) in folio.connectors.iter().enumerate() {
-            let x = match c.dir {
-                ConnDir::Out => width - 74.0,
-                ConnDir::In => 4.0,
-            };
-            boxes.push(Rect {
-                x,
-                y: desired[k],
-                w: 70.0,
-                h: CONN_H,
-            });
-        }
-        // The cell depends on the real position: write-back into the
-        // folio before producing the reference texts.
-        for (k, r) in boxes.iter().enumerate() {
-            let cell = cell_at(r.x, r.y, r.w, r.h, width, height);
-            folio.connectors[k].cell = cell;
-        }
         let mut conn_boxes: Vec<ConnBox> = Vec::new();
-        for (k, r0) in boxes.iter().enumerate() {
-            let c = &folio.connectors[k];
-            // Width fitted to the longest text (cross-reference or
-            // relation/target line) — the texts are rendered later,
-            // after the matching of twins.
-            // Width sized on the longest of the two lines
-            // (cross-reference or remote identifier), comfortable padding:
-            // no identifier is ever truncated.
-            let label = c.remote_label();
-            let text_w = c.ref_text().chars().count().max(label.chars().count()) as f64;
-            let w = (text_w * 5.6 + 18.0).max(70.0);
+        for (c, &y) in folio.connectors.iter_mut().zip(&tops) {
+            let w = connector_width(c);
             let x = match c.dir {
-                ConnDir::Out => width - w - 4.0,
-                ConnDir::In => 4.0,
+                ConnDir::Out => width - w - CONN_EDGE,
+                ConnDir::In => CONN_EDGE,
             };
-            let r = Rect {
-                x,
-                y: r0.y,
-                w,
-                h: CONN_H,
-            };
+            let r = Rect { x, y, w, h: CONN_H };
+            // The grid cell depends on the real position.
+            c.cell = cell_at(r.x, r.y, r.w, r.h, width, height);
             if let Some(rb) = rects.get(&c.block_id) {
-                match c.dir {
-                    ConnDir::Out => {
-                        let a = anchor(rb, PortSide::East);
-                        let b = (r.x, r.y + r.h / 2.0);
-                        routes.push(Route {
-                            points: route_ortho(a, PortSide::East, b, PortSide::West),
-                            label: c.rel.clone(),
-                        });
-                    }
-                    ConnDir::In => {
-                        let a = (r.x + r.w, r.y + r.h / 2.0);
-                        let b = anchor(rb, PortSide::West);
-                        routes.push(Route {
-                            points: route_ortho(a, PortSide::East, b, PortSide::West),
-                            label: c.rel.clone(),
-                        });
-                    }
-                }
+                let (from, to) = match c.dir {
+                    ConnDir::Out => (rb, &r),
+                    ConnDir::In => (&r, rb),
+                };
+                routes.push(Route {
+                    points: route_ortho(
+                        anchor(from, PortSide::East),
+                        PortSide::East,
+                        anchor(to, PortSide::West),
+                        PortSide::West,
+                    ),
+                    label: c.rel.clone(),
+                });
             }
             conn_boxes.push(ConnBox { rect: r });
         }
@@ -756,28 +764,6 @@ pub fn render_svg(laid: &Layout, folio: &Folio, path: &Path) -> Result<Vec<Strin
                 ),
         ),
     );
-    // Arrows: an arrowhead (SVG marker) placed at the end of every
-    // route polyline — including cross-folio references, whose
-    // tip aims at the connector box (readable too). Defined in
-    // <defs> once per folio; deterministic rendering unchanged.
-    doc = doc.add(
-        Definitions::new().add(
-            Marker::new()
-                .set("id", "arrow-h")
-                .set("viewBox", (0, 0, 10, 10))
-                .set("refX", 9)
-                .set("refY", 5)
-                .set("markerWidth", 9)
-                .set("markerHeight", 9)
-                .set("orient", "auto")
-                .set("markerUnits", "userSpaceOnUse")
-                .add(
-                    svg::node::element::Path::new()
-                        .set("d", "M0,0 L10,5 L0,10 z")
-                        .set("fill", "#5a6f68"),
-                ),
-        ),
-    );
     for r in &laid.routes {
         let pts: Vec<String> = r.points.iter().map(|(x, y)| format!("{x:.1},{y:.1}")).collect();
         doc = doc.add(
@@ -786,7 +772,6 @@ pub fn render_svg(laid: &Layout, folio: &Folio, path: &Path) -> Result<Vec<Strin
                 .set("fill", "none")
                 .set("stroke", "#5a6f68")
                 .set("stroke-width", 1.3)
-                .set("marker-end", "url(#arrow-h)")
                 .set("marker-end", "url(#arrow-h)"),
         );
     }
@@ -936,6 +921,54 @@ mod tests {
             revision: 1,
             blocks,
             edges,
+        }
+    }
+
+    #[test]
+    fn grid_cells_cover_the_whole_folio() {
+        assert_eq!(cell_at(0.0, 0.0, 10.0, 10.0, 800.0, 600.0), "A1");
+        assert_eq!(cell_at(715.0, 515.0, 10.0, 10.0, 800.0, 600.0), "F8");
+        assert_eq!(cell_at(790.0, 590.0, 20.0, 20.0, 800.0, 600.0), "F8");
+    }
+
+    #[test]
+    fn connectors_never_touch_a_block_nor_each_other() {
+        // A chain cut in two, with many references on its last block.
+        let mut g = graph(7);
+        for i in 0..6 {
+            let id = format!("C{i:03}");
+            g.blocks.push(Block {
+                id: id.clone(),
+                label: "Electronically assisted emergency braking of the vehicle in any weather".into(),
+                kind: "Architecture".into(),
+                unit: "9.9".into(),
+            });
+            for (from, to) in [("B006", id.as_str()), (id.as_str(), "B001")] {
+                g.edges.push(DiagramEdge {
+                    from: from.into(),
+                    to: to.into(),
+                    rel: "covers".into(),
+                    from_side: None,
+                    to_side: None,
+                });
+            }
+        }
+        let apart =
+            |a: &Rect, b: &Rect| a.x >= b.x + b.w || b.x >= a.x + a.w || a.y >= b.y + b.h || b.y >= a.y + a.h;
+        for mut folio in partition(&g, 6).unwrap() {
+            let laid = layout_folio(&mut folio).unwrap();
+            assert_eq!(laid.conn_boxes.len(), folio.connectors.len());
+            for (k, c) in laid.conn_boxes.iter().enumerate() {
+                let r = &c.rect;
+                assert!(r.x >= 0.0 && r.x + r.w <= laid.width, "{r:?}");
+                assert!(r.y >= 0.0 && r.y + r.h <= laid.height, "{r:?}");
+                assert!(laid.rects.iter().all(|b| apart(&b.rect, r)), "on a block: {r:?}");
+                assert!(
+                    laid.conn_boxes[k + 1..].iter().all(|o| apart(&o.rect, r)),
+                    "stacked: {r:?}"
+                );
+            }
+            assert!(laid.rects.iter().all(|b| b.rect.y + b.rect.h <= laid.height));
         }
     }
 
@@ -1206,7 +1239,7 @@ mod tests {
     }
 
     #[test]
-    fn fleche_sur_chaque_route() {
+    fn arrow_on_every_route() {
         let g = graph(10);
         let mut folios = partition(&g, 4).unwrap();
         let f = &mut folios[0];
@@ -1220,23 +1253,6 @@ mod tests {
         assert!(
             svg.contains("marker-end=\"url(#arrow-h)\""),
             "missing arrowhead on the routes"
-        );
-    }
-    #[test]
-    fn arrow_on_every_route() {
-        let g = graph(10);
-        let mut folios = partition(&g, 4).unwrap();
-        let f = &mut folios[0];
-        let laid = layout_folio(f).unwrap();
-        let dir = std::env::temp_dir().join(format!("tessagraph-layout-arrow-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let pth = dir.join("F1.svg");
-        render_svg(&laid, f, &pth).unwrap();
-        let svg = std::fs::read_to_string(&pth).unwrap();
-        assert!(svg.contains("<marker"), "marker definition missing");
-        assert!(
-            svg.contains("marker-end=\"url(#arrow-h)\""),
-            "arrowhead missing on routes"
         );
     }
 }

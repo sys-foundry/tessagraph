@@ -97,10 +97,8 @@ fn item_typ(it: &ItemDto, root: &Path) -> String {
         it.uid.as_str()
     };
     let mut pills: Vec<String> = Vec::new();
-    if let Some(rev) = it.attrs.get("revision") {
-        if !rev.is_empty() {
-            pills.push(badge(&format!("Rev. {rev}"), "#dbe4f0"));
-        }
+    if it.revision > 0 {
+        pills.push(badge(&format!("Rev. {}", it.revision), "#dbe4f0"));
     }
     if !it.status.is_empty() {
         let fill = match it.status.as_str() {

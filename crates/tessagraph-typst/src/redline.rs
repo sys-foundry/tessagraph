@@ -215,19 +215,6 @@ pub fn redline_typ(report: &RedlineReport, chrome: &Chrome) -> String {
     typ
 }
 
-/// Safe identifier for a file name (the `.typ` stays next to the PDF).
-fn safe_stem(s: &str) -> String {
-    s.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
-}
-
 /// Generates the redline PDF and returns the produced file path (the `.typ`
 /// is left alongside for diagnosis). The Typst root is the output
 /// directory: the redline embeds no repository resource (images, etc.).
@@ -240,7 +227,8 @@ pub fn export_redline_pdf(
     let typ = redline_typ(report, chrome);
     let build_dir = out_pdf.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(build_dir)?;
-    let typ_path = build_dir.join(format!("redline-{}.typ", safe_stem(&report.doc_id)));
+    // Named after the PDF: two exports only share it if they share the target.
+    let typ_path = out_pdf.with_extension("typ");
     std::fs::write(&typ_path, typ)?;
     let out = std::process::Command::new(typst_bin)
         .arg("compile")
