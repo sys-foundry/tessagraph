@@ -139,16 +139,25 @@ fn ignore_key(dir: &Path) -> Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
     };
-    if text
-        .lines()
-        .any(|l| l.trim().trim_start_matches('/') == "signing.key")
-    {
+    // The key, and the file it is written to before it takes its name.
+    let missing: Vec<&str> = ["/signing.key", "/signing.key.*.tmp"]
+        .into_iter()
+        .filter(|rule| {
+            !text
+                .lines()
+                .any(|l| l.trim().trim_start_matches('/') == rule.trim_start_matches('/'))
+        })
+        .collect();
+    if missing.is_empty() {
         return Ok(());
     }
     if !text.is_empty() && !text.ends_with('\n') {
         text.push('\n');
     }
-    text.push_str("/signing.key\n");
+    for rule in missing {
+        text.push_str(rule);
+        text.push('\n');
+    }
     fs::write(&path, text).with_context(|| format!("cannot write {}", path.display()))
 }
 
@@ -208,7 +217,10 @@ mod tests {
         let cle = load_or_create_key(&root).unwrap();
         assert_eq!(cle.len(), 32);
         let ignored = std::fs::read_to_string(key_path(&root).with_file_name(".gitignore")).unwrap();
-        assert_eq!(ignored, "/signing.key\n", "the key stays out of version control");
+        assert_eq!(
+            ignored, "/signing.key\n/signing.key.*.tmp\n",
+            "the key stays out of version control"
+        );
         // reloaded as-is, without regeneration
         assert_eq!(load_or_create_key(&root).unwrap(), cle);
         #[cfg(unix)]

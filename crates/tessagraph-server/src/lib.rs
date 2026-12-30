@@ -50,6 +50,7 @@ use tessagraph_index::{Index, Query};
 
 mod origin;
 mod state;
+pub use origin::public_origin;
 pub use state::{cached_project, invalidate_project, App};
 use state::{load_project, refresh_app_states};
 
@@ -273,6 +274,7 @@ const ACTOR_DEFAULT: &str = "you";
 
 /// v0.1.11 — building a project's state (one instance per project).
 pub fn load_app(root: PathBuf) -> Result<Arc<App>> {
+    let stamp = state::tree_stamp(&root);
     let project = Project::load(&root)?;
     let index_path = root.join(Index::DEFAULT_PATH);
     let mut index = Index::open(&index_path, &root)?;
@@ -286,7 +288,7 @@ pub fn load_app(root: PathBuf) -> Result<Arc<App>> {
         stats.elapsed_ms
     );
 
-    Ok(Arc::new(App::new(index, project)?))
+    Ok(Arc::new(App::new(index, project, stamp)?))
 }
 
 /// A registry entry: the project state + its display name.
@@ -303,7 +305,8 @@ pub struct Registry {
     pub dir: Option<PathBuf>,
     pub default_id: String,
     pub projects: std::sync::RwLock<std::collections::HashMap<String, ProjectEntry>>,
-    /// Host names accepted on top of `localhost` and plain addresses.
+    /// Public origins (`public_origin`) accepted on top of `localhost` and
+    /// plain addresses.
     pub allowed_hosts: Vec<String>,
 }
 
@@ -869,8 +872,8 @@ pub fn serve_registry(server: Server, reg: Arc<Registry>) -> Result<()> {
     Ok(())
 }
 
-/// Where the server listens, and the host names it answers to on top of
-/// `localhost` and plain addresses.
+/// Where the server listens, and the public origins (`public_origin`) it answers
+/// to on top of `localhost` and plain addresses.
 #[derive(Debug, Clone)]
 pub struct Listen {
     pub host: std::net::IpAddr,
@@ -1645,7 +1648,11 @@ fn diagram_svg(app: &App, doc: &str, folio_no: usize) -> Result<String> {
     let folio_no = folio_no.clamp(1, folios.len());
     let mut layouts = Vec::new();
     for f in folios.iter_mut() {
-        layouts.push(tessagraph_layout::layout_folio(f)?);
+        let laid = tessagraph_layout::layout_folio(f)?;
+        tessagraph_layout::locate_connectors(f, &laid, |x, y| {
+            tessagraph_typst::folio::printed_cell(Default::default(), (laid.width, laid.height), (x, y))
+        });
+        layouts.push(laid);
     }
     tessagraph_layout::match_connectors(&mut folios);
     let dir = ScratchDir::new(&project)?;
@@ -1657,6 +1664,34 @@ fn diagram_svg(app: &App, doc: &str, folio_no: usize) -> Result<String> {
     let svg = std::fs::read_to_string(&path)?;
     let total = folios.len();
     Ok(svg.replacen("<svg ", &format!("<svg data-folios=\"{total}\" "), 1))
+}
+
+fn links_dto(item: &WorkItem) -> Vec<tessagraph_dto::LinkDto> {
+    item.links
+        .iter()
+        .map(|l| tessagraph_dto::LinkDto {
+            rel: l.rel.clone(),
+            to: l.to.clone(),
+        })
+        .collect()
+}
+
+fn grid_item(item: &WorkItem, with_body: bool) -> tessagraph_dto::GridItemDto {
+    tessagraph_dto::GridItemDto {
+        id: item.id.clone(),
+        kind: item.kind.as_str().to_string(),
+        title: item.title.clone(),
+        status: item.status.as_str().to_string(),
+        revision: item.revision,
+        owner: item.owner.clone(),
+        doc: item.doc.clone(),
+        section: item.section.clone(),
+        context: item.context.clone(),
+        attrs: item.attrs.clone(),
+        links: links_dto(item),
+        readonly: item.table,
+        body_md: with_body.then(|| item.body.clone()),
+    }
 }
 
 fn list_items(app: &App, raw_query: &str) -> Result<String> {
@@ -1694,40 +1729,32 @@ fn list_items(app: &App, raw_query: &str) -> Result<String> {
     let total = index.total(&q)?;
     drop(index);
 
-    // MIGRATION-TESSAGRAPH: typed response by the shared contract — same
-    // fields as the historical JSON (mirror of the index row).
-    // v0.1.0 — tabular provenance: the index does not carry the flag, the
-    // loaded project (in memory) knows whether the item comes from `tables/`.
+    // The index chooses and sorts the rows, the project says what they hold: a
+    // revision never comes with the statement of another one. A row that the
+    // project does not have yet comes without a statement.
     let items: Vec<tessagraph_dto::GridItemDto> = rows
-        .iter()
-        .map(|r| tessagraph_dto::GridItemDto {
-            id: r.id.clone(),
-            kind: r.kind.clone(),
-            title: r.title.clone(),
-            status: r.status.clone(),
-            revision: r.revision,
-            owner: r.owner.clone(),
-            doc: r.doc.clone(),
-            section: r.section.clone(),
-            context: project
-                .items
-                .get(&r.id)
-                .map(|i| i.context.clone())
-                .unwrap_or_default(),
-            attrs: r.attrs.clone(),
-            links: r
-                .links
-                .iter()
-                .map(|(rel, dst)| tessagraph_dto::LinkDto {
-                    rel: rel.clone(),
-                    to: dst.clone(),
-                })
-                .collect(),
-            // v0.1.0 — tabular provenance exposed to clients (CSV badge).
-            readonly: project.items.get(&r.id).map(|i| i.table).unwrap_or(false),
-            body_md: bodies
-                .then(|| project.items.get(&r.id).map(|i| i.body.clone()))
-                .flatten(),
+        .into_iter()
+        .map(|r| match project.items.get(&r.id) {
+            Some(item) => grid_item(item, bodies),
+            None => tessagraph_dto::GridItemDto {
+                id: r.id,
+                kind: r.kind,
+                title: r.title,
+                status: r.status,
+                revision: r.revision,
+                owner: r.owner,
+                doc: r.doc,
+                section: r.section,
+                context: String::new(),
+                attrs: r.attrs,
+                links: r
+                    .links
+                    .into_iter()
+                    .map(|(rel, to)| tessagraph_dto::LinkDto { rel, to })
+                    .collect(),
+                readonly: false,
+                body_md: None,
+            },
         })
         .collect();
     Ok(serde_json::to_string(&tessagraph_dto::GridItemsDto {
@@ -1828,23 +1855,9 @@ fn embed_local_images(html: &str, root: &std::path::Path) -> String {
 }
 
 fn item_json(app: &App, id: &str, with_body: bool) -> Result<String> {
+    // One source for the revision and the body: the loaded project. A table
+    // row has no file of its own, and the index may be one write ahead.
     let project = cached_project(app)?;
-    let index = app.index.lock().unwrap_or_else(|e| e.into_inner());
-    // v0.1.16 — lookup by identifier (SQL index, O(log n)): the old
-    // linear scan capped at 5,000 rows (only DDs in id order) returned
-    // 404 for every NED/REQ/TC and cost O(n) per GET.
-    let row = index
-        .query(&Query {
-            id: Some(id.to_string()),
-            limit: 1,
-            ..Default::default()
-        })?
-        .into_iter()
-        .next()
-        .with_context(|| format!("no item `{id}` in the index — run `tessagraph index sync`"))?;
-    drop(index);
-    // The index does not carry the context nor the origin of an item. The body
-    // comes from the project too: a table row has no file of its own.
     let item = project
         .items
         .get(id)
@@ -1856,24 +1869,17 @@ fn item_json(app: &App, id: &str, with_body: bool) -> Result<String> {
     };
     // MIGRATION-TESSAGRAPH: typed response by the shared contract.
     Ok(serde_json::to_string(&tessagraph_dto::ItemFullDto {
-        id: row.id.clone(),
-        kind: row.kind.clone(),
-        title: row.title.clone(),
-        status: row.status.clone(),
-        revision: row.revision,
-        owner: row.owner.clone(),
-        doc: row.doc.clone(),
-        section: row.section.clone(),
+        id: item.id.clone(),
+        kind: item.kind.as_str().to_string(),
+        title: item.title.clone(),
+        status: item.status.as_str().to_string(),
+        revision: item.revision,
+        owner: item.owner.clone(),
+        doc: item.doc.clone(),
+        section: item.section.clone(),
         context: item.context.clone(),
-        attrs: row.attrs.clone(),
-        links: row
-            .links
-            .iter()
-            .map(|(rel, dst)| tessagraph_dto::LinkDto {
-                rel: rel.clone(),
-                to: dst.clone(),
-            })
-            .collect(),
+        attrs: item.attrs.clone(),
+        links: links_dto(item),
         readonly: item.table,
         body_md: item.body.clone(),
         body_html,
@@ -3800,7 +3806,11 @@ fn diagram_pdf_bytes(app: &App, doc: &str, format: tessagraph_typst::folio::Pape
     }
     let mut layouts = Vec::new();
     for f in folios.iter_mut() {
-        layouts.push(tessagraph_layout::layout_folio(f)?);
+        let laid = tessagraph_layout::layout_folio(f)?;
+        tessagraph_layout::locate_connectors(f, &laid, |x, y| {
+            tessagraph_typst::folio::printed_cell(format, (laid.width, laid.height), (x, y))
+        });
+        layouts.push(laid);
     }
     tessagraph_layout::match_connectors(&mut folios);
     let dir = ScratchDir::new(&project)?;

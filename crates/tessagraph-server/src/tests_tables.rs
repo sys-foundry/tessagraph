@@ -36,7 +36,7 @@ fn app_for(root: &std::path::Path) -> App {
         project.items.contains_key("SIG-0001"),
         "CSV signal missing from the in-memory model"
     );
-    App::new(Index::open_memory(&project.root).unwrap(), project).expect("app state")
+    App::new(Index::open_memory(&project.root).unwrap(), project, 0).expect("app state")
 }
 
 #[test]

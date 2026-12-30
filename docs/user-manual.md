@@ -169,10 +169,12 @@ not prove who wrote them.
 
 The server answers only to `localhost`, to plain IP addresses and to the names
 that you allow, and it refuses changes sent by a page of another site. Give the
-public name of your proxy with `--allow-host`:
+public address of your proxy with `--allow-host`. A name alone stands for
+`https://` on the usual port; give the full address when it differs:
 
 ```bash
 tessagraph serve --allow-host alm.example.org
+tessagraph serve --allow-host https://alm.example.org:8443
 ```
 
 ## Printed documents

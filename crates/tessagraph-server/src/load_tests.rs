@@ -62,7 +62,7 @@ fn corpus_1200() -> PathBuf {
 
 fn app_for(root: &Path) -> crate::App {
     let project = Project::load(root).unwrap();
-    crate::App::new(Index::open_memory(&project.root).unwrap(), project).expect("app state")
+    crate::App::new(Index::open_memory(&project.root).unwrap(), project, 0).expect("app state")
 }
 
 fn check(label: &str, d: std::time::Duration) {

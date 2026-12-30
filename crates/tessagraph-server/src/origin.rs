@@ -4,7 +4,8 @@
 //! keep the browser out: any web page can send it requests. Two rules stop
 //! them. The `Host` must name this server, or a page could reach it under a
 //! name of its own (DNS rebinding) and read the answers. A write that carries
-//! an `Origin` must come from the page this server sent.
+//! an `Origin` must come from the page this server sent: same scheme, same
+//! name, same port.
 
 use tiny_http::{Method, Request};
 
@@ -20,6 +21,32 @@ pub(crate) fn refusal(request: &Request, allowed: &[String]) -> Option<&'static 
     check(request.method(), header("Host"), header("Origin"), allowed)
 }
 
+/// The public address given with `--allow-host`, as a browser writes it in
+/// `Origin`: `alm.example.org` → `https://alm.example.org`. A proxy that
+/// authenticates provides HTTPS, so another scheme must be asked for.
+pub fn public_origin(given: &str) -> Result<String, String> {
+    let given = given.trim().to_ascii_lowercase();
+    let (scheme, authority) = given.split_once("://").unwrap_or(("https", &given));
+    let authority = authority.strip_suffix('/').unwrap_or(authority);
+    let port_ok = match authority.rsplit_once(':') {
+        Some((_, port)) if !port.ends_with(']') => port.parse::<u16>().is_ok(),
+        _ => true,
+    };
+    let odd = |c: char| c.is_whitespace() || "/?#@*,\\".contains(c);
+    if !matches!(scheme, "http" | "https")
+        || host_name(authority).is_empty()
+        || authority.contains(odd)
+        || !port_ok
+    {
+        return Err("expected a name, or `https://name[:port]`".to_string());
+    }
+    // Browsers leave the usual port out.
+    let usual = if scheme == "https" { ":443" } else { ":80" };
+    let authority = authority.strip_suffix(usual).unwrap_or(authority);
+    Ok(format!("{scheme}://{authority}"))
+}
+
+/// `allowed` holds the origins made by `public_origin`.
 fn check(
     method: &Method,
     host: Option<&str>,
@@ -29,7 +56,8 @@ fn check(
     let listed = |authority: &str| {
         allowed
             .iter()
-            .any(|a| a.eq_ignore_ascii_case(host_name(authority)))
+            .filter_map(|a| a.split_once("://"))
+            .any(|(_, a)| host_name(a).eq_ignore_ascii_case(host_name(authority)))
     };
     // No rebinding is possible with an address: only a name can be moved.
     let own = |authority: &str| {
@@ -43,8 +71,17 @@ fn check(
         return None;
     }
     let same = |origin: &str| {
-        origin.split_once("://").is_some_and(|(_, authority)| {
-            listed(authority) || host.is_some_and(|h| h.eq_ignore_ascii_case(authority))
+        if allowed.iter().any(|a| a.eq_ignore_ascii_case(origin)) {
+            return true;
+        }
+        // Reached directly, without a proxy. This server speaks plain HTTP; a
+        // name on the usual port is that of a proxy, whose origin is in the
+        // list, and its unprotected twin is not the same site.
+        origin.split_once("://").is_some_and(|(scheme, authority)| {
+            host.is_some_and(|h| {
+                h.eq_ignore_ascii_case(authority)
+                    && (own(h) || (scheme.eq_ignore_ascii_case("http") && h.contains(':')))
+            })
         })
     };
     if origin.is_some_and(|o| !same(o)) {
@@ -64,11 +101,12 @@ fn host_name(authority: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
 
     #[test]
     fn only_the_server_s_own_pages_and_names_are_accepted() {
-        let allowed = vec!["alm.example.org".to_string()];
+        let allowed = vec![public_origin("ALM.example.org").unwrap()];
         let cases = [
             // method, host, origin, accepted
             (Method::Get, Some("localhost:7801"), None, true),
@@ -88,7 +126,33 @@ mod tests {
                 Some("http://localhost:7801"),
                 true,
             ),
-            // Behind a proxy that rewrites the host.
+            // Behind a proxy that keeps the host, or rewrites it.
+            (
+                Method::Post,
+                Some("alm.example.org"),
+                Some("https://alm.example.org"),
+                true,
+            ),
+            // The same name, but not the same site.
+            (
+                Method::Post,
+                Some("alm.example.org"),
+                Some("http://alm.example.org"),
+                false,
+            ),
+            (
+                Method::Post,
+                Some("127.0.0.1:7801"),
+                Some("https://alm.example.org:8443"),
+                false,
+            ),
+            // Without a proxy, under the name of the machine.
+            (
+                Method::Post,
+                Some("alm.example.org:7801"),
+                Some("http://alm.example.org:7801"),
+                true,
+            ),
             (
                 Method::Post,
                 Some("127.0.0.1:7801"),
@@ -112,6 +176,30 @@ mod tests {
         for (method, host, origin, accepted) in cases {
             let refused = check(&method, host, origin, &allowed);
             assert_eq!(refused.is_none(), accepted, "{method} {host:?} {origin:?}");
+        }
+    }
+
+    #[test]
+    fn a_public_address_is_written_as_a_browser_does() {
+        for (given, origin) in [
+            ("alm.example.org", "https://alm.example.org"),
+            ("alm.example.org:8443", "https://alm.example.org:8443"),
+            ("https://ALM.example.org:443/", "https://alm.example.org"),
+            ("http://alm.lan:80", "http://alm.lan"),
+            ("https://[2001:db8::1]", "https://[2001:db8::1]"),
+        ] {
+            assert_eq!(public_origin(given).as_deref(), Ok(origin));
+        }
+        for given in [
+            "",
+            "https://",
+            "ftp://alm.lan",
+            "alm.lan/app",
+            "alm.lan:port",
+            "*.lan",
+            "a b",
+        ] {
+            assert!(public_origin(given).is_err(), "{given}");
         }
     }
 }

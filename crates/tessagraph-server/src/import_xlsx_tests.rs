@@ -32,7 +32,7 @@ fn app_for(root: &Path) -> anyhow::Result<App> {
     let project = Project::load(root)?;
     let mut index = Index::open_memory(&project.root)?;
     index.sync()?;
-    App::new(index, project)
+    App::new(index, project, 0)
 }
 
 fn classeur_valide() -> anyhow::Result<Vec<u8>> {

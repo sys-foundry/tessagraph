@@ -342,9 +342,11 @@ enum Cmd {
         /// default unless an authenticating proxy protects the server.
         #[arg(long, default_value = "127.0.0.1")]
         host: std::net::IpAddr,
-        /// Host name to answer to, on top of `localhost` and plain addresses:
-        /// the name of an authenticating proxy, for instance. Repeatable.
-        #[arg(long = "allow-host", value_name = "NAME")]
+        /// Public address of the authenticating proxy, on top of `localhost`
+        /// and plain addresses: `alm.example.org` stands for
+        /// `https://alm.example.org`. Give the scheme or the port when they
+        /// differ. Repeatable.
+        #[arg(long = "allow-host", value_name = "NAME", value_parser = tessagraph_server::public_origin)]
         allowed_hosts: Vec<String>,
         /// Serve every project found in this directory, instead of `--root`
         #[arg(long)]
@@ -943,10 +945,15 @@ fn run(cli: Cli) -> Result<()> {
                 None => out_pdf.parent().map(|p| p.to_path_buf()).unwrap_or(cwd),
             };
             std::fs::create_dir_all(&dir)?;
-            // Phase 1: layout of every folio (self grid cells computed).
+            // Phase 1: layout of every folio, and the cell of the printed grid
+            // where each of its connectors stands.
             let mut layouts = Vec::new();
             for folio in folios.iter_mut() {
-                layouts.push(tessagraph_layout::layout_folio(folio)?);
+                let laid = tessagraph_layout::layout_folio(folio)?;
+                tessagraph_layout::locate_connectors(folio, &laid, |x, y| {
+                    tessagraph_typst::folio::printed_cell(fmt, (laid.width, laid.height), (x, y))
+                });
+                layouts.push(laid);
             }
             // Phase 2: matching — every cross-reference shows the grid cell of
             // its twin on the remote folio.

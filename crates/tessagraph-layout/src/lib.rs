@@ -604,6 +604,16 @@ impl LayoutEngine for OrthogonalLayeredEngine {
     }
 }
 
+/// Gives each connector the grid cell where it is printed. `cell` receives the
+/// centre of its box, in the coordinates of the folio: only the page knows where
+/// it places the drawing in its grid. To call before `match_connectors`.
+pub fn locate_connectors(folio: &mut Folio, laid: &Layout, cell: impl Fn(f64, f64) -> String) {
+    for (c, placed) in folio.connectors.iter_mut().zip(&laid.conn_boxes) {
+        let r = placed.rect;
+        c.cell = cell(r.x + r.w / 2.0, r.y + r.h / 2.0);
+    }
+}
+
 /// Post-layout matching pass: every connector displays the grid cell
 /// of its twin connector on the remote folio (the exit on Fi shows
 /// where to arrive on Fj — left side of Fj, columns 1–2; the entry on Fj

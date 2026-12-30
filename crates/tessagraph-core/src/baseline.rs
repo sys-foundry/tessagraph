@@ -451,11 +451,16 @@ fn current_files(root: &Path, dir: &str) -> Result<Vec<String>> {
     // A link to a folder is never followed: what it leads to is not ours to
     // remove.
     let real_dir = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir());
-    let mut stack = vec![root.join(dir)];
-    while let Some(current) = stack.pop() {
-        if !real_dir(&current) {
-            continue;
+    // Nor a link on the way to `dir`, such as `.tessagraph` itself.
+    let mut top = root.to_path_buf();
+    for part in Path::new(dir) {
+        top.push(part);
+        if !real_dir(&top) {
+            return Ok(out);
         }
+    }
+    let mut stack = vec![top];
+    while let Some(current) = stack.pop() {
         for entry in std::fs::read_dir(&current)? {
             let path = entry?.path();
             if real_dir(&path) {
@@ -620,17 +625,22 @@ pub fn restore(p: &Project, baseline: &Baseline, force: bool) -> Result<usize> {
     if vcs.dirty && !force {
         bail!("baseline `{}` was captured with uncommitted changes; pass --force to restore its revision anyway", baseline.name);
     }
-    let current = capture_vcs(&p.root);
-    if let Some(current) = &current {
-        if current.dirty && !force {
-            bail!(
-                "working tree has uncommitted changes; commit or pass --force (restore would discard them)"
-            );
-        }
-    }
-
     let backend = crate::vcs::Backend::detect(&p.root)
         .ok_or_else(|| anyhow::anyhow!("no VCS detected in {}", p.root.display()))?;
+    let current = capture_vcs(&p.root);
+    if !force {
+        match &current {
+            Some(current) if current.dirty => bail!(
+                "working tree has uncommitted changes; commit or pass --force (restore would discard them)"
+            ),
+            // A branch without a commit, for instance: nothing says what
+            // would be lost.
+            None => bail!(
+                "the state of the working tree cannot be read; commit or pass --force (restore could discard changes)"
+            ),
+            Some(_) => {}
+        }
+    }
     let legacy_docs = format!("{}/docs", crate::store::LEGACY_CONFIG_DIR);
     let mut frozen: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for dir in [
@@ -895,6 +905,32 @@ mod tests {
         assert!(outside.join("kept.yaml").is_file());
         assert!(outside.join("REQ-0099.md").is_file());
         std::fs::remove_dir_all(&outside).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_configuration_folder_is_not_searched() {
+        let root = committed("linked-config");
+        let outside = root.with_extension("outside");
+        std::fs::rename(root.join(".tessagraph"), &outside).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join(".tessagraph")).unwrap();
+        assert!(root.join(doclib::DOCS_DIR).is_dir());
+        assert!(current_files(&root, doclib::DOCS_DIR).unwrap().is_empty());
+        assert!(!current_files(&root, "items").unwrap().is_empty());
+        std::fs::remove_dir_all(&outside).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_restore_on_a_branch_without_a_commit_needs_force() {
+        let root = committed("orphan");
+        let p = Project::load(&root).unwrap();
+        let b = create(&p, "b", Scope::Repo).unwrap();
+        git(&root, &["checkout", "-q", "--orphan", "blank"]);
+        let error = restore(&p, &b, false).unwrap_err().to_string();
+        assert!(error.contains("cannot be read"), "{error}");
+        restore(&p, &b, true).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
     }
 

@@ -142,6 +142,10 @@ fn canonical_blocks(item: &WorkItem) -> Result<Vec<(String, Vec<String>)>> {
 pub fn patch_preserving(original: &str, item: &WorkItem) -> Result<String> {
     let (front, _old_body) = split_document(original)?;
     let mut chunks = chunk_front(&front);
+    // As the file will read back: the order of the links is not a change.
+    let mut item = item.clone();
+    item.normalize();
+    let item = &item;
     let canonical = canonical_blocks(item)?;
     // Values as they were: a block whose value did not move keeps its own
     // quoting and comments, even where the serializer would write it otherwise.
@@ -245,6 +249,21 @@ mod tests {
         assert!(!out.contains("verification: test"), "{out}");
         assert!(!out.contains("TC-0001"), "{out}");
         assert!(out.contains("# Verification rationale"), "{out}");
+    }
+
+    #[test]
+    fn links_added_in_any_order_keep_the_rest() {
+        use crate::model::Link;
+        let link = |rel: &str, to: &str| Link {
+            rel: rel.into(),
+            to: to.into(),
+        };
+        let mut item = WorkItem::parse(HAND_EDITED).unwrap();
+        item.links = vec![link("verified_by", "TC-0002"), link("derived_from", "NED-0001")];
+        let out = patch_preserving(HAND_EDITED, &item).unwrap();
+        assert!(out.contains("# Reviewed by the chassis team"), "{out}");
+        assert!(out.contains("external_ticket: JIRA-4211"), "{out}");
+        assert_eq!(WorkItem::parse(&out).unwrap().links.len(), 2);
     }
 
     #[test]
