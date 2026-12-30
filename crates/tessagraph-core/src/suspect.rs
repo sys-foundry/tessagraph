@@ -154,6 +154,7 @@ fn propagated(p: &Project, failed: &BTreeMap<String, String>) -> BTreeMap<String
             .is_some_and(|to| p.proof_rels(from.kind, to.kind).contains(&link.rel.as_str()))
     };
     let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let reverse = crate::graph::reverse_index(p);
     for case_id in failed.keys() {
         let Some(case) = p.items.get(case_id) else {
             continue;
@@ -164,7 +165,8 @@ fn propagated(p: &Project, failed: &BTreeMap<String, String>) -> BTreeMap<String
             }
         }
         // The requirement may hold the link instead of the test case.
-        for other in p.items.values() {
+        let sources = reverse.get(case_id).into_iter().flatten();
+        for other in sources.filter_map(|(_, id)| p.items.get(id)) {
             // A run reports on its case, it does not rest on it.
             if other.id == *case_id || other.kind.as_str() == "testrun" {
                 continue;

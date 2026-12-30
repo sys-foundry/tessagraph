@@ -12,7 +12,7 @@
 //! `tessagraph check` is what a CI job runs on every push and what `tessagraph gate`
 //! runs before a release.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 use crate::graph;
@@ -69,6 +69,7 @@ pub fn coverage(p: &Project) -> Coverage {
     let mut total = 0;
     let mut verified = 0;
     let mut covered = 0;
+    let proofs = Proofs::new(p);
     for item in p.items.values() {
         if item.kind != Kind::Requirement() || !item.status.is_active() {
             continue;
@@ -77,7 +78,7 @@ pub fn coverage(p: &Project) -> Coverage {
             continue;
         }
         total += 1;
-        let tests = covering_tests(p, item);
+        let tests = proofs.of(item);
         if !tests.is_empty() {
             covered += 1;
             if tests.iter().any(|t| t.status == Status::Verified) {
@@ -97,30 +98,55 @@ pub fn covering_tests<'a>(
     p: &'a Project,
     requirement: &'a crate::model::WorkItem,
 ) -> Vec<&'a crate::model::WorkItem> {
-    let forward = p.proof_rels(Kind::Requirement(), Kind::Testcase());
-    let backward = p.proof_rels(Kind::Testcase(), Kind::Requirement());
-    let mut out: Vec<&crate::model::WorkItem> = Vec::new();
-    for rel in &forward {
-        for target in requirement.targets(rel) {
-            if let Some(t) = p.items.get(target) {
-                if t.kind == Kind::Testcase() && !out.iter().any(|o| o.id == t.id) {
-                    out.push(t);
-                }
+    Proofs::new(p).of(requirement)
+}
+
+/// The test cases of every requirement, found in one pass over the project: a
+/// search through all the items for each requirement would not scale.
+struct Proofs<'a> {
+    project: &'a Project,
+    /// Relations that start from the requirement.
+    forward: Vec<&'a str>,
+    /// Test cases that name a requirement, by its id.
+    backward: HashMap<&'a str, Vec<&'a crate::model::WorkItem>>,
+}
+
+impl<'a> Proofs<'a> {
+    fn new(project: &'a Project) -> Self {
+        let rels = project.proof_rels(Kind::Testcase(), Kind::Requirement());
+        let mut backward: HashMap<&str, Vec<&crate::model::WorkItem>> = HashMap::new();
+        for test in project.items.values().filter(|i| i.kind == Kind::Testcase()) {
+            for link in test.links.iter().filter(|l| rels.contains(&l.rel.as_str())) {
+                backward.entry(&link.to).or_default().push(test);
             }
         }
-    }
-    for rel in &backward {
-        for item in p.items.values() {
-            if item.kind != Kind::Testcase() {
-                continue;
-            }
-            if item.has_link(rel, &requirement.id) && !out.iter().any(|o| o.id == item.id) {
-                out.push(item);
-            }
+        Self {
+            project,
+            forward: project.proof_rels(Kind::Requirement(), Kind::Testcase()),
+            backward,
         }
     }
-    out.sort_by(|a, b| a.id.cmp(&b.id));
-    out
+
+    /// Sorted by id, each one once.
+    fn of(&self, requirement: &crate::model::WorkItem) -> Vec<&'a crate::model::WorkItem> {
+        let mut out: Vec<&crate::model::WorkItem> = requirement
+            .links
+            .iter()
+            .filter(|l| self.forward.contains(&l.rel.as_str()))
+            .filter_map(|l| self.project.items.get(&l.to))
+            .filter(|t| t.kind == Kind::Testcase())
+            .chain(
+                self.backward
+                    .get(requirement.id.as_str())
+                    .into_iter()
+                    .flatten()
+                    .copied(),
+            )
+            .collect();
+        out.sort_by(|a, b| a.id.cmp(&b.id));
+        out.dedup_by(|a, b| a.id == b.id);
+        out
+    }
 }
 
 pub fn check(p: &Project) -> Vec<Finding> {
@@ -135,6 +161,7 @@ pub fn check(p: &Project) -> Vec<Finding> {
     };
 
     let reverse = graph::reverse_index(p);
+    let proofs = Proofs::new(p);
     let proof_from = p.proof_rels(Kind::Requirement(), Kind::Testcase());
     let proof_to = p.proof_rels(Kind::Testcase(), Kind::Requirement());
     let mut pids: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
@@ -320,7 +347,7 @@ pub fn check(p: &Project) -> Vec<Finding> {
             && item.status.is_frozen()
             && item.attr("priority") == Some("must")
         {
-            let tests = covering_tests(p, item);
+            let tests = proofs.of(item);
             if tests.is_empty() {
                 push(
                     "E-R001",
