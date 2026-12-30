@@ -8,11 +8,11 @@ the embedded web UI.
 ### Debian package
 
 Every release attaches `tessagraph_<version>_amd64.deb` (see the releases
-page for the exact file name) and `SHA256SUMS`. Download both into the same
+page for the exact file name) and `SHA512SUMS`. Download both into the same
 folder, check the package, then install it:
 
 ```bash
-sha256sum --check SHA256SUMS
+sha512sum --check SHA512SUMS
 sudo dpkg -i tessagraph_<version>_amd64.deb
 ```
 
