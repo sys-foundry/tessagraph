@@ -4,16 +4,17 @@
 5,000 testcases / 100 docs (4 levels), 5,000 designdecisions / 30 docs
 (3 levels); 4 sections per document; deterministic random traceability
 (refines / verified_by / implemented_by); clean git for the redline."""
-import json, math, pathlib, shutil, subprocess
+import json, math, pathlib, shutil, subprocess, sys
 from random import Random
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent / "corpora" / "load-20k"
+REPO = pathlib.Path(__file__).resolve().parent.parent
+ROOT = REPO / "corpora" / "load-20k"
 if ROOT.exists():
     shutil.rmtree(ROOT)
 TG = ROOT / ".tessagraph"
 (TG / "docs").mkdir(parents=True)
 (ROOT / "items").mkdir()
-(TG / "templates").mkdir()
+(ROOT / "templates").mkdir()
 
 rng = Random(42)
 workflow = {"draft": ["approved"], "approved": ["implemented", "draft", "obsolete"],
@@ -120,10 +121,22 @@ for iid, v in sorted(item_files.items()):
      "workflow": workflow, "links": links, "required_attrs": {}, "docs": docs_cfg,
      "display": {"template": "{kind}-{number}"}}, ensure_ascii=False, indent=2))
 (ROOT / ".gitignore").write_text("index.sqlite\n*.sqlite\n.build/\n.tessagraph/build/\n.tessagraph/baselines/\n.tessagraph/index.sqlite*\n.tessagraph/doctree.json\n")
-for t in pathlib.Path("examples/acme-aeb/templates").glob("*.typ"):
-    shutil.copy(t, TG / "templates" / t.name)
-subprocess.run(["git", "init"], cwd=ROOT, capture_output=True)
-subprocess.run(["git", "add", "-A", "-f"], cwd=ROOT, capture_output=True)
-subprocess.run(["git", "-c", "user.email=load@local", "-c", "user.name=load", "commit", "-qm", "corpus 20k"], cwd=ROOT, capture_output=True)
-st = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True).stdout
-print(f"corpus OK: {total} items, {len(docs_cfg)} docs, {n_links} links, git dirty={bool(st.strip())}")
+for t in (REPO / "examples" / "acme-aeb" / "templates").glob("*.typ"):
+    shutil.copy(t, ROOT / "templates" / t.name)
+
+
+def git(*args):
+    done = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+    if done.returncode:
+        # config.yaml tells load-serve.sh that the corpus is complete.
+        (TG / "config.yaml").unlink()
+        sys.exit(f"git {args[0]} failed, corpus unusable: {done.stderr.strip()}")
+    return done.stdout
+
+
+git("init", "-q")
+git("add", "-A")
+git("-c", "user.email=load@local", "-c", "user.name=load", "-c", "commit.gpgsign=false",
+    "commit", "-qm", "corpus 20k")
+dirty = bool(git("status", "--porcelain").strip())
+print(f"corpus OK: {total} items, {len(docs_cfg)} docs, {n_links} links, git dirty={dirty}")

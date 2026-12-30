@@ -21,9 +21,11 @@ jobs:
       - name: Post @coderabbitai comment on every open PR
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           CMD: ${{ inputs.command || 'review' }}
         run: |
-          for pr in $(gh pr list --state open --json number -q '.[].number'); do
+          prs="$(gh pr list --state open --json number -q '.[].number')"
+          for pr in $prs; do
             echo "Triggering on #$pr"
             gh pr comment "$pr" --body "@coderabbitai $CMD" || echo "failed on #$pr"
           done

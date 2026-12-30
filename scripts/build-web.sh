@@ -16,7 +16,8 @@ OUT="$ROOT/crates/tessagraph-server/assets/web"
 
 echo "==> npm ci + Vite build (web/)"
 cd "$ROOT/web"
-[[ -d node_modules ]] || npm ci --ignore-scripts --no-audit --no-fund
+# Always from the lock file: a node_modules of another branch would be reused.
+npm ci --ignore-scripts --no-audit --no-fund
 npm run build
 [[ -f "$OUT/index.html" ]] || { echo "missing bundle: $OUT/index.html" >&2; exit 1; }
 

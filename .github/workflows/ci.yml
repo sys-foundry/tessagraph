@@ -92,6 +92,11 @@ jobs:
           cargo llvm-cov --workspace --lcov --output-path lcov.info
 
       - name: SonarQube Cloud scan
+        # GitHub gives no secret to forks nor to Dependabot: nothing to scan
+        # with there, while the checks above still apply.
+        if: >-
+          github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request'
+          || github.event.pull_request.head.repo.full_name == github.repository)
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         # SonarCloud project sys-foundry_tessagraph is ALM-bound to
         # this repo; SONAR_TOKEN must be the token of that project.

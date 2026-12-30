@@ -49,14 +49,10 @@ stage_unit()      { cargo test --release --workspace --lib --bins; }
 stage_integration() { cargo test --release --workspace --test '*'; }
 stage_functional() { ALM_BIN="$ROOT/target/release/tessagraph" bash tests/functional.sh; }
 stage_security() {
+  # Unsafe code is refused by the compiler (`unsafe_code = "forbid"`).
   local rc=0
   cargo audit || rc=1
   cargo deny check || rc=1
-  if grep -rn "unsafe" crates/ --include=*.rs | grep -v "forbid(unsafe_code)" | grep -q .; then
-    echo "unsafe code found"; rc=1
-  else
-    echo "no unsafe in crates/"
-  fi
   return $rc
 }
 stage_fuzz()    { cargo test --release -p tessagraph-core --test fuzz_md; }
