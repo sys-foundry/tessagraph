@@ -46,8 +46,9 @@ tessagraph bench --items 100000 --dir /tmp/tessagraph-bench
 tessagraph bench --items 100000 --dir /tmp/tessagraph-bench --reuse
 ```
 
-`--reuse` keeps the files of the previous run. Without it, the command **deletes**
-the folder given in `--dir` before it starts.
+`--reuse` keeps the files of the previous run. Without it, the command empties the
+folder of a previous run before it starts. It refuses a folder that holds
+anything else.
 
 ## What this does not measure
 

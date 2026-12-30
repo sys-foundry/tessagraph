@@ -74,8 +74,9 @@ git commit -am "REQ-0002: shorter latency budget"
 ```
 
 Increase `revision` when the meaning of the object changes. A server that is
-already running keeps the project in memory: restart it to see the files that
-you changed outside, or that `git pull` brought.
+already running reads the files that you changed outside, or that `git pull`
+brought, within a second or so. Reload the page to see them. While a file cannot
+be read, it keeps serving the last valid state.
 
 ## What can be edited where
 

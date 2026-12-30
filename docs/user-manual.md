@@ -84,7 +84,7 @@ The built-in kinds are `requirement`, `arch`, `testcase`, `risk`, `defect`,
 | Command | Purpose |
 |---|---|
 | `check [--strict]` | Apply the rules. Exit code 1 on an error, or on a warning with `--strict` |
-| `links check` | Check the types and the number of links of each relation |
+| `links check` | Check the types and the number of links of each relation. Exit code 1 on a deviation |
 | `acr check`, `acr list` | Audit [acronyms](acronyms.md); list them |
 | `matrix [--from kind] [--to kind] [--format csv]` | Print the traceability matrix |
 | `suspects [--json]` | List objects whose evidence failed or whose links are broken |
@@ -109,12 +109,12 @@ The built-in kinds are `requirement`, `arch`, `testcase`, `risk`, `defect`,
 
 | Command | Purpose |
 |---|---|
-| `serve [--port] [--host] [--projects-dir]` | Start the web interface |
+| `serve [--port] [--host] [--allow-host] [--projects-dir]` | Start the web interface |
 | `index sync`, `index rebuild`, `index status` | Maintain the local index |
 | `query [--kind] [--status] [--text] [--sql]` | Search the index |
 | `pg-sync`, `pg-query`, `pg-govern` | Experimental [PostgreSQL](#postgresql) commands |
 | `bench` | Generate objects and [measure speed](benchmark.md) |
-| `spell`, `mcp` | [Spell check](#spell-check) and [automation](#automation). They come first on the command line, without `--root` |
+| `spell`, `mcp` | [Spell check](#spell-check) and [automation](#automation) |
 
 ## Web interface
 
@@ -166,6 +166,14 @@ project.
 that authenticates users and provides HTTPS, and block direct access to the port
 with a firewall. Names in comments and approvals are typed by the user; they do
 not prove who wrote them.
+
+The server answers only to `localhost`, to plain IP addresses and to the names
+that you allow, and it refuses changes sent by a page of another site. Give the
+public name of your proxy with `--allow-host`:
+
+```bash
+tessagraph serve --allow-host alm.example.org
+```
 
 ## Printed documents
 
@@ -238,9 +246,9 @@ The export has one row per object, with one `attr.<name>` column per attribute.
 The import writes a [table](configuration.md#tables) in `tables/`. It needs the
 `id`, `title` and `kind` columns.
 
-The import adds **new** objects. If an identifier already exists in the project,
-Tessagraph refuses it as a duplicate, so an exported file cannot be edited and
-imported again over the same objects.
+The import adds **new** objects. If an identifier already exists elsewhere in the
+project, the import is refused and nothing changes, so an exported file cannot be
+edited and imported again over the same objects.
 
 ## PostgreSQL
 
@@ -264,7 +272,6 @@ with a self-signed certificate, set `TESSAGRAPH_PG_VERIFY=0`.
 ## Spell check
 
 ```bash
-cd my-project
 tessagraph spell
 ```
 
@@ -296,5 +303,6 @@ over 1 MiB.
 | "Address already in use" | Choose another port with `--port` |
 | `illegal transition` | The message lists the allowed statuses; the workflow is in `.tessagraph/config.yaml` |
 | `duplicate id` | The same identifier is in two files, or in a file and a table: remove one |
+| `unknown host name` | Allow the name with [`--allow-host`](#exposing-the-server) |
 | `409 locked-table` | The object comes from a table: edit the file in `tables/` |
 | `409 conflict` | Somebody changed the same field: reload the object and apply your change again |

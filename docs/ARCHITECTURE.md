@@ -89,6 +89,8 @@ frame (ISO 5457) and the title block (ISO 7200) for the PDF.
 
 - The server listens on `127.0.0.1` unless `--host` says otherwise. It has no
   authentication: see [Exposing the server](user-manual.md#exposing-the-server).
+- Requests for an unknown host name, and changes sent by a page of another site,
+  are refused. This stops DNS rebinding and cross-site requests.
 - The page is served with a strict content security policy: scripts come only
   from the program itself, and nothing is loaded from another site.
 - Template and document paths cannot leave the project folder.
