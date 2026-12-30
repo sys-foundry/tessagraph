@@ -836,7 +836,7 @@ mod tests {
         assert_eq!(AttrType::Enum.as_str(), "enum");
         assert_eq!(AttrType::Ref.as_str(), "ref");
         assert_eq!(AttrType::Ref.label(), "Reference to an item");
-        assert_eq!(AttrType::Bool.label(), "Oui / non");
+        assert_eq!(AttrType::Bool.label(), "Yes / no");
     }
 
     #[test]

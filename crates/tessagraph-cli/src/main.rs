@@ -147,13 +147,12 @@ enum Cmd {
         #[command(subcommand)]
         action: TestrunCmd,
     },
-    /// Link metamodel: check declared relations against the data
-    /// Acronyms as repository objects: audit usage and duplicates.
+    /// Acronyms as repository objects: audit usage and duplicates
     Acr {
         #[command(subcommand)]
         cmd: AcrCmd,
     },
-
+    /// Link metamodel: check declared relations against the data
     Links {
         #[command(subcommand)]
         action: LinksCmd,
