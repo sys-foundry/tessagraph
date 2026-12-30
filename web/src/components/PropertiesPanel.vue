@@ -67,13 +67,14 @@ function decide(decision: "reviewed" | "approved" | "rejected"): void {
 
 async function sendComment(): Promise<void> {
   const it = selectedItem.value;
-  const body = newComment.value.trim();
+  const draft = newComment.value;
+  const body = draft.trim();
   const key = draftKey.value;
   if (!it || !body) return;
   try {
     await api.addComment({ item: it.id, actor: "local", body });
     // What was written since it was sent stays.
-    if (drafts[key]?.trim() === body) delete drafts[key];
+    if (drafts[key] === draft) delete drafts[key];
     store.status = "Comment added";
     await loadComments();
   } catch (err) {

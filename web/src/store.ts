@@ -205,10 +205,18 @@ function copies(id: string): ItemDto[] {
   return row ? [row, ...cards] : cards;
 }
 
+/** Project that is about to open, while the last request of the former one is
+ * waited for: an edit made then would be sent to the wrong project. */
+let switchingTo: string | null = null;
+
 /** An item that may be edited: the rows of a table are read-only. */
 function editable(id: string): ItemDto | null {
   const item = copies(id)[0];
   if (!item) return null;
+  if (switchingTo !== null) {
+    store.status = "Switching projects: this edit was not taken";
+    return null;
+  }
   if (item.readonly) {
     store.status = `${id} comes from a table: edit the file, or import it again`;
     return null;
@@ -473,8 +481,10 @@ export function coalesce(): Map<string, { base: number; fields: Record<string, s
 /** Takes out of the queue what the server accepted, and only that: a refused
  * field stays with its reason, a value typed during the save stays on the
  * revision that the save produced. `revision` is null when all is refused. */
-function settle(batch: Batch, revision: number | null, refused: Map<string, string>): void {
+function settle(batch: Batch, revision: number | null, conflicts: PatchConflictDto[]): void {
   const { id } = batch;
+  const refused = new Map(conflicts.map((c) => [c.field, reason(c)]));
+  const held = new Map(conflicts.map((c) => [c.field, c.current]));
   const accepted = (name: string): boolean => revision !== null && !refused.has(name);
   const onServer = (name: string, value: unknown): void => {
     if (accepted(name)) originals.set(`${id}\n${name}`, { id, name, value });
@@ -487,8 +497,9 @@ function settle(batch: Batch, revision: number | null, refused: Map<string, stri
     onServer(name === "body" ? "body_md" : name, sent.value);
     if (!accepted(name)) {
       if (e === sent) return [{ ...e, refused: refused.get(name) ?? "refused" }];
-      // Typed back meanwhile to the value that the server still holds.
-      return originals.get(`${id}\n${e.field}`)?.value === e.value ? [] : [e];
+      // Typed back meanwhile to the value that the server says it holds. The
+      // one read before the save may have been replaced by someone else.
+      return held.get(name) === e.value ? [] : [e];
     }
     return e === sent ? [] : [{ ...e, baseRevision: revision ?? e.baseRevision }];
   });
@@ -518,6 +529,7 @@ function settle(batch: Batch, revision: number | null, refused: Map<string, stri
   const sentBody = batch.edits.some((e) => e.field === "body_md") && accepted("body");
   if (revision !== null && known !== undefined && (sentBody || (known === batch.base && revision === known + 1))) {
     store.bodyRevs[id] = revision;
+    ahead.set(id, ++saves);
   }
   prune();
 }
@@ -586,7 +598,7 @@ async function drain(): Promise<boolean> {
     }
     if (run !== queueRun) return false;
     const refused = new Map(conflicts.map((c) => [c.field, reason(c)]));
-    settle(batch, revision, refused);
+    settle(batch, revision, conflicts);
     if (revision !== null) saved += size;
     refusals += refused.size;
     for (const [field, why] of refused) kept.push(`${batch.id} ${field}: ${why}`);
@@ -647,6 +659,11 @@ function forget(id: string): void {
   store.pendingAttrs = store.pendingAttrs.filter((p) => p.id !== id);
 }
 
+/** Items whose row still shows the revision from before a save, with the number
+ * of that save, until rows that were asked for later arrive. */
+const ahead = new Map<string, number>();
+let saves = 0;
+
 /** Statements in the cache that the cards and the grid read. One that is older
  * than the statement on screen is left out, unless its item did go back to that
  * revision. Returns the items, without the statements left out. */
@@ -657,7 +674,7 @@ function cacheBodies(items: ItemDto[]): ItemDto[] {
   const out = items.map((it) => {
     if (it.body_md === undefined) return { ...it };
     const known = it.id in bodies ? revs[it.id] : undefined;
-    if (known !== undefined && it.revision < known && it.revision !== rows.get(it.id)) {
+    if (known !== undefined && it.revision < known && (ahead.has(it.id) || it.revision !== rows.get(it.id))) {
       const { body_md: _older, ...rest } = it;
       return rest;
     }
@@ -898,8 +915,10 @@ export async function refreshDoc(): Promise<void> {
   } catch {
     /* storage unavailable: fall back to the first document */
   }
+  const before = saves;
   const [doc, grid] = await Promise.all([api.docView(docId), api.itemsAll()]);
   if (run !== mainRun || docId !== store.docId || project !== routing.projectId) return;
+  for (const [id, save] of ahead) if (save <= before) ahead.delete(id);
   store.doc = doc;
   store.items = grid.items;
   const cards = cacheBodies(doc.sections.flatMap((s) => s.items));
@@ -1063,7 +1082,9 @@ export async function doSwitchProject(id: string): Promise<void> {
   discard();
   store.projectGuard = null;
   // The request under way still belongs to the former project.
+  switchingTo = id;
   await running?.catch(() => false);
+  if (switchingTo !== id) return; // another project was chosen meanwhile
   store.split.open = false;
   store.split.doc = null;
   store.compare = null;
@@ -1074,11 +1095,13 @@ export async function doSwitchProject(id: string): Promise<void> {
   store.items = [];
   store.bodies = {};
   store.bodyRevs = {};
+  ahead.clear();
   store.uidmap = {};
   store.doctree = { nodes: [] };
   clipboard.value = null;
   store.projectId = id;
   routing.projectId = id;
+  switchingTo = null;
   try {
     localStorage.setItem(PROJECT_KEY, id);
   } catch {

@@ -13,7 +13,7 @@ CORPUS="$REPO_ROOT/examples/acme-aeb"
 # of its sources would test another version.
 stale() {
   [[ ! -x "$BIN" ]] && return 0
-  [[ -n "$(find "$REPO_ROOT/Cargo.toml" "$REPO_ROOT/Cargo.lock" "$REPO_ROOT/crates" "$REPO_ROOT/web" \
+  [[ -n "$(find "$REPO_ROOT/Cargo.toml" "$REPO_ROOT/Cargo.lock" "$REPO_ROOT/crates" "$REPO_ROOT/templates" "$REPO_ROOT/web" \
     \( -name node_modules -o -path '*/assets/web' -o -name test-results -o -name playwright-report -o -name __tests__ -o -path "$REPO_ROOT/web/e2e" \) -prune \
     -o -type f ! -name '*.config.ts' -newer "$BIN" -print -quit)" ]]
 }

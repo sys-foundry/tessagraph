@@ -55,7 +55,7 @@ function patch(url: string, id: string, body: Patch): Response {
     if (["actor", "base_revision", "attrs"].includes(name)) continue;
     const field = name === "body_md" ? "body" : name;
     const since = db.fieldRevs.get(`${id} ${field}`) ?? 0;
-    if (since > body.base_revision) conflicts.push({ field, changed_at_revision: since });
+    if (since > body.base_revision) conflicts.push({ field, changed_at_revision: since, current: (it as unknown as Record<string, unknown>)[name] });
     else if (field === "status" && value === "approved") conflicts.push({ field, reason: "transition refused" });
     else {
       if (name.startsWith("attr:")) it.attrs = { ...it.attrs, [name.slice(5)]: String(value) };
@@ -213,6 +213,36 @@ describe("saving", () => {
     expect(db.items.get("A1")?.body_md).toBe("theirs again");
   });
 
+  it("an old statement does not come back between a save and its refresh", async () => {
+    let release = (): void => undefined;
+    let refresh = (): void => undefined;
+    const old = json({ total: 1, items: [{ ...db.items.get("A1") }] });
+    let patched = false;
+    db.gate = (method, url) => {
+      if (method === "PATCH") patched = true;
+      else if (url.includes("bodies=1")) return new Promise((ok) => (release = () => ok(old)));
+      else if (patched && url.includes("/doc/")) return new Promise((ok) => (refresh = () => ok(undefined)));
+      return Promise.resolve(undefined);
+    };
+    const slow = loadAllBodies();
+    editField("A1", "body_md", "mine");
+    const saving = saveNow();
+    await vi.waitFor(() => expect(store.bodyRevs.A1).toBe(2));
+    release();
+    await slow;
+    expect(store.bodies.A1).toBe("mine");
+    expect(store.bodyRevs.A1).toBe(2);
+    await new Promise((ok) => setTimeout(ok));
+    refresh();
+    expect(await saving).toBe(true);
+    expect(card("A1")?.body_md).toBe("mine");
+    // Once refreshed, an item that did go back to a former revision is shown.
+    db.gate = async () => undefined;
+    Object.assign(db.items.get("A1")!, { body_md: "restored", revision: 1 });
+    await refreshDoc();
+    expect(store.bodies.A1).toBe("restored");
+  });
+
   it("a section and a copy are made in one project, whatever is opened meanwhile", async () => {
     for (const make of [() => api.createSection("New", "requirement", "SRS"), () => api.duplicateItem("A1")]) {
       const urls: string[] = [];
@@ -240,6 +270,27 @@ describe("saving", () => {
     editField("A1", "status", "in_review");
     expect(await saveNow()).toBe(true);
     expect(db.items.get("A1")?.status).toBe("in_review");
+  });
+
+  it("a value typed back stays, unless the server holds it", async () => {
+    for (const theirs of ["title A1", "theirs"]) {
+      cancelPending();
+      db.items.set("A1", item("A1", "SRS"));
+      db.fieldRevs.clear();
+      await openDoc("SRS");
+      editField("A1", "title", "B");
+      db.gate = async (method) => {
+        if (method !== "PATCH") return undefined;
+        db.gate = async () => undefined;
+        editField("A1", "title", "title A1");
+        Object.assign(db.items.get("A1")!, { title: theirs, revision: 2 });
+        db.fieldRevs.set("A1 title", 2);
+        return undefined;
+      };
+      const same = theirs === "title A1";
+      expect(await saveNow()).toBe(same);
+      expect(store.pending.map((e) => e.value)).toEqual(same ? [] : ["title A1"]);
+    }
   });
 
   it("does not overwrite someone else's change without a word", async () => {
@@ -303,11 +354,20 @@ describe("saving", () => {
     await vi.waitFor(() => expect(store.saving).toBe(true));
     await new Promise((ok) => setTimeout(ok));
     const switching = doSwitchProject("p2");
+    // Typed while the last request of the former project is waited for.
+    expect(editField("A1", "title", "too late")).toBe(false);
+    expect(pushAttr("A1", { rationale: "too late" })).toBe(false);
+    pushLinks("A2", "relates_to", "A1");
+    expect(store.status).toContain("not taken");
     release();
     await Promise.all([saving, switching]);
     expect(db.patches.map((p) => p.url)).toEqual(["/api/p/p1/item/A1"]);
     expect(routing.projectId).toBe("p2");
     expect(clipboard.value).toBeNull();
+    expect([store.pending, store.pendingLinks, store.pendingAttrs]).toEqual([[], [], []]);
+    // The new project takes edits.
+    await openDoc("SRS");
+    expect(editField("A1", "title", "in p2")).toBe(true);
   });
 });
 

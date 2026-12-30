@@ -28,13 +28,17 @@ pub fn public_origin(given: &str) -> Result<String, String> {
     let given = given.trim().to_ascii_lowercase();
     let (scheme, authority) = given.split_once("://").unwrap_or(("https", &given));
     let authority = authority.strip_suffix('/').unwrap_or(authority);
-    let port_ok = match authority.rsplit_once(':') {
-        Some((_, port)) if !port.ends_with(']') => port.parse::<u16>().is_ok(),
-        _ => true,
+    // Browsers write the port as a plain number: `:08443` is `:8443`.
+    let (authority, port_ok) = match authority.rsplit_once(':') {
+        Some((name, port)) if !port.ends_with(']') => match port.parse::<u16>() {
+            Ok(port) => (format!("{name}:{port}"), true),
+            Err(_) => (authority.to_string(), false),
+        },
+        _ => (authority.to_string(), true),
     };
     let odd = |c: char| c.is_whitespace() || "/?#@*,\\".contains(c);
     if !matches!(scheme, "http" | "https")
-        || host_name(authority).is_empty()
+        || host_name(&authority).is_empty()
         || authority.contains(odd)
         || !port_ok
     {
@@ -42,7 +46,7 @@ pub fn public_origin(given: &str) -> Result<String, String> {
     }
     // Browsers leave the usual port out.
     let usual = if scheme == "https" { ":443" } else { ":80" };
-    let authority = authority.strip_suffix(usual).unwrap_or(authority);
+    let authority = authority.strip_suffix(usual).unwrap_or(&authority);
     Ok(format!("{scheme}://{authority}"))
 }
 
@@ -75,12 +79,14 @@ fn check(
             return true;
         }
         // Reached directly, without a proxy. This server speaks plain HTTP; a
-        // name on the usual port is that of a proxy, whose origin is in the
-        // list, and its unprotected twin is not the same site.
+        // name on the usual port, or on the port given with --allow-host, is
+        // that of a proxy, whose origin is in the list, and its unprotected
+        // twin is not the same site.
+        let proxied = |h: &str| !h.contains(':') || public_origin(h).is_ok_and(|o| allowed.contains(&o));
         origin.split_once("://").is_some_and(|(scheme, authority)| {
             host.is_some_and(|h| {
                 h.eq_ignore_ascii_case(authority)
-                    && (own(h) || (scheme.eq_ignore_ascii_case("http") && h.contains(':')))
+                    && (own(h) || (scheme.eq_ignore_ascii_case("http") && !proxied(h)))
             })
         })
     };
@@ -180,12 +186,31 @@ mod tests {
     }
 
     #[test]
+    fn the_unprotected_twin_of_a_proxy_is_another_site_on_any_port() {
+        let allowed = vec![public_origin("https://alm.example.org:8443").unwrap()];
+        for (host, origin, accepted) in [
+            ("alm.example.org:8443", "https://alm.example.org:8443", true),
+            ("alm.example.org:8443", "http://alm.example.org:8443", false),
+            ("alm.example.org:7801", "http://alm.example.org:7801", true),
+        ] {
+            let refused = check(&Method::Post, Some(host), Some(origin), &allowed);
+            assert_eq!(refused.is_none(), accepted, "{host} {origin}");
+        }
+        let usual = vec![public_origin("alm.example.org").unwrap()];
+        let twin = Some("http://alm.example.org:443");
+        assert!(check(&Method::Post, Some("alm.example.org:443"), twin, &usual).is_some());
+    }
+
+    #[test]
     fn a_public_address_is_written_as_a_browser_does() {
         for (given, origin) in [
             ("alm.example.org", "https://alm.example.org"),
             ("alm.example.org:8443", "https://alm.example.org:8443"),
             ("https://ALM.example.org:443/", "https://alm.example.org"),
             ("http://alm.lan:80", "http://alm.lan"),
+            ("alm.example.org:08443", "https://alm.example.org:8443"),
+            ("alm.example.org:0443", "https://alm.example.org"),
+            ("[2001:db8::1]:08443", "https://[2001:db8::1]:8443"),
             ("https://[2001:db8::1]", "https://[2001:db8::1]"),
         ] {
             assert_eq!(public_origin(given).as_deref(), Ok(origin));

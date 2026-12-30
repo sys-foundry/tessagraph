@@ -716,6 +716,17 @@ fn a_replayed_export_is_refused_and_the_project_stays_readable() {
     let message = String::from_utf8_lossy(&out.stderr).to_string();
     assert!(message.contains("nothing was changed"), "{message}");
     sb.ok(&["list"]);
+    // A project whose configuration is broken is not taken for no project.
+    let config = sb.path().join(".tessagraph/config.yaml");
+    let good = std::fs::read(&config).unwrap();
+    std::fs::write(&config, "name: [").unwrap();
+    let out = sb.run(&["import-xlsx", "srs.xlsx", "--out", "tables/srs.csv"]);
+    assert!(!out.status.success());
+    let message = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(message.contains("invalid config"), "{message}");
+    assert!(!sb.path().join("tables/srs.csv").exists());
+    std::fs::write(&config, good).unwrap();
+    sb.ok(&["list"]);
 }
 
 #[test]

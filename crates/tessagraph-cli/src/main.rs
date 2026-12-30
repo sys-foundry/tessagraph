@@ -1591,11 +1591,16 @@ fn run(cli: Cli) -> Result<()> {
             } else {
                 std::env::current_dir()?.join(out)
             };
+            // Into a project: all or nothing, the project stays readable. One
+            // that cannot be read is repaired first, not taken for none.
+            let in_project = Project::config_path(&cli.root).try_exists().unwrap_or(true);
+            if in_project {
+                Project::load(&cli.root)?;
+            }
             if let Some(parent) = out_path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            // Into a project: all or nothing, the project stays readable.
-            let n = if Project::load(&cli.root).is_ok() {
+            let n = if in_project {
                 let data =
                     std::fs::read(&input).with_context(|| format!("cannot read {}", input.display()))?;
                 tessagraph_core::xlsx::import_into_project(&cli.root, &out_path, &data)?

@@ -313,6 +313,8 @@ fn drawing_box(d: &Dims) -> (f64, f64, f64, f64) {
 /// Cell of the printed grid (`A1` to `F8`) that holds a point of a diagram of
 /// this size. The diagram keeps its proportions, centred in its box.
 pub fn printed_cell(format: PaperFormat, size: (f64, f64), point: (f64, f64)) -> String {
+    // The drawing itself has a whole size.
+    let size = (size.0.trunc(), size.1.trunc());
     let d = Dims::new(format);
     let (x, y, w, h) = drawing_box(&d);
     let scale = (w / size.0).min(h / size.1);
@@ -533,6 +535,8 @@ mod tests {
         assert_eq!(at(PaperFormat::A3, 0.0, 0.0), "A2");
         // A flat diagram takes the whole width and stands in the middle.
         assert_eq!(printed_cell(PaperFormat::A3, (800.0, 100.0), (799.0, 50.0)), "C8");
+        // The drawing is 914 wide: that is the size to scale.
+        assert_eq!(printed_cell(PaperFormat::A3, (914.8, 698.0), (784.2, 83.0)), "A7");
     }
 
     #[test]
