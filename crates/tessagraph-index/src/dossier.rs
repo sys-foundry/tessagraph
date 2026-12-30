@@ -16,7 +16,7 @@ use anyhow::Result;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::{Index, Query};
+use crate::Index;
 
 /// Civil date from Unix seconds (Howard Hinnant's algorithm), UTC.
 pub fn iso8601(secs: u64) -> String {
@@ -89,23 +89,10 @@ pub fn build(
     signing_key: Option<&[u8]>,
 ) -> Result<Value> {
     let queue = index.review_queue(500)?;
-    let catalog = index.query(&Query {
-        limit: 5_000,
-        ..Default::default()
-    })?;
-    let by_id = |id: &str| catalog.iter().find(|r| r.id == id);
-
     let mut rows: Vec<Value> = Vec::new();
     let mut canon = String::new();
 
     for q in &queue {
-        let item = by_id(&q.id);
-        let title_txt = item.map(|i| i.title.clone()).unwrap_or_default();
-        let status = item.map(|i| i.status.clone()).unwrap_or_default();
-        let kind = item.map(|i| i.kind.clone()).unwrap_or_default();
-        let owner = item.map(|i| i.owner.clone()).unwrap_or_default();
-        let revision = item.map(|i| i.revision).unwrap_or(q.revision);
-
         let raw_threads = serde_json::to_value(index.threads(&q.id)?)?;
         let raw_decisions = serde_json::to_value(index.approvals_for(&q.id)?)?;
         let messages: Vec<Value> = raw_threads
@@ -118,11 +105,13 @@ pub fn build(
             .unwrap_or_default();
 
         canon.push_str(&format!(
-            "{}|{}|{}|{}|{}\n",
+            "{}|{}|{}|{}|{}|{}|{}\n",
             q.id,
-            revision,
-            status,
-            title_txt,
+            q.revision,
+            q.kind,
+            q.status,
+            q.owner,
+            q.title,
             serde_json::to_string(&messages)?,
         ));
         for d in &decisions {
@@ -131,14 +120,14 @@ pub fn build(
 
         rows.push(json!({
             "id": q.id,
-            "title": title_txt,
-            "kind": kind,
-            "status": status,
-            "owner": owner,
-            "revision": revision,
+            "title": q.title,
+            "kind": q.kind,
+            "status": q.status,
+            "owner": q.owner,
+            "revision": q.revision,
             "messages": messages,
             "decisions": decisions,
-            "open": messages.len(),
+            "open": q.open_threads,
         }));
     }
 
@@ -223,6 +212,22 @@ mod tests {
         item_factice(&idx, "REQ-0001", "Braking");
         item_factice(&idx, "REQ-0002", "Direction");
         idx
+    }
+
+    #[test]
+    fn digest_covers_owner_and_kind_and_open_counts_unresolved_threads() {
+        let idx = index_peuple("owner");
+        let uid = idx.add_comment("REQ-0001", "alice", "ok?", None).unwrap();
+        idx.resolve_comment(uid, true).unwrap();
+        let a = build(&idx, "P", "K", "T", "S", "r", None).unwrap();
+        assert_eq!(a["rows"][0]["open"].as_u64(), Some(0));
+        for change in ["owner = 'zoe'", "kind = 'architecture'"] {
+            idx.conn
+                .execute(&format!("UPDATE items SET {change}"), [])
+                .unwrap();
+            let b = build(&idx, "P", "K", "T", "S", "r", None).unwrap();
+            assert_ne!(a["digest"], b["digest"], "{change}");
+        }
     }
 
     #[test]

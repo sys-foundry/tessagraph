@@ -35,7 +35,7 @@ use anyhow::{Context, Result};
 pub mod gov;
 pub mod hist;
 pub mod pg;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 /// SQLite connection hardening (ANSSI / SQLite "defensive mode").
 ///
@@ -141,7 +141,10 @@ CREATE TABLE IF NOT EXISTS items(
   body     TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS items_kind   ON items(kind, status);
-CREATE INDEX IF NOT EXISTS items_doc    ON items(doc);
+CREATE INDEX IF NOT EXISTS items_doc_nocase ON items(doc COLLATE NOCASE);
+-- One uid per identifier, for ever: the history refers to it, so it survives
+-- the item and never goes to another one.
+CREATE TABLE IF NOT EXISTS item_ids(uid INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE);
 CREATE TABLE IF NOT EXISTS attrs(uid INTEGER NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(uid, key)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS attrs_kv ON attrs(key, value);
 CREATE TABLE IF NOT EXISTS links(uid INTEGER NOT NULL, rel TEXT NOT NULL, dst TEXT NOT NULL, PRIMARY KEY(uid, rel, dst)) WITHOUT ROWID;
@@ -221,6 +224,15 @@ impl Index {
         )?;
         harden(conn)?;
         conn.execute_batch(SCHEMA)?;
+        // Index written before `item_ids` existed: keep its uids, and reserve
+        // those that only the history still knows.
+        conn.execute_batch(
+            "INSERT INTO item_ids(uid, id)
+               SELECT uid, id FROM items WHERE NOT EXISTS (SELECT 1 FROM item_ids);
+             INSERT OR IGNORE INTO item_ids(uid, id)
+               SELECT DISTINCT uid, '#' || uid FROM revisions
+               WHERE uid NOT IN (SELECT uid FROM item_ids);",
+        )?;
         Ok(())
     }
 
@@ -230,7 +242,10 @@ impl Index {
     /// the revision history live in the same database and exist nowhere else:
     /// they are kept, along with the item uids they refer to.
     pub fn rebuild(&mut self) -> Result<SyncStats> {
-        self.conn.execute("UPDATE items SET size = -1, mtime = -1", [])?;
+        self.conn.execute_batch(
+            "UPDATE items SET size = -1, mtime = -1;
+             DELETE FROM meta WHERE key = 'tables';",
+        )?;
         self.sync()
     }
 
@@ -240,46 +255,20 @@ impl Index {
         let mut stats = SyncStats::default();
         let items_dir = self.root.join("items");
 
-        // v1.86.0 — tabular items (`tables/*.csv|toml`): same
-        // citizens as .md files (traceability, search, `/api/item` —
-        // parity promised by `tables.rs`). Their increment is carried by the
-        // CUMULATED size/mtime of the `tables/` files: any change
-        // a table file yields all of its rows.
-        let mut t_len = 0i64;
-        let mut t_mtime = 0i64;
-        let tables_dir = self.root.join("tables");
-        if tables_dir.is_dir() {
-            for entry in walkdir::WalkDir::new(&tables_dir)
-                .follow_links(false)
-                .into_iter()
-                .filter_map(|e| e.ok())
-            {
-                if !entry.file_type().is_file() {
-                    continue;
-                }
-                let meta = match entry.metadata() {
-                    Ok(m) => m,
-                    Err(_) => continue,
-                };
-                t_len += meta.len() as i64;
-                t_mtime = t_mtime.max(
-                    meta.modified()
-                        .ok()
-                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                        .map(|d| d.as_nanos() as i64 / 1000)
-                        .unwrap_or(0),
-                );
-            }
-        }
-        let table_items = if t_len > 0 {
-            tessagraph_core::tables::load_items(&self.root).unwrap_or_default()
+        // Tabular items (`tables/*.csv|toml`) are the same citizens as the `.md`
+        // files. Their tables are parsed again only when one of them moved. An
+        // invalid table stops the sync before the index changes: its rows must
+        // not disappear in silence.
+        let stamp = tables_stamp(&self.root);
+        let known: Option<String> = self
+            .conn
+            .query_row("SELECT value FROM meta WHERE key = 'tables'", [], |r| r.get(0))
+            .optional()?;
+        let table_items = if known.as_deref() == Some(stamp.as_str()) {
+            None
         } else {
-            Vec::new()
+            Some(tessagraph_core::tables::load_items(&self.root)?)
         };
-
-        if !items_dir.is_dir() && table_items.is_empty() {
-            return Ok(stats);
-        }
 
         let tx = self.conn.transaction()?;
         tx.execute_batch("CREATE TEMP TABLE IF NOT EXISTS cur(path TEXT PRIMARY KEY, size INTEGER, mtime INTEGER) WITHOUT ROWID; DELETE FROM cur;")?;
@@ -312,13 +301,21 @@ impl Index {
                 ins.execute(params![path.to_string_lossy(), meta.len() as i64, mtime])?;
                 stats.scanned += 1;
             }
-            // Tabular rows announced under a pseudo-unique path
-            // (`tables#<id>`) — the cleanup pass does not remove them.
-            for it in &table_items {
-                ins.execute(params![format!("items/{}.md", it.id), t_len, t_mtime])?;
-                stats.scanned += 1;
-            }
         }
+        // Tabular rows are announced under a path of their own (`tables#<id>`).
+        stats.scanned += match &table_items {
+            Some(items) => {
+                let mut ins = tx.prepare("INSERT OR REPLACE INTO cur(path, size, mtime) VALUES (?1, 0, 0)")?;
+                for it in items {
+                    ins.execute(params![table_path(&it.id)])?;
+                }
+                items.len()
+            }
+            None => tx.execute(
+                "INSERT INTO cur(path, size, mtime) SELECT path, size, mtime FROM items WHERE path LIKE 'tables#%'",
+                [],
+            )?,
+        };
 
         // Pass 2: what actually changed.
         let mut changed: Vec<(String, i64, i64)> = Vec::new();
@@ -326,7 +323,8 @@ impl Index {
             let mut stmt = tx.prepare(
                 "SELECT cur.path, cur.size, cur.mtime FROM cur
                  LEFT JOIN items ON items.path = cur.path
-                 WHERE items.uid IS NULL OR items.size <> cur.size OR items.mtime <> cur.mtime",
+                 WHERE cur.path NOT LIKE 'tables#%'
+                   AND (items.uid IS NULL OR items.size <> cur.size OR items.mtime <> cur.mtime)",
             )?;
             let rows = stmt.query_map([], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
@@ -335,41 +333,44 @@ impl Index {
                 changed.push(row?);
             }
         }
-        stats.unchanged = stats.scanned - changed.len();
-
         for (path, size, mtime) in changed {
-            let text = match std::fs::read_to_string(&path) {
-                Ok(t) => t,
-                Err(_) => continue,
+            // A file that cannot be read or parsed must not break the index, nor
+            // leave its former content in it: the item leaves the index, and the
+            // tree check reports the file.
+            let Some((text, item)) = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|text| WorkItem::parse(&text).ok().map(|item| (text, item)))
+            else {
+                tx.execute("DELETE FROM cur WHERE path = ?1", params![path])?;
+                continue;
             };
-            let item = match WorkItem::parse(&text) {
-                Ok(i) => i,
-                // A malformed file must not break the index: it stays out of it
-                // and the tree check will report it.
-                Err(_) => continue,
-            };
-            let hash = sha256(&text);
-            upsert(&tx, &item, &path, size, mtime, &hash)?;
+            upsert(&tx, &item, &path, size, mtime, &sha256(&text))?;
             stats.parsed += 1;
         }
 
-        // v1.86.0 — upsert of tabular rows (repeated at each sync:
-        // idempotent, negligible cost versus .md parsing; hashing
-        // distinguishes rows, the increment is carried by size/mtime).
-        for it in &table_items {
-            let pseudo = format!("items/{}.md", it.id);
-            let hash = sha256(&pseudo);
-            upsert(&tx, it, &pseudo, t_len, t_mtime, &hash)?;
-            stats.parsed += 1;
+        // Rows of the tables that moved: only those whose content differs are
+        // written again.
+        for it in table_items.iter().flatten() {
+            let path = table_path(&it.id);
+            let hash = sha256(&it.to_text()?);
+            let same: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM items WHERE path = ?1 AND hash = ?2 AND size = 0)",
+                params![path, hash],
+                |r| r.get(0),
+            )?;
+            if !same {
+                upsert(&tx, it, &path, 0, 0, &hash)?;
+                stats.parsed += 1;
+            }
         }
+        stats.unchanged = stats.scanned.saturating_sub(stats.parsed);
 
         // Pass 3: files that disappeared.
         stats.deleted = tx.execute("DELETE FROM items WHERE path NOT IN (SELECT path FROM cur)", [])?;
         if stats.deleted > 0 {
             tx.execute_batch(
                 "DELETE FROM attrs WHERE uid NOT IN (SELECT uid FROM items);
-                 DELETE FROM links WHERE uid NOT IN (SELECT uid FROM items);
-",
+                 DELETE FROM links WHERE uid NOT IN (SELECT uid FROM items);",
             )?;
         }
 
@@ -377,6 +378,11 @@ impl Index {
             "INSERT INTO meta(key, value) VALUES('synced_at', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![tessagraph_core::baseline::today_iso()],
+        )?;
+        tx.execute(
+            "INSERT INTO meta(key, value) VALUES('tables', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![stamp],
         )?;
         tx.commit()?;
 
@@ -405,48 +411,7 @@ impl Index {
             "SELECT i.uid, i.id, i.kind, i.title, i.status, i.revision, i.owner, i.doc, i.section
              FROM items i",
         );
-        let mut where_parts: Vec<String> = Vec::new();
-        if let Some(id) = &q.id {
-            where_parts.push(format!("i.id = '{}'", esc(id)));
-        }
-        if let Some(kind) = &q.kind {
-            where_parts.push(format!("i.kind = '{}'", esc(kind)));
-        }
-        if let Some(status) = &q.status {
-            where_parts.push(format!("i.status = '{}'", esc(status)));
-        }
-        if let Some(doc) = &q.doc {
-            // v0.1.8 — appartenance grille = appartenance document :
-            // explicit `doc` OR (empty doc AND kind routed by default to the
-            // document) — an item can no longer be visible in the Document
-            // view and miss the grid (or the reverse).
-            if q.doc_kinds.is_empty() {
-                where_parts.push(format!("i.doc = '{}'", esc(doc)));
-            } else {
-                let kinds = q
-                    .doc_kinds
-                    .iter()
-                    .map(|k| format!("'{}'", esc(k)))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                where_parts.push(format!(
-                    "(i.doc = '{}' OR (i.doc = '' AND i.kind IN ({kinds})))",
-                    esc(doc)
-                ));
-            }
-        }
-        if let Some(text) = &q.text {
-            // LIKE keeps the semantics obvious; the index still avoids parsing
-            // 10^6 files, which is where the cost really is.
-            let needle = esc(&format!("%{}%", text));
-            where_parts.push(format!(
-                "(i.title LIKE '{needle}' OR i.body LIKE '{needle}' OR i.id LIKE '{needle}')"
-            ));
-        }
-        if !where_parts.is_empty() {
-            sql.push_str(" WHERE ");
-            sql.push_str(&where_parts.join(" AND "));
-        }
+        sql.push_str(&filters(q));
         sql.push_str(&format!(
             " ORDER BY {sort} {dir} LIMIT {} OFFSET {}",
             q.limit, q.offset
@@ -501,6 +466,13 @@ impl Index {
         Ok(rows.into_iter().map(|(_, r)| r).collect())
     }
 
+    /// How many items match the filters of a query, whatever its page.
+    pub fn total(&self, q: &Query) -> Result<usize> {
+        let sql = format!("SELECT COUNT(*) FROM items i{}", filters(q));
+        let n: i64 = self.conn.query_row(&sql, [], |r| r.get(0))?;
+        Ok(n as usize)
+    }
+
     /// Attribute/value pairs grouped for the table view's dynamic columns.
     pub fn attr_keys(&self) -> Result<Vec<(String, String, usize)>> {
         let mut stmt = self.conn.prepare(
@@ -517,7 +489,10 @@ impl Index {
         Ok(rows.filter_map(|r| r.ok()).collect())
     }
 
-    /// Validation expressed in SQL. Same findings as `tessagraph_core::validate`.
+    /// The bulk rules expressed in SQL, for corpora too large to load: links,
+    /// required attributes, owners and verification, with the vocabulary of
+    /// `config.links`. `tessagraph_core::validate` stays the reference: it also
+    /// applies the project's metamodel.
     pub fn check(&self, cfg: &Config) -> Result<Vec<Finding>> {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute_batch(
@@ -698,15 +673,15 @@ impl Index {
             let sql = format!(
                 "SELECT i.id,
                    (SELECT COUNT(*) FROM links l JOIN items t ON t.id = l.dst
-                     WHERE l.uid = i.uid AND l.rel IN ({fwd_list})) +
+                     WHERE l.uid = i.uid AND t.kind = 'testcase' AND l.rel IN ({fwd_list})) +
                    (SELECT COUNT(*) FROM items t JOIN links l ON l.uid = t.uid
                      WHERE t.kind = 'testcase' AND l.rel IN ({bwd_list}) AND l.dst = i.id) AS n_tests,
                    (SELECT COUNT(*) FROM links l JOIN items t ON t.id = l.dst
-                     WHERE l.uid = i.uid AND l.rel IN ({fwd_list}) AND t.status = 'verified') +
+                     WHERE l.uid = i.uid AND t.kind = 'testcase' AND l.rel IN ({fwd_list}) AND t.status = 'verified') +
                    (SELECT COUNT(*) FROM items t JOIN links l ON l.uid = t.uid
                      WHERE t.kind = 'testcase' AND l.rel IN ({bwd_list}) AND l.dst = i.id AND t.status = 'verified') AS n_verified
                  FROM items i
-                 WHERE i.kind = 'requirement' AND i.status <> 'obsolete'
+                 WHERE i.kind = 'requirement' AND i.status IN ('approved','implemented','verified')
                    AND EXISTS (SELECT 1 FROM attrs a WHERE a.uid = i.uid AND a.key = 'priority' AND a.value = 'must')"
             );
             let mut stmt = tx.prepare(&sql)?;
@@ -752,9 +727,9 @@ impl Index {
                SUM(CASE WHEN n_verified > 0 THEN 1 ELSE 0 END)
              FROM (
                SELECT i.uid,
-                 (SELECT COUNT(*) FROM links l JOIN items t ON t.id = l.dst WHERE l.uid = i.uid AND l.rel IN ({fwd})) +
+                 (SELECT COUNT(*) FROM links l JOIN items t ON t.id = l.dst WHERE l.uid = i.uid AND t.kind='testcase' AND l.rel IN ({fwd})) +
                  (SELECT COUNT(*) FROM items t JOIN links l ON l.uid = t.uid WHERE t.kind='testcase' AND l.rel IN ({bwd}) AND l.dst = i.id) AS n_tests,
-                 (SELECT COUNT(*) FROM links l JOIN items t ON t.id = l.dst WHERE l.uid = i.uid AND l.rel IN ({fwd}) AND t.status='verified') +
+                 (SELECT COUNT(*) FROM links l JOIN items t ON t.id = l.dst WHERE l.uid = i.uid AND t.kind='testcase' AND l.rel IN ({fwd}) AND t.status='verified') +
                  (SELECT COUNT(*) FROM items t JOIN links l ON l.uid = t.uid WHERE t.kind='testcase' AND l.rel IN ({bwd}) AND l.dst = i.id AND t.status='verified') AS n_verified
                FROM items i
                WHERE i.kind='requirement' AND i.status <> 'obsolete'
@@ -899,10 +874,15 @@ fn upsert(
             uid
         }
         None => {
+            tx.execute("INSERT OR IGNORE INTO item_ids(id) VALUES (?1)", params![item.id])?;
+            let uid: i64 = tx.query_row("SELECT uid FROM item_ids WHERE id = ?1", params![item.id], |r| {
+                r.get(0)
+            })?;
             tx.execute(
-                "INSERT INTO items(id, kind, title, status, revision, owner, doc, section, path, size, mtime, hash, body)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+                "INSERT INTO items(uid, id, kind, title, status, revision, owner, doc, section, path, size, mtime, hash, body)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
                 params![
+                    uid,
                     item.id,
                     item.kind.as_str(),
                     item.title,
@@ -918,7 +898,7 @@ fn upsert(
                     item.body
                 ],
             )?;
-            tx.last_insert_rowid()
+            uid
         }
     };
 
@@ -937,6 +917,80 @@ fn upsert(
         }
     }
     Ok(())
+}
+
+/// `WHERE` clause of a query, empty without a filter.
+fn filters(q: &Query) -> String {
+    let mut where_parts: Vec<String> = Vec::new();
+    if let Some(id) = &q.id {
+        where_parts.push(format!("i.id = '{}'", esc(id)));
+    }
+    if let Some(kind) = &q.kind {
+        where_parts.push(format!("i.kind = '{}'", esc(kind)));
+    }
+    if let Some(status) = &q.status {
+        where_parts.push(format!("i.status = '{}'", esc(status)));
+    }
+    if let Some(doc) = &q.doc {
+        // v0.1.8 — appartenance grille = appartenance document :
+        // explicit `doc` OR (empty doc AND kind routed by default to the
+        // document) — an item can no longer be visible in the Document
+        // view and miss the grid (or the reverse).
+        if q.doc_kinds.is_empty() {
+            where_parts.push(format!("i.doc = '{}' COLLATE NOCASE", esc(doc)));
+        } else {
+            let kinds = q
+                .doc_kinds
+                .iter()
+                .map(|k| format!("'{}'", esc(k)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            where_parts.push(format!(
+                "(i.doc = '{}' COLLATE NOCASE OR (i.doc = '' AND i.kind IN ({kinds})))",
+                esc(doc)
+            ));
+        }
+    }
+    if let Some(text) = &q.text {
+        // LIKE keeps the semantics obvious; the index still avoids parsing
+        // 10^6 files, which is where the cost really is.
+        let needle = esc(&format!("%{}%", text));
+        where_parts.push(format!(
+            "(i.title LIKE '{needle}' OR i.body LIKE '{needle}' OR i.id LIKE '{needle}')"
+        ));
+    }
+    if where_parts.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", where_parts.join(" AND "))
+    }
+}
+
+/// Path under which a tabular row is indexed: it has no file of its own.
+pub(crate) fn table_path(id: &str) -> String {
+    format!("tables#{id}")
+}
+
+/// Fingerprint of the files of `tables/`: name, size and modification time.
+fn tables_stamp(root: &Path) -> String {
+    let mut seen: Vec<String> = walkdir::WalkDir::new(root.join("tables"))
+        .follow_links(false)
+        .into_iter()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_file())
+        .filter_map(|e| {
+            let meta = e.metadata().ok()?;
+            let age = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+            Some(format!(
+                "{}|{}|{}",
+                e.path().display(),
+                meta.len(),
+                age.as_nanos()
+            ))
+        })
+        .collect();
+    seen.sort();
+    sha256(&seen.join("\n"))
 }
 
 fn sha256(text: &str) -> String {
@@ -994,6 +1048,142 @@ mod tests {
             f.write_all(text.as_bytes()).unwrap();
         }
         (root, cfg)
+    }
+
+    fn md(id: &str, kind: &str, extra: &str) -> String {
+        format!("---\nid: {id}\nkind: {kind}\ntitle: T {id}\n{extra}---\n\nBody of {id}\n")
+    }
+
+    fn ids(idx: &Index, q: &Query) -> Vec<String> {
+        idx.query(q).unwrap().into_iter().map(|r| r.id).collect()
+    }
+
+    #[test]
+    fn tables_are_indexed_once_and_an_invalid_one_changes_nothing() {
+        let (root, _cfg) = temp_project(&[]);
+        std::fs::remove_dir_all(root.join("items")).unwrap();
+        std::fs::create_dir_all(root.join("tables")).unwrap();
+        let csv = root.join("tables/reqs.csv");
+        std::fs::write(
+            &csv,
+            "id,kind,title\nREQ-0001,requirement,A\nREQ-0002,requirement,B\n",
+        )
+        .unwrap();
+        let mut idx = Index::open_memory(&root).unwrap();
+        assert_eq!(idx.sync().unwrap().parsed, 2);
+        let warm = idx.sync().unwrap();
+        assert_eq!((warm.parsed, warm.unchanged, warm.deleted), (0, 2, 0));
+
+        // Only the row that changed is written again.
+        std::fs::write(
+            &csv,
+            "id,kind,title\nREQ-0001,requirement,A\nREQ-0002,requirement,Bis\n",
+        )
+        .unwrap();
+        assert_eq!(idx.sync().unwrap().parsed, 1);
+        assert_eq!(idx.rebuild().unwrap().parsed, 2);
+
+        // An invalid table is an error, and the rows stay.
+        std::fs::write(root.join("tables/bad.csv"), "id,kind,title\n,requirement,no id\n").unwrap();
+        assert!(idx.sync().is_err());
+        assert_eq!(idx.count().unwrap(), 2);
+
+        // The last table goes away: so do its rows.
+        std::fs::remove_dir_all(root.join("tables")).unwrap();
+        assert_eq!(idx.sync().unwrap().deleted, 2);
+        assert_eq!(idx.count().unwrap(), 0);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_became_invalid_leaves_the_index_with_its_history_kept() {
+        let text = md("REQ-0001", "requirement", "");
+        let (root, _cfg) = temp_project(&[("REQ-0001", &text)]);
+        let file = root.join("items/REQ-0001.md");
+        let mut idx = Index::open_memory(&root).unwrap();
+        idx.sync().unwrap();
+        let before = WorkItem::parse(&text).unwrap();
+        let mut after = before.clone();
+        after.revision = 2;
+        after.body = "New body".into();
+        idx.record_change(&before, &after, "ana").unwrap();
+        assert_eq!(
+            idx.body_at("REQ-0001", 1).unwrap().as_deref(),
+            Some(before.body.as_str()),
+            "the text replaced by the first change is kept"
+        );
+
+        std::fs::write(&file, "no front matter").unwrap();
+        idx.sync().unwrap();
+        assert_eq!(idx.count().unwrap(), 0);
+
+        // Another item never inherits that history; the item finds it again.
+        let other = root.join("items/REQ-0002.md");
+        std::fs::write(&other, md("REQ-0002", "requirement", "")).unwrap();
+        idx.sync().unwrap();
+        assert!(idx.revisions("REQ-0002").unwrap().is_empty());
+        std::fs::write(&file, &text).unwrap();
+        idx.sync().unwrap();
+        assert_eq!(idx.revisions("REQ-0001").unwrap().len(), 2);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn document_ids_match_whatever_their_case() {
+        let a = md("REQ-0001", "requirement", "doc: srs\n");
+        let (root, _cfg) = temp_project(&[("REQ-0001", &a)]);
+        let mut idx = Index::open_memory(&root).unwrap();
+        idx.sync().unwrap();
+        for doc_kinds in [vec![], vec!["testcase".to_string()]] {
+            let q = Query {
+                doc: Some("SRS".into()),
+                doc_kinds,
+                ..Default::default()
+            };
+            assert_eq!(ids(&idx, &q), ["REQ-0001"]);
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn only_test_cases_cover_and_only_frozen_requirements_must_be_covered() {
+        let must = "owner: x\nattrs:\n  priority: must\n";
+        let link = "links:\n  - rel: verified_by\n    to: ARC-0001\n";
+        let draft = md("REQ-0001", "requirement", &format!("status: draft\n{must}"));
+        let frozen = md(
+            "REQ-0002",
+            "requirement",
+            &format!("status: approved\n{must}{link}"),
+        );
+        let arc = md("ARC-0001", "architecture", "status: verified\nowner: x\n");
+        let (root, cfg) = temp_project(&[("REQ-0001", &draft), ("REQ-0002", &frozen), ("ARC-0001", &arc)]);
+        let mut idx = Index::open_memory(&root).unwrap();
+        idx.sync().unwrap();
+        let cov = idx.coverage(&cfg).unwrap();
+        assert_eq!((cov.total, cov.covered, cov.verified), (2, 0, 0));
+        let uncovered: Vec<String> = idx
+            .check(&cfg)
+            .unwrap()
+            .into_iter()
+            .filter(|f| f.code == "E-R001")
+            .map(|f| f.item)
+            .collect();
+        assert_eq!(uncovered, ["REQ-0002"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_reply_needs_its_parent_on_the_same_item() {
+        let (root, _cfg) = temp_project(&[]);
+        let idx = Index::open_memory(&root).unwrap();
+        let uid = idx.add_comment("REQ-0001", "ana", "question", None).unwrap();
+        assert!(idx.add_comment("REQ-0002", "ben", "reply", Some(uid)).is_err());
+        assert!(idx
+            .add_comment("REQ-0001", "ben", "reply", Some(uid + 9))
+            .is_err());
+        idx.add_comment("REQ-0001", "ben", "reply", Some(uid)).unwrap();
+        assert_eq!(idx.threads("REQ-0001").unwrap()[0].replies.len(), 1);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

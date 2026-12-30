@@ -202,13 +202,15 @@ impl PgStore {
         let started = std::time::Instant::now();
         let mut stats = SyncStats::default();
 
-        let mut known: BTreeMap<String, (i64, i64)> = BTreeMap::new();
-        for row in self
-            .client
-            .borrow_mut()
-            .query("SELECT path, size, mtime FROM items", &[])?
-        {
-            known.insert(row.get(0), (row.get(1), row.get(2)));
+        // An invalid table stops the sync before the index changes.
+        let table_items = tessagraph_core::tables::load_items(root)?;
+
+        // One transaction: an interrupted sync leaves the index as it was, never
+        // an item stamped as up to date without its attributes or links.
+        let mut tx = self.client.get_mut().transaction()?;
+        let mut known: BTreeMap<String, (i64, i64, String)> = BTreeMap::new();
+        for row in tx.query("SELECT path, size, mtime, hash FROM items", &[])? {
+            known.insert(row.get(0), (row.get(1), row.get(2), row.get(3)));
         }
 
         let mut seen: Vec<String> = Vec::new();
@@ -233,91 +235,73 @@ impl PgStore {
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_nanos() as i64 / 1000)
                 .unwrap_or(0);
-            seen.push(path.clone());
-
-            if let Some((size, known_mtime)) = known.get(&path) {
+            if let Some((size, known_mtime, _)) = known.get(&path) {
                 if *size == meta.len() as i64 && *known_mtime == mtime {
+                    seen.push(path);
                     stats.unchanged += 1;
                     continue;
                 }
             }
 
-            let text = std::fs::read_to_string(&path)?;
-            let item = match WorkItem::parse(&text) {
-                Ok(i) => i,
-                Err(_) => continue,
+            // An unreadable or malformed file leaves the index: its former
+            // content must not pass for the current one.
+            let Some((text, item)) = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|text| WorkItem::parse(&text).ok().map(|item| (text, item)))
+            else {
+                continue;
             };
-            let hash = sha256(&text);
-            self.upsert(&item, &path, meta.len() as i64, mtime, &hash)?;
+            upsert(&mut tx, &item, &path, meta.len() as i64, mtime, &sha256(&text))?;
+            seen.push(path);
             stats.parsed += 1;
+        }
+
+        for item in &table_items {
+            stats.scanned += 1;
+            let path = crate::table_path(&item.id);
+            let hash = sha256(&item.to_text()?);
+            if known.get(&path).is_some_and(|(_, _, h)| *h == hash) {
+                stats.unchanged += 1;
+            } else {
+                upsert(&mut tx, item, &path, 0, 0, &hash)?;
+                stats.parsed += 1;
+            }
+            seen.push(path);
         }
 
         let seen_set: std::collections::HashSet<&String> = seen.iter().collect();
         let stale: Vec<String> = known.keys().filter(|p| !seen_set.contains(*p)).cloned().collect();
         for path in stale {
-            self.client
-                .borrow_mut()
-                .execute("DELETE FROM items WHERE path = $1", &[&path])?;
-            stats.deleted += 1;
+            stats.deleted += tx.execute("DELETE FROM items WHERE path = $1", &[&path])? as usize;
         }
+        tx.commit()?;
 
         stats.elapsed_ms = started.elapsed().as_millis();
         Ok(stats)
-    }
-
-    fn upsert(&mut self, item: &WorkItem, path: &str, size: i64, mtime: i64, hash: &str) -> Result<()> {
-        let row = self.client.borrow_mut().query_opt(
-            "INSERT INTO items(id, kind, title, status, revision, owner, doc, section, body, path, size, mtime, hash)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-             ON CONFLICT (id) DO UPDATE SET
-               kind=EXCLUDED.kind, title=EXCLUDED.title, status=EXCLUDED.status,
-               revision=EXCLUDED.revision, owner=EXCLUDED.owner, doc=EXCLUDED.doc,
-               section=EXCLUDED.section, body=EXCLUDED.body, path=EXCLUDED.path,
-               size=EXCLUDED.size, mtime=EXCLUDED.mtime, hash=EXCLUDED.hash
-             RETURNING uid",
-            &[
-                &item.id,
-                &item.kind.as_str(),
-                &item.title,
-                &item.status.as_str(),
-                &(item.revision as i32),
-                &item.owner,
-                &item.doc,
-                &item.section,
-                &item.body,
-                &path,
-                &size,
-                &mtime,
-                &hash,
-            ],
-        )?;
-        let uid: i64 = row.context("upsert returned no row")?.get(0);
-
-        self.client
-            .borrow_mut()
-            .execute("DELETE FROM attrs WHERE uid = $1", &[&uid])?;
-        for (k, v) in &item.attrs {
-            self.client.borrow_mut().execute(
-                "INSERT INTO attrs(uid, key, value) VALUES ($1,$2,$3)",
-                &[&uid, k, v],
-            )?;
-        }
-        self.client
-            .borrow_mut()
-            .execute("DELETE FROM links WHERE uid = $1", &[&uid])?;
-        for l in &item.links {
-            self.client.borrow_mut().execute(
-                "INSERT INTO links(uid, rel, dst) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING",
-                &[&uid, &l.rel, &l.to],
-            )?;
-        }
-        Ok(())
     }
 
     pub fn query(&self, q: &Query) -> Result<Vec<Row>> {
         let mut where_parts: Vec<String> = Vec::new();
         let mut params: Vec<String> = Vec::new();
 
+        if let Some(id) = &q.id {
+            params.push(id.clone());
+            where_parts.push(format!("id = ${}", params.len()));
+        }
+        if let Some(doc) = &q.doc {
+            // Same routing as the SQLite index and `DocDef::holds`.
+            params.push(doc.clone());
+            let mut rule = format!("lower(doc) = lower(${})", params.len());
+            if !q.doc_kinds.is_empty() {
+                let mut kinds = Vec::new();
+                for kind in &q.doc_kinds {
+                    params.push(kind.clone());
+                    kinds.push(format!("${}", params.len()));
+                }
+                rule = format!("({rule} OR (doc = '' AND kind IN ({})))", kinds.join(", "));
+            }
+            where_parts.push(rule);
+        }
         if let Some(kind) = &q.kind {
             params.push(kind.clone());
             where_parts.push(format!("kind = ${}", params.len()));
@@ -432,9 +416,9 @@ impl PgStore {
              pairs AS (
                SELECT r.uid,
                  (SELECT COUNT(*) FROM links l JOIN items t ON t.id = l.dst
-                   WHERE l.uid = r.uid AND l.rel = ANY($1)) AS fwd_tests,
+                   WHERE l.uid = r.uid AND t.kind = 'testcase' AND l.rel = ANY($1)) AS fwd_tests,
                  (SELECT COUNT(*) FROM links l JOIN items t ON t.id = l.dst
-                   WHERE l.uid = r.uid AND l.rel = ANY($1) AND t.status = 'verified') AS fwd_ok,
+                   WHERE l.uid = r.uid AND t.kind = 'testcase' AND l.rel = ANY($1) AND t.status = 'verified') AS fwd_ok,
                  (SELECT COUNT(*) FROM items t JOIN links l ON l.uid = t.uid
                    WHERE t.kind = 'testcase' AND l.rel = ANY($2) AND l.dst = (SELECT id FROM items WHERE uid = r.uid)) AS bwd_tests,
                  (SELECT COUNT(*) FROM items t JOIN links l ON l.uid = t.uid
@@ -466,7 +450,17 @@ impl PgStore {
             .map(|d| d.as_nanos() as i64 / 1000)
             .unwrap_or(0);
         let hash = sha256(&text);
-        self.upsert(&item, &path.to_string_lossy(), meta.len() as i64, mtime, &hash)
+        let mut tx = self.client.get_mut().transaction()?;
+        upsert(
+            &mut tx,
+            &item,
+            &path.to_string_lossy(),
+            meta.len() as i64,
+            mtime,
+            &hash,
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     // ------------------------------------------------------------ governance
@@ -552,6 +546,60 @@ impl PgStore {
     pub fn client(&self) -> std::cell::RefMut<'_, Client> {
         self.client.borrow_mut()
     }
+}
+
+/// Write one item with its attributes and links. The caller owns the
+/// transaction: the stamp must never be committed without the rest.
+fn upsert(
+    tx: &mut postgres::Transaction<'_>,
+    item: &WorkItem,
+    path: &str,
+    size: i64,
+    mtime: i64,
+    hash: &str,
+) -> Result<()> {
+    let row = tx.query_opt(
+        "INSERT INTO items(id, kind, title, status, revision, owner, doc, section, body, path, size, mtime, hash)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+         ON CONFLICT (id) DO UPDATE SET
+           kind=EXCLUDED.kind, title=EXCLUDED.title, status=EXCLUDED.status,
+           revision=EXCLUDED.revision, owner=EXCLUDED.owner, doc=EXCLUDED.doc,
+           section=EXCLUDED.section, body=EXCLUDED.body, path=EXCLUDED.path,
+           size=EXCLUDED.size, mtime=EXCLUDED.mtime, hash=EXCLUDED.hash
+         RETURNING uid",
+        &[
+            &item.id,
+            &item.kind.as_str(),
+            &item.title,
+            &item.status.as_str(),
+            &(item.revision as i32),
+            &item.owner,
+            &item.doc,
+            &item.section,
+            &item.body,
+            &path,
+            &size,
+            &mtime,
+            &hash,
+        ],
+    )?;
+    let uid: i64 = row.context("upsert returned no row")?.get(0);
+
+    tx.execute("DELETE FROM attrs WHERE uid = $1", &[&uid])?;
+    for (k, v) in &item.attrs {
+        tx.execute(
+            "INSERT INTO attrs(uid, key, value) VALUES ($1,$2,$3)",
+            &[&uid, k, v],
+        )?;
+    }
+    tx.execute("DELETE FROM links WHERE uid = $1", &[&uid])?;
+    for l in &item.links {
+        tx.execute(
+            "INSERT INTO links(uid, rel, dst) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING",
+            &[&uid, &l.rel, &l.to],
+        )?;
+    }
+    Ok(())
 }
 
 fn sha256(text: &str) -> String {
