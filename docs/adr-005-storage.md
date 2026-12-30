@@ -1,9 +1,7 @@
 # ADR-005 — Where artifacts live, where governance lives
 
-**Status**: accepted · supersedes ADR-1 (revised in v0.2) · decides the question
-"keep git/jj + SQL, or move to PostgreSQL as standard?"
-
----
+**Status**: accepted; partly implemented in 0.1 (see [State in 0.1](#state-in-01))
+**Question**: keep git or jj with SQL, or make PostgreSQL the standard store?
 
 ## The problem
 
@@ -40,8 +38,8 @@ same truth.
 - **Real concurrency**: MVCC, row locks, transactions — two engineers can edit
   two requirements, and a conflict on the *same* requirement is settled by
   optimistic locking (expected revision), not by overwrite.
-- **Permissions**: per-project roles, read-only auditors, write restricted by
-  artifact type.
+- **Permissions**: roles for each project, read-only auditors, writing limited by
+  object type.
 - **Audit**: append-only table (trigger rejects `UPDATE`/`DELETE`),
   server-side timestamps — not forgeable by the client.
 - **Backup and PITR**: `pg_dump`, replication, point-in-time restore —
@@ -76,7 +74,7 @@ Four capabilities the database does not provide, or provides badly:
 
 The accepted cost: `git status` over 10⁶ files takes seconds, and needs
 `fsmonitor`, `untrackedCache`, `feature.manyFiles` and sparse-checkout.
-Documented in `docs/scale.md`; real but bounded, paid once per machine, not
+See [Scaling](scale.md); real but bounded, paid once per machine, not
 per query.
 
 ## The "database-only" mode (for those who refuse the repository)
@@ -87,8 +85,8 @@ implemented**:
 
 - PostgreSQL carries the content, with an append-only
   `item_history(id, revision, content_hash, content, actor, at)` table;
-- the repository becomes a **projection**: `tessagraph export --tree`
-  materializes the tree on demand, and `baseline restore` replays history;
+- the repository becomes a **projection**, written to disk on demand, and
+  `baseline restore` replays history;
 - the price is explicit: no diff review, roughly 3–5× more storage (content +
   index), and an archive export to maintain.
 
@@ -99,12 +97,20 @@ truth in git; a `git-first` project has no content in the database.
 
 - The schema is **identical** in SQLite and PostgreSQL (types apart): one
   query definition, two engines.
-- `tessagraph check` still works without a database (tree path), and
-  `check --fast` uses the index — a parity test enforces the same findings.
-- Governance (comments, approvals, audit) **requires** PostgreSQL: a review
-  comment has no place in content history.
-- A typical team deployment: managed PostgreSQL + one git mirror per project +
-  the stateless Tessagraph server.
+- `tessagraph check` works without a database, from the files.
+- Shared governance (accounts, comments, approvals, audit) belongs in
+  PostgreSQL: a review comment has no place in content history.
+- The target for a team: managed PostgreSQL, one git mirror per project and the
+  Tessagraph server.
+
+## State in 0.1
+
+- The PostgreSQL backend exists as a library, with tests, and through the
+  `pg-sync`, `pg-query` and `pg-govern` commands.
+- The web server does not use it. Comments, approvals and history are in the
+  local file `.tessagraph/index.sqlite`, which therefore needs a backup.
+- There are no accounts and no access rights in the web server.
+- The "database-only" mode is a design. It is not implemented.
 
 ## What this decision is not
 

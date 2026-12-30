@@ -47,6 +47,87 @@
 
 #let kicker(s) = text(font: font-sans, size: 7pt, weight: "bold", tracking: 0.14em, fill: accent, s)
 
+// Branding: header/footer templates are editable from the UI (schema.yaml ->
+// `branding:`), passed in as a JSON string. Tokens: {key} {doc} {title}
+// {project} {page} {pages} {date} {status}.
+#let bfill(tpl, t) = {
+  let out = tpl
+  for (k, v) in t {
+    out = out.replace("{" + k + "}", v)
+  }
+  out
+}
+
+#let bval(key, default) = sys.inputs.at(key, default: default)
+
+// Header/footer come from `schema.yaml -> branding`, pushed as individual
+// Typst inputs (one per token) so no JSON parsing is involved at layout time.
+#let brand-from-inputs() = (
+  header_left: bval("b_header_left", "{key} · {doc}"),
+  header_center: bval("b_header_center", ""),
+  header_right: bval("b_header_right", "{title}"),
+  footer_left: bval("b_footer_left", "{key} — Tessagraph controlled export"),
+  footer_center: bval("b_footer_center", ""),
+  footer_right: bval("b_footer_right", "p. 1 / 1"),
+  paper: bval("b_paper", "a4"),
+  accent: bval("b_accent", ""),
+  draft_banner: bval("b_draft_banner", "DRAFT"),
+)
+
+
+// Which part of the document is this page in? Parts drop an <tessagraph-mark>
+// at their first page; the end of the document drops <tessagraph-end>. From the
+// two, the header prints "PAGE A3 / A4" — the appendix letter included.
+// Where each part starts, read from the document itself: parts drop an
+// <tessagraph-mark> on their first page, so the header never guesses and never
+// drifts when the content above it grows.
+#let part-map() = {
+  let marks = query(<tessagraph-mark>)
+  let total = counter(page).final().first()
+  marks.enumerate().map(((i, m)) => {
+    let start = m.location().page()
+    let stop = if i + 1 < marks.len() { marks.at(i + 1).location().page() - 1 } else { total }
+    (prefix: m.value.at("prefix", default: ""), kind: m.value.at("kind", default: "body"), start: start, stop: stop)
+  })
+}
+
+#let page-offset = int(sys.inputs.at("page_offset", default: "1"))
+#let page-total-offset = int(sys.inputs.at("page_total_offset", default: "0"))
+
+// Label of a page: `2`, `A3`, or "" when the part carries no numbering.
+// Page label. Everything before the first appendix shares one counter that
+// starts on the first page of the PDF (shifted by `page_offset`, so an
+// externally produced cover does not break the arithmetic); each appendix then
+// restarts with its own letter.
+// Page label. Everything before the first appendix shares one counter that
+// starts on the first page of the PDF (shifted by `page_offset`); each appendix
+// restarts with its own letter. Front matter keeps this page counter even when
+// its headings are unnumbered.
+#let page-label(parts, pg) = {
+  let body-total = 0
+  for part in parts {
+    if part.kind != "appendix" { body-total = part.stop }
+  }
+  let shown-total = body-total + page-offset - 1 + page-total-offset
+  let shown-total = if shown-total <= 0 { counter(page).final().first() } else { shown-total }
+  if parts.len() == 0 or pg < parts.at(0).start {
+    let n = pg + page-offset - 1
+    return (text: str(n) + " / " + str(shown-total), prefix: "", n: n)
+  }
+  let p = parts.at(0)
+  for part in parts {
+    if part.start <= pg { p = part }
+  }
+  let n = pg - p.start + 1
+  let total = p.stop - p.start + 1
+  if p.kind == "appendix" {
+    let prefix = if p.prefix == "" { "A" } else { p.prefix }
+    return (text: prefix + str(n) + " / " + prefix + str(total), prefix: prefix, n: n)
+  }
+  let n = pg + page-offset - 1
+  (text: str(n) + " / " + str(shown-total), prefix: "", n: n)
+}
+
 // Page frame: margins, running head/foot, base typography.
 #let frame(
   docid: "",
@@ -54,42 +135,103 @@
   project: "",
   key: "",
   landscape: false,
+  draft: false,
+  branding: (:),
   body,
 ) = {
+  let b = if branding.len() == 0 { brand-from-inputs() } else { branding }
+  let stamp = (
+    key: key, doc: docid, title: doctitle, project: project,
+    date: datetime.today().display("[year]-[month]-[day]"),
+  )
+  let logo-path = sys.inputs.at("logo", default: "")
+  let doc-code = sys.inputs.at("doc_code", default: docid)
+  // SPIKE-28: document number and revision reference (document attributes).
+  let doc-number = sys.inputs.at("doc_number", default: "")
+  // SPIKE-30: PDF generation instant, timestamped by the server
+  // (datetime.today() carries no time on some Typst engines).
+  let gen-dt = sys.inputs.at("gen_datetime", default: datetime.today().display("[year]-[month]-[day]"))
+  let doc-rev = sys.inputs.at("doc_rev", default: "")
+  let export-control = sys.inputs.at("export_control", default: "")
+  let confidentiality = sys.inputs.at("confidentiality", default: "")
+  let footer-free = sys.inputs.at("footer_free", default: "")
   set page(
-    paper: "a4",
+    paper: b.paper,
     flipped: landscape,
+    background: if draft {
+      place(center + horizon, rotate(-30deg,
+        text(font: font-sans, size: 78pt, weight: "bold", tracking: 0.10em,
+          fill: rgb("#93302f").transparentize(92%))[DRAFT]))
+    } else { none },
     margin: if landscape {
-      (x: 15mm, top: 21mm, bottom: 15mm)
+      (x: 15mm, top: 23mm, bottom: 17mm)
     } else {
-      (x: 21mm, top: 23mm, bottom: 18mm)
+      // SPIKE-28: standard margins — 15 at the bottom (footer included),
+      // 30 left/right, 99 at the top (header included).
+      // SPIKE-28/29: margins in px (1 px = 25.4/96 mm) — expressed via a
+      // multiplier because the px suffix is not accepted by every Typst
+      // version (the acronym_titles test failed with it).
+      (x: 30 * 25.4 / 96 * 1mm, top: 99 * 25.4 / 96 * 1mm, bottom: 40 * 25.4 / 96 * 1mm)
     },
     header: context {
+      let cur = counter(page).get().first()
+      let info = page-label(part-map(), cur)
       set text(font: font-sans, size: 6.6pt, fill: ink-faint)
       grid(
-        columns: (1fr, auto),
-        align: (left, right),
-        [#key · #docid],
-        [#doctitle],
+        columns: (auto, 1fr, auto),
+        align: (left, bottom, right),
+        column-gutter: 10pt,
+        if logo-path != "" {
+          image("/" + logo-path, height: 21pt)
+        } else {
+          text(font: font-sans, size: 9pt, weight: "bold", fill: ink, tracking: 0.02em)[#key]
+        },
+        [],
+        align(right, {
+          set text(font: font-sans, size: 6.5pt, fill: ink-faint)
+          text(weight: "bold", fill: ink-soft, tracking: 0.05em)[#doc-code]
+          linebreak()
+          // SPIKE-28: document number above PAGE x / y, right-aligned;
+          // REV Z to the left of PAGE — x and y zero-padded to 3 digits.
+          if doc-number != "" {
+            text(tracking: 0.06em)[#doc-number]
+            linebreak()
+          }
+          let total = counter(page).final().first()
+          let pp = if cur < 10 { "00" + str(cur) } else if cur < 100 { "0" + str(cur) } else { str(cur) }
+          let tt = if total < 10 { "00" + str(total) } else if total < 100 { "0" + str(total) } else { str(total) }
+          if doc-rev != "" {
+            text(tracking: 0.08em)[REV #doc-rev]
+            h(14pt)
+          }
+          text(tracking: 0.08em)[PAGE #pp / #tt]
+        }),
       )
-      v(2.2pt)
+      v(3pt)
       line(length: 100%, stroke: 0.45pt + rule)
     },
     footer: context {
-      set text(font: font-sans, size: 6.6pt, fill: ink-faint)
-      line(length: 100%, stroke: 0.45pt + rule)
-      v(2.2pt)
+      set text(font: font-sans, size: 6.1pt, fill: ink-faint)
+      // SPIKE-30: separator bar AT THE TOP of the footer (bottom-aligned
+      // block: otherwise the line sat under the text), then
+      // export control | control info | generation date-time.
+      block(width: 100%, above: 0pt, below: 0pt)[#line(length: 100%, stroke: 0.45pt + rule)]
+      v(3pt)
       grid(
-        columns: (1fr, auto),
-        align: (left, right),
-        [#key — Tessagraph controlled export],
-        [#counter(page).display("p. 1 / 1", both: true)],
+        columns: (1fr, 1fr, 1fr),
+        align: (left, center, right),
+        [#export-control],
+        [#confidentiality],
+        [#gen-dt],
       )
+      // SPIKE-31: whole footer raised (bar included) to clear the printer's
+      // non-printable margin.
+      v(40pt)
     },
   )
 
-  set text(font: font-body, size: 9.3pt, fill: ink, lang: "en")
-  set par(justify: true, leading: 0.65em)
+  set text(font: font-body, size: 10.2pt, fill: ink, lang: "en")
+  set par(justify: true, leading: 0.72em)
   set heading(numbering: none)
 
   show heading.where(level: 1): it => block(above: 15pt, below: 6pt, sticky: true)[
@@ -103,6 +245,16 @@
   show heading.where(level: 3): it => block(above: 7pt, below: 2pt)[
     #text(font: font-sans, size: 8.6pt, weight: "bold", fill: ink-soft, it.body)
   ]
+  show heading.where(level: 4): it => block(above: 6pt, below: 1.5pt)[
+    #text(size: 8.4pt, weight: "bold", fill: ink-soft, it.body)
+  ]
+  show heading.where(level: 5): it => block(above: 5pt, below: 1pt)[
+    #text(size: 8.1pt, weight: "regular", style: "italic", fill: ink-soft, it.body)
+  ]
+  show heading.where(level: 6): it => block(above: 4pt, below: 1pt)[
+    #text(size: 7.9pt, weight: "semibold", fill: ink-faint, it.body)
+  ]
+
   show heading.where(level: 4): it => block(above: 6pt, below: 2pt)[
     #text(font: font-sans, size: 8pt, weight: "bold", fill: ink-soft, it.body)
   ]
@@ -115,6 +267,8 @@
 
 // Cover page. `meta` is an array of (label, value) pairs.
 #let cover(
+  draft: false,
+  branding: (:),
   project: "",
   key: "",
   docid: "",
@@ -123,7 +277,7 @@
   meta: (),
 ) = block(width: 100%, height: 100%, breakable: false)[
   #v(2mm)
-  #kicker(key + " · " + docid + " · CONTROLLED DOCUMENT")
+  #kicker(key + " · " + docid + " · " + if draft [DRAFT — NOT CONTROLLED] else [CONTROLLED DOCUMENT])
   #v(6mm)
   #text(font: font-sans, size: 24pt, weight: "bold", fill: ink, doctitle)
   #v(5mm)
@@ -145,7 +299,6 @@
     )
   ]
   #v(4mm)
-  #text(font: font-sans, size: 6.6pt, fill: ink-faint)[Generated by Tessagraph — the repository is the single source of truth.]
 ]
 
 // Attribute line: `PRIORITY must   VERIFICATION test   …`
@@ -153,67 +306,121 @@
   if attrs.len() == 0 {
     return none
   }
+  // ignore-list: procedure attributes, rendered in their own table
+  let ignore-list = ("steps", "preconditions", "rationale", "revision")
   let parts = ()
   for (k, v) in attrs {
-    parts.push(text(font: font-sans, size: 6.3pt, tracking: 0.05em, fill: ink-faint, upper(k)))
+    if k in ignore-list or v.contains("\n") or v.len() > 60 { continue }
+    parts.push(text(font: font-sans, size: 6.8pt, tracking: 0.05em, fill: ink-faint, upper(k)))
     parts.push(h(2.4pt))
-    parts.push(text(font: font-sans, size: 7.2pt, weight: "bold", fill: ink-soft, v))
-    parts.push(h(9pt))
+    parts.push(text(font: font-sans, size: 7.8pt, weight: "bold", fill: ink-soft, v))
+    parts.push(h(10pt))
   }
   block(above: 1pt, below: 1pt)[#parts.join()]
 }
 
 // Traceability footer of a work item.
+#let status-dot(s) = {
+  let col = if s == "verified" { ok } else if s == "approved" { accent }
+    else if s == "implemented" { brass } else if s == "obsolete" { bad } else { ink-faint }
+  box(radius: 50%, width: 3.4pt, height: 3.4pt, fill: col)
+}
+
+#let tchip(label, status: "") = box(
+  inset: (x: 2.6pt, y: 1.3pt),
+  radius: 1.2pt,
+  fill: tint,
+  stroke: 0.35pt + rule,
+)[
+  #text(font: font-mono, size: 6.8pt, fill: ink-soft, label)
+  #if status != "" [#h(2.6pt)#status-dot(status)]
+]
+
 #let link-row(it) = {
-  let rows = ()
-  for l in it.links {
-    rows.push((l.rel, l.to))
-  }
-  for b in it.backlinks {
-    rows.push(("← " + b.rel, b.from))
-  }
-  if rows.len() == 0 {
-    return none
-  }
-  let cells = ()
-  for (rel, id) in rows {
-    cells.push(text(font: font-sans, size: 6.5pt, fill: ink-faint, rel))
-    cells.push(h(3pt))
-    cells.push(chip(id))
-    cells.push(h(8pt))
-  }
-  block(above: 4pt, below: 0pt, width: 100%)[
-    #rect(width: 100%, height: 0.4pt, fill: rule)
-    #v(2.6pt)
-    #cells.join()
+  let out = it.links
+  let back = it.backlinks
+  if out.len() == 0 and back.len() == 0 { return none }
+  block(above: 7pt, below: 0pt, width: 100%)[
+    // SPIKE-27: inner horizontal rule removed
+    #grid(
+      columns: (52pt, 1fr),
+      column-gutter: 6pt,
+      row-gutter: 2.6pt,
+      // SPIKE-29: label and chips vertically aligned (centered) —
+      // the default top alignment made the label sit higher.
+      align: (left + horizon, left + horizon),
+      ..out.map(l => (
+        text(font: font-sans, size: 6.6pt, tracking: 0.06em, fill: ink-faint, upper(l.rel.replace("_", " "))),
+        block(above: 0pt, below: 0pt)[
+          #let id = if l.to_doc != none and l.to_doc != "" { l.to_doc } else { l.to }
+          #tchip(id, status: if l.to_status != none { l.to_status } else { "" })
+        ],
+      )).flatten(),
+      ..if back.len() > 0 { (
+        text(font: font-sans, size: 6.1pt, tracking: 0.06em, fill: ink-faint, "USED BY"),
+        block(above: 0pt, below: 0pt)[
+          #back.map(b => box()[
+            #let id = if b.from_doc != none and b.from_doc != "" { b.from_doc } else { b.from }
+            #tchip(id, status: if b.from_status != none { b.from_status } else { "" })
+            #h(7pt)
+          ]).join()
+        ],
+      ) } else { () },
+    )
   ]
 }
 
 // One work item, rendered as a LiveDoc block.
 #let item-card(it) = block(
   width: 100%,
-  breakable: true,
-  inset: (left: 8pt, right: 5pt, top: 4pt, bottom: 6pt),
+  // SPIKE-33: unsplittable card — an item is never truncated between
+  // two pages; it moves entirely to the next page.
+  breakable: false,
+  inset: (left: 9pt, right: 6pt, top: 6pt, bottom: 8pt),
   stroke: (left: 1.5pt + accent),
 )[
   #grid(
     columns: (1fr, auto),
     align: (left + horizon, right + horizon),
-    text(font: font-mono, size: 7.3pt, weight: "bold", fill: accent, it.id),
-    status-tag(it.status),
+    column-gutter: 6pt,
+    block(width: 100%, above: 0pt, below: 0pt, {
+      if it.outline != none and it.outline != "" {
+        box(inset: (x: 3.4pt, y: 1.2pt), radius: 1.2pt, fill: accent-tint,
+          text(font: font-mono, size: 6.6pt, weight: "bold", fill: accent, it.outline))
+        h(6pt)
+      }
+      text(font: font-mono, size: 7.4pt, weight: "bold", fill: accent, if it.doc_id != none and it.doc_id != "" { it.doc_id } else { it.id })
+      // SPIKE-32: item revision (the content ONLY of the revision
+      // field/attribute, often a letter) between UID and title; the pid (ID)
+      // is no longer displayed in the PDF — not requested (gap).
+      if it.at("attrs", default: (:)).at("revision", default: "") != "" {
+        h(5pt)
+        text(font: font-mono, size: 7.4pt, weight: "bold", fill: ink-soft, it.at("attrs", default: (:)).revision)
+      }
+      // SPIKE-33: title on the SAME line as the UID and the revision.
+      h(7pt)
+      text(font: font-sans, size: 11pt, weight: "bold", fill: ink, it.title)
+    }),
+    align(right)[
+      #status-tag(it.status)
+      #if it.at("suspect", default: ()).len() > 0 [
+        #linebreak()
+        #box(inset: (x: 3.4pt, y: 1.4pt), radius: 1.2pt, fill: brass.lighten(88%),
+          stroke: 0.4pt + brass.lighten(45%),
+          text(font: font-sans, size: 5.9pt, weight: "bold", tracking: 0.08em, fill: brass, "SUSPECT"))
+      ]
+    ],
   )
-  #v(2.4pt)
-  #block(above: 0pt, below: 0pt)[#text(font: font-sans, size: 10.1pt, weight: "bold", fill: ink, it.title)]
   #v(1.2pt)
   #attr-line(it.attrs)
   #block(above: 3pt, below: 0pt, width: 100%)[#eval(it.body, mode: "markup", scope: (chip: chip))]
-  // SPIKE-27 : Rationale APRES le statement (ordre identique a la vue document),
-  // dans son bloc a interlignage propre (fin du tassement de attr-line).
+  // SPIKE-27: Rationale AFTER the statement (same order as the document view),
+  // in its own leading block (ends the attr-line squeezing).
   #if it.at("attrs", default: (:)).at("rationale", default: "") != "" [
     #block(above: 4.5pt, below: 0pt, width: 100%)[
-      #text(font: font-sans, size: 6.3pt, tracking: 0.05em, fill: ink-faint, "RATIONALE")
+      #text(font: font-sans, size: 6.8pt, tracking: 0.05em, fill: ink-faint, "RATIONALE")
       #h(3pt)
-      #text(font: font-sans, size: 7.4pt, fill: ink-soft, it.at("attrs", default: (:)).rationale)
+      #text(font: font-sans, size: 8.2pt, fill: ink-soft, it.at("attrs", default: (:)).rationale)
     ]
   ]
   #link-row(it)

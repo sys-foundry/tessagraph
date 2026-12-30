@@ -1,8 +1,10 @@
 # ADR-006 — jj-lib: evaluated, not adopted as default engine
 
-**Status**: accepted · complements ADR-005 · concerns VCS access, not storage
+**Status**: accepted
+**Question**: call git and jj as programs, or embed the `jj-lib` library?
 
----
+This decision completes [ADR-005](adr-005-storage.md). It is about access to the
+version control system, not about storage.
 
 ## The question
 
@@ -12,7 +14,7 @@ no external binary, no output parsing. Should we switch?
 
 ## What was measured, not assumed
 
-Real evaluation on this machine (spike compiled then discarded):
+We built a prototype, measured it, then discarded it:
 
 | Measure | Value |
 |---|---|
@@ -74,15 +76,15 @@ avoid two `Command::new` is a bad trade.
 
 ## What this decision costs
 
-- If jj-lib becomes the normal path, `vcs.rs` (~thirty lines) must be
-  rewritten: the price, and it is low.
+- If jj-lib becomes the normal path, `vcs.rs` must be rewritten. It is a small
+  file.
 - While going through the CLI, a tool error is read from `stderr` rather than
   an error type: `restore` returns the raw message — enough for a user
   diagnosis.
 
 ## Verification
 
-`crates/tessagraph-core/tests/vcs_backend.rs` creates a real git repository
+[`vcs_backend.rs`](../crates/tessagraph-core/tests/vcs_backend.rs) creates a real git repository
 and exercises the seam: detection, revision capture, dirty-tree detection,
 restoring a modified file. If this test passes, the contract a future
 `jj-lib` engine must honor is explicit.
