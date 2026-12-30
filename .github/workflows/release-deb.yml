@@ -121,8 +121,22 @@ jobs:
           DEB="tessagraph_${TAG#v}_amd64.deb"
           [ -f "$DEB" ] || { echo "the package version does not match the tag $TAG" >&2; exit 1; }
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            # Never delete a release: its tag could not be used again.
-            gh release upload "$TAG" "$DEB" SHA512SUMS --repo "$GITHUB_REPOSITORY"
+            # Never delete a release: its tag could not be used again. A file
+            # it already has is the reference, only the missing ones are sent.
+            PRESENT="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+            MISSING=()
+            for FILE in "$DEB" SHA512SUMS; do
+              if grep -qxF "$FILE" <<< "$PRESENT"; then
+                gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$FILE" --clobber
+              else
+                MISSING+=("$FILE")
+              fi
+            done
+            [[ " ${MISSING[*]} " != *" SHA512SUMS "* ]] || sha512sum "$DEB" > SHA512SUMS
+            sha512sum --check --strict SHA512SUMS
+            if [ "${#MISSING[@]}" -gt 0 ]; then
+              gh release upload "$TAG" "${MISSING[@]}" --repo "$GITHUB_REPOSITORY"
+            fi
           else
             # Without notes, those of the version in CHANGELOG.md.
             if [ -n "$NOTES" ]; then

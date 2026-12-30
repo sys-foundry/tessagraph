@@ -17,9 +17,11 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends "$DEB" curl > /dev/null
 
+# Without the Debian revision (`0.1.0-1`), and `~rc.1` written as in Cargo.
 WANTED="$(dpkg-deb --field "$DEB" Version)"
-tessagraph --version
-[[ "$WANTED" == "$(tessagraph --version | awk '{print $2}')"* ]]
+[[ "$WANTED" != *-* ]] || WANTED="${WANTED%-*}"
+INSTALLED="$(tessagraph --version | awk '{print $2}')"
+[[ "${WANTED/\~/-}" == "$INSTALLED" ]] || { echo "package $WANTED holds version $INSTALLED" >&2; exit 1; }
 
 WORK="$(mktemp -d)"
 SERVER=
