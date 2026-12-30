@@ -102,8 +102,8 @@ record, a role silently ignored on account update).
 `#![forbid(unsafe_code)]` on the core crates; bounded index arithmetic
 documented per-site; strict CSP on the web bundle (`default-src 'self'`,
 no external origins); template paths confined to `templates/`;
-PostgreSQL TLS on by default with opt-in certificate verification
-(`TESSAGRAPH_PG_VERIFY=1`). The MCP stdio entry point refuses to start
+PostgreSQL TLS with certificate verification by default; the web server
+listens on the loopback address unless `--host` says otherwise. The MCP stdio entry point refuses to start
 without both automation roots (rule 18) and bounds each JSON-RPC line to
 1 MiB; it exposes no file access.
 

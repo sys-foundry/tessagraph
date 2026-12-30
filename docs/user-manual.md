@@ -46,6 +46,9 @@ tessagraph --root my-project serve --port 8080
 Open http://localhost:8080 in a browser. `--root` is a global flag (default:
 the current directory), so it works before or after the subcommand.
 
+The server listens on `127.0.0.1` only, because the API has no authentication.
+`--host <address>` exposes it: use it behind an authenticating proxy.
+
 Multi-project: `tessagraph serve --projects-dir ./projects --port 8080` —
 every valid subdirectory becomes an independent project, served under
 `/api/p/<id>/...`.

@@ -174,7 +174,8 @@ pub fn to_typst_numbered(md: &str, known: &HashSet<String>, caps: &mut Captions)
                 format!("{number} · {}", alt.trim())
             };
             out.push_str(&format!(
-                "#figure(image(\"{src}\", width: 100%), caption: [{}], kind: image, supplement: none, numbering: none)\n\n",
+                "#figure(image({}, width: 100%), caption: [{}], kind: image, supplement: none, numbering: none)\n\n",
+                typst_str(&src),
                 inline(&label, known)
             ));
             i += 1;
@@ -336,12 +337,12 @@ fn inline(text: &str, known: &HashSet<String>) -> String {
                 let id = id.trim().to_string();
                 if known.contains(&id) {
                     out.push_str(&format!(
-                        "#link(label(\"{}\"))[#chip(\"{}\")]",
-                        label_name(&id),
-                        id
+                        "#link(label({}))[#chip({})]",
+                        typst_str(&label_name(&id)),
+                        typst_str(&id)
                     ));
                 } else {
-                    out.push_str(&format!("#chip(\"{id}\")"));
+                    out.push_str(&format!("#chip({})", typst_str(&id)));
                 }
                 i = close + 2;
                 continue;
@@ -478,6 +479,12 @@ mod tests {
         assert!(out.contains("*bold*"));
         assert!(out.contains("_soft_"));
         assert!(out.contains("#raw(\"x=1\")"));
+    }
+
+    #[test]
+    fn hostile_cross_reference_stays_inside_its_string() {
+        let out = to_typst("See [[a\"b]]", &known(&[]));
+        assert!(!out.contains("a\"b"), "{out}");
     }
 
     #[test]

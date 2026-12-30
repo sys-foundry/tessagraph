@@ -326,6 +326,10 @@ enum Cmd {
     Serve {
         #[arg(long, default_value_t = 7801)]
         port: u16,
+        /// Address to listen on. The API has no authentication: keep the
+        /// default unless an authenticating proxy protects the server.
+        #[arg(long, default_value = "127.0.0.1")]
+        host: std::net::IpAddr,
         /// v0.1.11 — multi-project mode: every valid subdirectory
         /// becomes an independent project (single-project `--root` otherwise).
         #[arg(long)]
@@ -1374,9 +1378,6 @@ fn run(cli: Cli) -> Result<()> {
                 .canonicalize()
                 .unwrap_or_else(|_| cli.root.clone());
             let path = root.join(Index::DEFAULT_PATH);
-            if let IndexCmd::Rebuild = cmd {
-                let _ = std::fs::remove_file(&path);
-            }
             let mut index = Index::open(&path, &root)?;
             match cmd {
                 IndexCmd::Status => {
@@ -1388,7 +1389,10 @@ fn run(cli: Cli) -> Result<()> {
                     }
                 }
                 IndexCmd::Sync | IndexCmd::Rebuild => {
-                    let stats = index.sync()?;
+                    let stats = match cmd {
+                        IndexCmd::Rebuild => index.rebuild()?,
+                        _ => index.sync()?,
+                    };
                     println!(
                         "synced {} files · {} parsed · {} unchanged · {} deleted · {} ms",
                         stats.scanned, stats.parsed, stats.unchanged, stats.deleted, stats.elapsed_ms
@@ -1606,17 +1610,21 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
 
-        Cmd::Serve { port, projects_dir } => match projects_dir {
+        Cmd::Serve {
+            port,
+            host,
+            projects_dir,
+        } => match projects_dir {
             Some(dir) => {
                 let dir = std::env::current_dir()?.join(&dir).canonicalize().unwrap_or(dir);
-                tessagraph_server::serve_projects(dir, port)
+                tessagraph_server::serve_projects(dir, host, port)
             }
             None => {
                 let root = std::env::current_dir()?
                     .join(&cli.root)
                     .canonicalize()
                     .unwrap_or_else(|_| cli.root.clone());
-                tessagraph_server::serve(root, port)
+                tessagraph_server::serve(root, host, port)
             }
         },
 

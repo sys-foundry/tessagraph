@@ -846,7 +846,8 @@ fn serve_projects_refuse_un_repertoire_sans_projet_valide() {
     let base = std::env::temp_dir().join(format!("tsg-serve-{}", nanos_unique()));
     std::fs::create_dir_all(&base).expect("mkdir base");
     // Empty directory: bail before any port opening.
-    let err = crate::serve_projects(base.clone(), 0).expect_err("empty directory accepted");
+    let err = crate::serve_projects(base.clone(), std::net::Ipv4Addr::LOCALHOST.into(), 0)
+        .expect_err("empty directory accepted");
     assert!(
         format!("{err:#}").contains("no valid project"),
         "explicit message expected: {err:#}"
@@ -854,7 +855,7 @@ fn serve_projects_refuse_un_repertoire_sans_projet_valide() {
     // Only subdirectories that are not projects.
     std::fs::create_dir_all(base.join("not-a-project")).expect("mkdir");
     assert!(
-        crate::serve_projects(base.clone(), 0).is_err(),
+        crate::serve_projects(base.clone(), std::net::Ipv4Addr::LOCALHOST.into(), 0).is_err(),
         "directory without a valid project accepted"
     );
     std::fs::remove_dir_all(&base).ok();

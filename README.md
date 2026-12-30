@@ -43,7 +43,7 @@ WebAssembly is the planned path for richer embedded tooling.
 - **Reviews stay reproducible**: baselines freeze the tree and capture the
   VCS revision; redlines compare any two states as PDF or inline diff.
 - **Scales**: validated on a 20 000-object generated corpus; the derived
-  index is disposable and rebuildable at any time.
+  index can be rebuilt at any time (`tessagraph index rebuild`).
 
 ## Features
 
@@ -131,8 +131,10 @@ tessagraph --root ./my-project serve --port 8080
 
 Multi-project: `tessagraph serve --projects-dir ./projects --port 8080`.
 Team deployment: `tessagraph pg-sync / pg-query / pg-govern` against a
-PostgreSQL URL (TLS on by default, `TESSAGRAPH_PG_VERIFY=1` for
-verify-full).
+PostgreSQL URL (TLS with certificate verification by default).
+
+The server listens on `127.0.0.1` only: the API has no authentication. Put an
+authenticating proxy in front of it before using `--host` to expose it.
 
 ## Contributing
 

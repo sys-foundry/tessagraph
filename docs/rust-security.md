@@ -63,8 +63,8 @@ before the first change, re-checked before a delivery.
 |---|---|
 | Untrusted paths handled before opening | Every route accepting a path (`/api/template?path=`, presentation cards) enforces a containment check **before** normalization: absolute paths and any `..` occurrence refused. See `present::check_card_path` and `safe_template_path`. |
 | No home-made `tempfile` | Rendering intermediates go under `.tessagraph/build/`, never shared `/tmp`, and are deleted after use. |
-| Secrets not world-readable | The signing key is written by `seal::write_private`: `0600` permissions on Unix. |
-| Encrypted transport to the governance database | `PgStore::connect` negotiates TLS whenever `sslmode` is not `disable`. `sslmode=disable` works but emits an explicit warning (local machine only). `TESSAGRAPH_PG_VERIFY=1` authenticates the server certificate (equivalent to `verify-full`): **mandatory in team deployment**. |
+| Secrets not world-readable | The signing key is created by `seal::write_private` with `0600` permissions on Unix, ignored by git, and never replaced once it exists. |
+| Encrypted transport to the governance database | `PgStore::connect` negotiates TLS whenever `sslmode` is not `disable`. `sslmode=disable` works but emits an explicit warning (local machine only). The server certificate is authenticated (equivalent to `verify-full`); `TESSAGRAPH_PG_VERIFY=0` turns that off, for a test server only. |
 | SQLite hardening | `trusted_schema=OFF` (no schema-declared function executes), `foreign_keys=ON`, `cell_size_check=ON`. The index reads user-supplied files: a planted file must not be able to run implicit SQL. |
 
 ---

@@ -11,17 +11,22 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;
 
-/// Writes a sensitive file readable only by its owner.
+/// Creates a sensitive file readable only by its owner, from its first byte.
+/// An existing file is never replaced.
 /// ANSSI: a strong key is useless if it is readable by every
 /// account on the machine — 0600 on Unix, unchanged behavior elsewhere.
 fn write_private(path: &Path, data: impl AsRef<[u8]>) -> std::io::Result<()> {
-    std::fs::write(path, data)?;
+    use std::io::Write;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
     }
-    Ok(())
+    let mut file = options.open(path)?;
+    file.write_all(data.as_ref())?;
+    file.sync_all()
 }
 
 const BLOCK: usize = 64;
@@ -72,37 +77,64 @@ pub fn key_path(root: &Path) -> std::path::PathBuf {
 /// Load the project key, creating one on first use (64 hex chars = 32 bytes).
 pub fn load_or_create_key(root: &Path) -> Result<Vec<u8>> {
     let path = key_path(root);
-    if let Ok(text) = fs::read_to_string(&path) {
-        let text = text.trim();
-        if text.len() == 64 {
-            let mut out = Vec::with_capacity(32);
-            for i in (0..64).step_by(2) {
-                out.push(u8::from_str_radix(&text[i..i + 2], 16).context("bad key hex")?);
-            }
-            return Ok(out);
+    match fs::read_to_string(&path) {
+        Ok(text) => {
+            return parse_key(text.trim()).with_context(|| format!("unusable key {}", path.display()))
         }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
     }
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
+        ignore_key(dir)?;
     }
+    // No fallback: a guessable key is worse than no seal at all.
     let mut raw = [0u8; 32];
-    if let Ok(mut f) = fs::File::open("/dev/urandom") {
+    {
         use std::io::Read;
-        f.read_exact(&mut raw).context("no entropy source")?;
-    } else {
-        // Fallback: hash of time + pid is weaker but still non-constant.
-        let mut h = Sha256::new();
-        h.update(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)?
-                .as_nanos()
-                .to_le_bytes(),
-        );
-        h.update(std::process::id().to_le_bytes());
-        raw.copy_from_slice(&h.finalize());
+        fs::File::open("/dev/urandom")
+            .and_then(|mut f| f.read_exact(&mut raw))
+            .context("no secure entropy source")?;
     }
-    write_private(&path, format!("{}\n", hex(&raw)))?;
+    write_private(&path, format!("{}\n", hex(&raw)))
+        .with_context(|| format!("cannot create {}", path.display()))?;
     Ok(raw.to_vec())
+}
+
+/// A damaged key is an error, never a reason to generate another one: every
+/// seal made with the original would stop verifying.
+fn parse_key(text: &str) -> Result<Vec<u8>> {
+    if text.len() != 64 || !text.is_ascii() {
+        anyhow::bail!("64 hexadecimal characters expected");
+    }
+    text.as_bytes()
+        .chunks(2)
+        .map(|pair| {
+            let digits = std::str::from_utf8(pair).context("bad key hex")?;
+            u8::from_str_radix(digits, 16).context("bad key hex")
+        })
+        .collect()
+}
+
+/// Keeps the key out of version control, before the key itself exists.
+fn ignore_key(dir: &Path) -> Result<()> {
+    let path = dir.join(".gitignore");
+    let mut text = match fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
+    };
+    if text
+        .lines()
+        .any(|l| l.trim().trim_start_matches('/') == "signing.key")
+    {
+        return Ok(());
+    }
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str("/signing.key\n");
+    fs::write(&path, text).with_context(|| format!("cannot write {}", path.display()))
 }
 
 /// Short public fingerprint of a key (first 16 hex chars of its hash).
@@ -160,6 +192,8 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let cle = load_or_create_key(&root).unwrap();
         assert_eq!(cle.len(), 32);
+        let ignored = std::fs::read_to_string(key_path(&root).with_file_name(".gitignore")).unwrap();
+        assert_eq!(ignored, "/signing.key\n", "the key stays out of version control");
         // reloaded as-is, without regeneration
         assert_eq!(load_or_create_key(&root).unwrap(), cle);
         #[cfg(unix)]
@@ -188,7 +222,7 @@ mod tests {
     }
 
     #[test]
-    fn cle_hex_invalide_est_rejetee_et_cle_courte_est_regenereree() {
+    fn invalid_key_is_refused_and_never_replaced() {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
@@ -198,9 +232,9 @@ mod tests {
         // 64 non-hex characters: explicit error
         std::fs::write(key_path(&root), "z".repeat(64)).unwrap();
         assert!(load_or_create_key(&root).is_err());
-        // key too short: regenerated cleanly
+        // key too short: refused too, and left untouched
         std::fs::write(key_path(&root), "abcd\n").unwrap();
-        let cle = load_or_create_key(&root).unwrap();
-        assert_eq!(cle.len(), 32);
+        assert!(load_or_create_key(&root).is_err());
+        assert_eq!(std::fs::read_to_string(key_path(&root)).unwrap(), "abcd\n");
     }
 }

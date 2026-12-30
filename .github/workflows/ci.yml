@@ -39,7 +39,7 @@ jobs:
           --health-retries 10
 
     env:
-      TESSAGRAPH_PG_URL: postgres://postgres@localhost:5432/tessagraph_test
+      TESSAGRAPH_PG_URL: postgres://postgres@localhost:5432/tessagraph_test?sslmode=disable
 
     steps:
       - name: Checkout repository

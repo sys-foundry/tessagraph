@@ -889,8 +889,20 @@ pub fn serve_registry(server: Server, reg: Arc<Registry>) -> Result<()> {
     Ok(())
 }
 
+/// The API has no authentication: listening beyond the local machine is an
+/// explicit choice of the operator (`--host`), and it is announced.
+fn listen_addr(host: std::net::IpAddr, port: u16) -> std::net::SocketAddr {
+    if !host.is_loopback() {
+        eprintln!(
+            "warning: listening on {host} — the API has no authentication, \
+             anyone who can reach this address can read and edit the projects"
+        );
+    }
+    std::net::SocketAddr::new(host, port)
+}
+
 /// Single-project mode (backward-compatible `--root`): one default project.
-pub fn serve(root: PathBuf, port: u16) -> Result<()> {
+pub fn serve(root: PathBuf, host: std::net::IpAddr, port: u16) -> Result<()> {
     let id = root
         .file_name()
         .and_then(|n| n.to_str())
@@ -900,8 +912,8 @@ pub fn serve(root: PathBuf, port: u16) -> Result<()> {
     let name = project_display_name(&app.root);
     let mut map = std::collections::HashMap::new();
     map.insert(id.clone(), ProjectEntry { app, name });
-    let addr = format!("0.0.0.0:{port}");
-    let server = Server::http(&addr).map_err(|e| anyhow::anyhow!("cannot bind {addr}: {e}"))?;
+    let addr = listen_addr(host, port);
+    let server = Server::http(addr).map_err(|e| anyhow::anyhow!("cannot bind {addr}: {e}"))?;
     println!("tessagraph ui on http://localhost:{port}  (single project: {id})");
     serve_registry(
         server,
@@ -916,7 +928,7 @@ pub fn serve(root: PathBuf, port: u16) -> Result<()> {
 
 /// Multi-project mode (`--projects-dir <DIR>`): every subdirectory
 /// carrying a canonical config is exposed as an independent project.
-pub fn serve_projects(dir: PathBuf, port: u16) -> Result<()> {
+pub fn serve_projects(dir: PathBuf, host: std::net::IpAddr, port: u16) -> Result<()> {
     let scanned = scan_projects_dir(&dir);
     if scanned.is_empty() {
         anyhow::bail!("no valid project in {}", dir.display());
@@ -927,8 +939,8 @@ pub fn serve_projects(dir: PathBuf, port: u16) -> Result<()> {
     for (id, name) in &scanned {
         println!("project: {id} — {name}");
     }
-    let addr = format!("0.0.0.0:{port}");
-    let server = Server::http(&addr).map_err(|e| anyhow::anyhow!("cannot bind {addr}: {e}"))?;
+    let addr = listen_addr(host, port);
+    let server = Server::http(addr).map_err(|e| anyhow::anyhow!("cannot bind {addr}: {e}"))?;
     println!(
         "tessagraph ui on http://localhost:{port}  (multi-project: {} projects)",
         scanned.len()
@@ -2745,10 +2757,20 @@ pub fn export_static(root: &Path, doc: Option<&str>, out: &Path) -> Result<PathB
 
     let html = STATIC_HTML.replace(
         "<!--TESSAGRAPH_DATA-->",
-        &format!("<script>window.__ALM_DATA__ = {};</script>", payload),
+        &format!(
+            "<script>window.__ALM_DATA__ = {};</script>",
+            script_json(&payload)
+        ),
     );
     std::fs::write(out, html)?;
     Ok(out.to_path_buf())
+}
+
+/// JSON embedded in a `<script>` element: `<` only occurs inside JSON strings,
+/// where its escaped form is equivalent. A body containing `</script>` can no
+/// longer close the element.
+fn script_json(value: &Value) -> String {
+    value.to_string().replace('<', "\\u003c")
 }
 
 fn bootstrap_from(project: &Project, index: &Index) -> Result<String> {
@@ -3206,6 +3228,13 @@ fn safe_template_path(app: &App, rel: &str) -> Result<std::path::PathBuf> {
     let canon_parent = parent.canonicalize().unwrap_or(parent.clone());
     if !canon_parent.starts_with(&root) {
         anyhow::bail!("path must stay inside templates/");
+    }
+    // The file itself may be a link leading outside (dangling ones included).
+    if path.symlink_metadata().is_ok() {
+        let inside = path.canonicalize().is_ok_and(|target| target.starts_with(&root));
+        if !inside {
+            anyhow::bail!("path must stay inside templates/");
+        }
     }
     Ok(path)
 }

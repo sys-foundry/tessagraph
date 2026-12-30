@@ -159,6 +159,15 @@ fn spec_template() -> String {
     "spec".into()
 }
 
+/// A document id names a file under `docs/`: it must not lead anywhere else.
+pub fn check_doc_id(id: &str) -> Result<()> {
+    let leaves = id.contains(['/', '\\', '\0']) || id.contains("..") || id.starts_with('.');
+    if id.trim().is_empty() || leaves {
+        anyhow::bail!("invalid document id `{id}`");
+    }
+    Ok(())
+}
+
 impl DocSpec {
     pub fn dir(root: &Path) -> PathBuf {
         crate::store::config_dir(root).join("docs")
@@ -169,6 +178,7 @@ impl DocSpec {
     }
 
     pub fn load(root: &Path, id: &str) -> Result<Option<DocSpec>> {
+        check_doc_id(id)?;
         let p = Self::path(root, id);
         if !p.is_file() {
             return Ok(None);
@@ -180,6 +190,7 @@ impl DocSpec {
     }
 
     pub fn save(&self, root: &Path) -> Result<PathBuf> {
+        check_doc_id(&self.id)?;
         let p = Self::path(root, &self.id);
         if let Some(dir) = p.parent() {
             std::fs::create_dir_all(dir)?;
@@ -748,6 +759,18 @@ mod tests {
         assert_eq!(defaut.template, "spec");
         assert!(!defaut.attr_defs.is_empty());
         assert_eq!(default_attr_defs().len(), defaut.attr_defs.len());
+    }
+
+    #[test]
+    fn a_document_id_cannot_leave_the_docs_folder() {
+        let root = racine("traversal");
+        for id in ["../../escape", "a/b", "..", "a\\b", ".hidden", " "] {
+            let mut s = spec();
+            s.id = id.into();
+            assert!(s.save(&root).is_err(), "{id:?} must be refused");
+            assert!(DocSpec::load(&root, id).is_err(), "{id:?} must be refused");
+        }
+        assert!(check_doc_id("SRS-AEB_1.0").is_ok());
     }
 
     #[test]

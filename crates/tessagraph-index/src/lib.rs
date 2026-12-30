@@ -226,6 +226,14 @@ impl Index {
 
     pub const DEFAULT_PATH: &'static str = ".tessagraph/index.sqlite";
 
+    /// Parse every source file again. Comments, approvals, the audit trail and
+    /// the revision history live in the same database and exist nowhere else:
+    /// they are kept, along with the item uids they refer to.
+    pub fn rebuild(&mut self) -> Result<SyncStats> {
+        self.conn.execute("UPDATE items SET size = -1, mtime = -1", [])?;
+        self.sync()
+    }
+
     /// Incremental synchronisation. Stat every file, parse only what moved.
     pub fn sync(&mut self) -> Result<SyncStats> {
         let started = Instant::now();
@@ -824,6 +832,9 @@ impl Index {
     /// Read-only SQL escape hatch for analysts (`tessagraph query --sql`).
     pub fn raw(&self, sql: &str) -> Result<(Vec<String>, Vec<Vec<String>>)> {
         let mut stmt = self.conn.prepare(sql)?;
+        if !stmt.readonly() {
+            anyhow::bail!("only read-only SQL is accepted");
+        }
         let cols: Vec<String> = stmt.column_names().map(|s| s.to_string()).collect();
         let mut rows = stmt.query([])?;
         let mut out = Vec::new();
@@ -983,6 +994,26 @@ mod tests {
             f.write_all(text.as_bytes()).unwrap();
         }
         (root, cfg)
+    }
+
+    #[test]
+    fn rebuild_keeps_the_governance_records() {
+        let text = "---\nid: REQ-0001\nkind: requirement\ntitle: A\nstatus: draft\n---\n\nBody\n";
+        let (root, _cfg) = temp_project(&[("REQ-0001", text)]);
+        let mut idx = Index::open_memory(&root).unwrap();
+        idx.sync().unwrap();
+        idx.add_comment("REQ-0001", "ana", "check the unit", None)
+            .unwrap();
+        idx.approve("REQ-0001", "ben", "reviewed", 1).unwrap();
+        let audit = idx.audit_trail(100).unwrap().len();
+        assert!(audit > 0);
+
+        let stats = idx.rebuild().unwrap();
+        assert_eq!(stats.parsed, 1, "every file is parsed again");
+        assert_eq!(idx.threads("REQ-0001").unwrap().len(), 1);
+        assert_eq!(idx.approvals_for("REQ-0001").unwrap().len(), 1);
+        assert!(idx.audit_trail(100).unwrap().len() >= audit);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

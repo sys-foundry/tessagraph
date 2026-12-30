@@ -87,6 +87,7 @@ impl Document {
     }
 
     pub fn load(root: &Path, id: &str) -> Result<Document> {
+        crate::docspec::check_doc_id(id)?;
         let path = Self::path(root, id);
         let text =
             fs::read_to_string(&path).with_context(|| format!("no document `{id}` ({})", path.display()))?;
@@ -95,6 +96,7 @@ impl Document {
     }
 
     pub fn save(&self, root: &Path) -> Result<PathBuf> {
+        crate::docspec::check_doc_id(&self.id)?;
         let path = Self::path(root, &self.id);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
@@ -283,6 +285,7 @@ impl Collection {
     }
 
     pub fn load(root: &Path, id: &str) -> Result<Collection> {
+        crate::docspec::check_doc_id(id)?;
         let path = Self::path(root, id);
         let text = fs::read_to_string(&path)
             .with_context(|| format!("no collection `{id}` ({})", path.display()))?;
@@ -292,6 +295,7 @@ impl Collection {
     }
 
     pub fn save(&self, root: &Path) -> Result<PathBuf> {
+        crate::docspec::check_doc_id(&self.id)?;
         let path = Self::path(root, &self.id);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;

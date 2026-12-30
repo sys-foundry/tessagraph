@@ -116,6 +116,14 @@ fn path_traversal_rejete_sans_ecriture_hors_racine() {
             "hostile to accepted: {id}"
         );
     }
+    // Hostile document ids on save: refused before any path is built.
+    for id in ["../../evil", "..", "a/b", "/etc/evil"] {
+        let body = json!({"title": "x"}).to_string();
+        assert!(
+            crate::save_doc_spec(&app, id, &body).is_err(),
+            "hostile doc save accepted: {id}"
+        );
+    }
     // Hostile baseline names (`POST /api/baselines`): refused by the
     // `safe_name` guard — no write outside `baselines/`.
     for name in ["../../evil", "/etc/passwd", "..", "a/b"] {
@@ -225,5 +233,29 @@ fn verrou_optimiste_deux_patchs_meme_revision() {
     // The disk carries the first editor's title (no overwrite).
     let txt = std::fs::read_to_string(root.join("items").join("TST-0001.md")).unwrap();
     assert!(txt.contains("First"), "first editor's title lost: {txt}");
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn embedded_json_cannot_close_the_script_element() {
+    let value = json!({"title": "</script><script>alert(1)</script>"});
+    let text = crate::script_json(&value);
+    assert!(!text.contains('<'), "{text}");
+    assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), value);
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_template_outside_the_project_is_refused() {
+    let root = corpus();
+    let app = app_for(&root);
+    let outside = root.with_extension("outside.typ");
+    std::fs::write(&outside, "untouched").unwrap();
+    std::fs::create_dir_all(root.join("templates")).unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("templates/evil.typ")).unwrap();
+    assert!(crate::safe_template_path(&app, "evil.typ").is_err());
+    assert!(crate::safe_template_path(&app, "../evil.typ").is_err());
+    assert!(crate::safe_template_path(&app, "fine.typ").is_ok());
+    std::fs::remove_file(&outside).unwrap();
     std::fs::remove_dir_all(&root).unwrap();
 }

@@ -123,18 +123,17 @@ CREATE TRIGGER audit_no_update BEFORE UPDATE OR DELETE ON audit
 ///
 /// Policy, aligned with libpq semantics:
 /// - `sslmode=disable` → plaintext, with an explicit warning (local workstation);
-/// - `sslmode=prefer` / `require` (default) → negotiated TLS. Like libpq for
-///   `require`, the server certificate is **not** authenticated by default:
-///   the channel is encrypted, but an impostor server is not detected.
-/// - `TESSAGRAPH_PG_VERIFY=1` → full certificate authentication (equivalent
-///   to `verify-full`), recommended for team deployments.
+/// - anything else (default included) → TLS is required, never negotiated down
+///   to plaintext, and the server certificate is authenticated (equivalent to
+///   `verify-full`);
+/// - `TESSAGRAPH_PG_VERIFY=0` → encryption without server authentication, with
+///   an explicit warning (self-signed test server).
 fn open(url: &str) -> Result<Client> {
     let verify = std::env::var("TESSAGRAPH_PG_VERIFY")
-        .map(|v| !v.is_empty() && v != "0")
-        .unwrap_or(false);
-    let cfg: Config = url
-        .parse()
-        .with_context(|| format!("invalid PostgreSQL URL: {url}"))?;
+        .map(|v| v != "0")
+        .unwrap_or(true);
+    // The URL may carry a password: it never appears in the error.
+    let mut cfg: Config = url.parse().context("invalid PostgreSQL URL")?;
 
     match cfg.get_ssl_mode() {
         SslMode::Disable => {
@@ -145,13 +144,15 @@ fn open(url: &str) -> Result<Client> {
             open_with(cfg, NoTls)
         }
         _ => {
+            // `prefer` would silently fall back to plaintext.
+            cfg.ssl_mode(SslMode::Require);
             let mut builder = native_tls::TlsConnector::builder();
             if !verify {
-                // `sslmode=require`: encryption without server authentication.
+                // Explicit opt-out: encryption without server authentication.
                 builder.danger_accept_invalid_certs(true);
                 eprintln!(
-                    "note: PostgreSQL TLS is on but the server certificate is not \
-                     authenticated; set TESSAGRAPH_PG_VERIFY=1 for verify-full"
+                    "warning: the PostgreSQL server certificate is not authenticated \
+                     (TESSAGRAPH_PG_VERIFY=0); use it on a test server only"
                 );
             }
             let connector = builder.build().context("cannot build the TLS connector")?;

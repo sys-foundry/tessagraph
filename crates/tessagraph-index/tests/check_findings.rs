@@ -174,6 +174,7 @@ fn check_couvre_tous_les_codes_findings_et_raw_toutes_les_colonnes() {
     assert_eq!(rows[0][1], "—", "NULL rendered");
     assert_eq!(rows[0][2], "7", "integer rendered");
     assert_eq!(rows[0][3], "2.5", "real returned");
+    assert!(idx.raw("DELETE FROM items").is_err(), "raw SQL is read-only");
     assert!(
         idx.raw("SELECT giberrish FROM table_absente").is_err(),
         "invalid SQL rejected"

@@ -39,9 +39,10 @@ items/REQ/000/REQ-0000001.md   ← source of truth (sharded, one per artifact)
 
 Three properties carry the load:
 
-1. **The index is never authoritative.** Deleting
-   `.tessagraph/index.sqlite` loses no data; `tessagraph index sync` rebuilds
-   it.
+1. **The index is never authoritative for items.** `tessagraph index rebuild`
+   parses every file again. Do not delete `.tessagraph/index.sqlite` by hand:
+   the comments, approvals, audit trail and revision history of a project
+   without PostgreSQL live only there.
 2. **Sync is incremental and flat-memory.** The *unchanged / modified /
    deleted* sets are computed by SQL join against a temp table — no 10^6-entry
    `HashMap`.
