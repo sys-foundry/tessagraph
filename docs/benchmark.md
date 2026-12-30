@@ -34,16 +34,23 @@ longer. The web interface uses another engine, Tantivy, for its search.
 | Rules, computed in the index | 0.02 s | 0.12 s | 0.9 s |
 | Coverage, computed in the index | 0.01 s | 0.03 s | 0.2 s |
 
-These two lines measure the index, which `bench` queries directly. The `check` and
-`gate` commands read the files instead, and are much slower on a large project:
+These two lines measure the index, which `bench` queries directly. The commands
+below read the files instead:
 
-| Command | 20,000 objects | 100,000 objects |
-|---|---|---|
-| `tessagraph check` | 2.4 s | 65 s |
-| `tessagraph gate` | 5.7 s | 2 min 37 s |
+| Command | 20,000 objects | 100,000 objects | 1,000,000 objects |
+|---|---|---|---|
+| `tessagraph check` | 0.4 s | 2.4 s | 28 s |
+| `tessagraph gate` | 0.5 s | 2.5 s | 29 s |
+| `tessagraph stats` | 0.6 s | 2.1 s | Not measured |
+| `tessagraph suspects` | 0.4 s | 2.4 s | Not measured |
+| `tessagraph matrix` | 1.4 s | 35 s | Not measured |
 
-**This is the current limit.** The time of these commands grows faster than the
-number of objects. They are comfortable up to a few tens of thousands of objects.
+These times are for files that the system already holds in memory. When they
+come from the disk, a run takes longer: the first `check` of a million objects
+took 2 min 39 s. `check` and `gate` use about 2 GB of memory at that size.
+
+`matrix` grows faster than the project, because its table has one cell for each
+pair of a requirement and a test.
 
 ## Reproduce
 
