@@ -5,7 +5,7 @@ the embedded web UI.
 
 ## 1. Installation
 
-### Debian package
+### Debian 13 package
 
 Every release attaches `tessagraph_<version>_amd64.deb` (see the releases
 page for the exact file name) and `SHA512SUMS`. Download both into the same
@@ -13,12 +13,14 @@ folder, check the package, then install it:
 
 ```bash
 sha512sum --check SHA512SUMS
-sudo dpkg -i tessagraph_<version>_amd64.deb
+sudo apt install ./tessagraph_<version>_amd64.deb
 ```
 
-The package installs **one file**: `/usr/bin/tessagraph`. PDF rendering needs
-the `typst` binary on `PATH` (or `TESSAGRAPH_TYPST=/path/to/typst`); the
-package does not bundle it. Uninstall: `sudo dpkg -r tessagraph`.
+The package is built and tested on Debian 13 (trixie), amd64. It installs
+`/usr/bin/tessagraph` and the Typst version it was tested with, in
+`/usr/lib/tessagraph/typst`, so PDF rendering works right away. Set
+`TESSAGRAPH_TYPST=/path/to/typst` to use another one. Uninstall:
+`sudo apt remove tessagraph`.
 
 ### From source
 
@@ -144,7 +146,7 @@ get no answer. The server tools will arrive behind the same contract.
 
 | Symptom | Cause and fix |
 |---|---|
-| `cannot run typst` | `typst` is not on `PATH` — install it or set `TESSAGRAPH_TYPST` |
+| `cannot run typst` | the Debian package includes `typst`; otherwise install it on `PATH` or set `TESSAGRAPH_TYPST` |
 | "address already in use" | the port is taken — pick another `--port` (the default is 7801) |
 | PDF not regenerated | templates live in the project's `templates/`; re-run `render` after editing them |
 | `409 locked-table` | the object comes from `tables/` — edit the source CSV or TOML, not the UI |

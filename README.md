@@ -120,8 +120,8 @@ features:
 ## Install
 
 From source (current stable Rust — CI builds on stable), or grab the Debian
-package from the releases page (`tessagraph_<version>_amd64.deb`, which
-installs `/usr/bin/tessagraph` only):
+13 package from the releases page (`tessagraph_<version>_amd64.deb`, which
+includes Typst):
 
 ```sh
 cargo install --git https://github.com/sys-foundry/tessagraph

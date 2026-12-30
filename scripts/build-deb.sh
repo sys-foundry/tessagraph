@@ -1,28 +1,18 @@
 #!/usr/bin/env bash
-# Construit le paquet Debian tessagraph_<version>_amd64.deb depuis le
-# binaire release (lancer `cargo build --release` ou build-web.sh d'abord).
+# Build tessagraph_<version>_amd64.deb at the root of the repository.
+#
+# Run it on the oldest Debian release the package must support (the release
+# workflow uses a Debian 13 container): cargo-deb reads the C and OpenSSL
+# dependencies from the libraries of the machine that builds.
+#
+# Needs Rust, Node.js, cargo-deb, dpkg-dev, pkg-config and libssl-dev.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-BIN=target/release/tessagraph
-[[ -x "$BIN" ]] || { echo "binaire release absent : $BIN" >&2; exit 1; }
+bash scripts/build-web.sh
+bash scripts/fetch-typst.sh target/deb-typst
 
-DIR="dist/deb/tessagraph_${VERSION}_amd64"
-mkdir -p "$DIR/DEBIAN" "$DIR/usr/bin"
-cp "$BIN" "$DIR/usr/bin/tessagraph"
-cat > "$DIR/DEBIAN/control" <<EOF
-Package: tessagraph
-Version: ${VERSION}
-Section: utils
-Priority: optional
-Architecture: amd64
-Maintainer: Tessagraph <tessagraph@sys-foundry.invalid>
-Depends: libc6 (>= 2.31)
-Description: Tessagraph — ALM local (SRS/STP/RMF) avec exports Typst
- Interface web embarquee (Vue 3, bundle local, zero requete externe),
- vues Document / Grille / Schemas, liens de tracabilite, baselines,
- redline PDF et import Excel. Serveur local : tessagraph serve --root <projet>.
-EOF
-dpkg-deb --root-owner-group --build "$DIR" "tessagraph_${VERSION}_amd64.deb"
-echo "OK tessagraph_${VERSION}_amd64.deb"
+VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+DEB="tessagraph_${VERSION}_amd64.deb"
+cargo deb -p tessagraph-cli --no-build --output "$DEB"
+dpkg-deb --info "$DEB"

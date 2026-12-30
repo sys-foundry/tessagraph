@@ -27,7 +27,7 @@ refused.
 
 | Workflow | Trigger | Purpose |
 |---|---|---|
-| `release-deb.yml` | every `v*` tag push, or `workflow_dispatch` on an existing tag | builds the frontend, packages `tessagraph_<version>_amd64.deb` with cargo-deb, attaches it and its `SHA512SUMS` to the GitHub release |
+| `release-deb.yml` | every `v*` tag push, `workflow_dispatch` on an existing tag, and every pull request | builds `tessagraph_<version>_amd64.deb` in a Debian 13 container (`scripts/build-deb.sh`), installs and uses it in a clean one (`scripts/test-deb.sh`), then attaches it and its `SHA512SUMS` to the GitHub release; on a pull request it builds and tests without publishing |
 | `scorecard.yml` | push to `main`, weekly (Tuesday 04:23 UTC) | OpenSSF supply-chain score |
 | `coderabbit-trigger.yml` | `workflow_dispatch` | posts a CodeRabbit review command on a pull request |
 
