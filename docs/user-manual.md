@@ -124,7 +124,7 @@ The interface has three views of the same objects:
 
 - **Document**: read and edit the specification section by section.
 - **Grid**: one row per object, with editable cells and filters.
-- **Diagrams**: the links, drawn on A3 or A4 sheets.
+- **Diagrams**: the links, drawn on A3 or A4 sheets. A bar changes sheet and zoom.
 
 | Shortcut | Action |
 |---|---|
