@@ -7,6 +7,18 @@ reviews:
     - "!fuzz/corpus/**"
     - "!**/Cargo.lock"
     - "!**/package-lock.json"
+    # Initial import only, to fit the 100-file review limit: remove before merge.
+    - "!examples/**"
+    - "!docs/**"
+    - "!**/*.md"
+    - "!templates/**"
+    - "!fuzz/**"
+    - "!tests/**"
+    - "!crates/*/tests/**"
+    - "!**/*_tests.rs"
+    - "!**/tests_*.rs"
+    - "!web/e2e/**"
+    - "!web/src/__tests__/**"
   auto_review:
     # Dependabot bumps are checked by CI; skip CodeRabbit reviews on them.
     ignore_usernames:
