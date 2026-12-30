@@ -12,36 +12,15 @@ use std::fs;
 use std::path::Path;
 
 /// Creates a sensitive file readable only by its owner, from its first byte.
-/// An existing file is never replaced, and a failed write leaves nothing at
-/// `path`: the content is complete before it gets its name.
+/// An existing file is never replaced, and the content is complete before it
+/// gets its name: a failed write leaves nothing at `path`.
 /// ANSSI: a strong key is useless if it is readable by every
 /// account on the machine — 0600 on Unix, unchanged behavior elsewhere.
-fn write_private(path: &Path, data: impl AsRef<[u8]>) -> std::io::Result<()> {
-    use std::io::Write;
-    let staging = path.with_extension(format!("key.{}.tmp", std::process::id()));
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let write = |to: &Path| {
-        let mut file = options.open(to)?;
-        file.write_all(data.as_ref())
-            .and_then(|()| file.sync_all())
-            .inspect_err(|_| {
-                let _ = fs::remove_file(to);
-            })
-    };
-    write(&staging)?;
-    // Unlike a rename, a link never replaces what is there.
-    let linked = fs::hard_link(&staging, path);
-    let _ = fs::remove_file(&staging);
-    match linked {
-        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => write(path),
-        done => done,
-    }
+fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use craft_atomic::{NewFilePermissions, WriteOptions};
+    WriteOptions::default()
+        .with_new_file_permissions(NewFilePermissions::Private)
+        .write_new(path, data)
 }
 
 const BLOCK: usize = 64;
@@ -111,7 +90,7 @@ pub fn load_or_create_key(root: &Path) -> Result<Vec<u8>> {
             .and_then(|mut f| f.read_exact(&mut raw))
             .context("no secure entropy source")?;
     }
-    write_private(&path, format!("{}\n", hex(&raw)))
+    write_private(&path, format!("{}\n", hex(&raw)).as_bytes())
         .with_context(|| format!("cannot create {}", path.display()))?;
     Ok(raw.to_vec())
 }
@@ -140,7 +119,7 @@ fn ignore_key(dir: &Path) -> Result<()> {
         Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
     };
     // The key, and the file it is written to before it takes its name.
-    let missing: Vec<&str> = ["/signing.key", "/signing.key.*.tmp"]
+    let missing: Vec<&str> = ["/signing.key", "/.signing.key.*.craft_tmp"]
         .into_iter()
         .filter(|rule| {
             !text
@@ -218,9 +197,17 @@ mod tests {
         assert_eq!(cle.len(), 32);
         let ignored = std::fs::read_to_string(key_path(&root).with_file_name(".gitignore")).unwrap();
         assert_eq!(
-            ignored, "/signing.key\n/signing.key.*.tmp\n",
+            ignored, "/signing.key\n/.signing.key.*.craft_tmp\n",
             "the key stays out of version control"
         );
+        assert!(
+            write_private(&key_path(&root), b"other").is_err(),
+            "never replaced"
+        );
+        let left = std::fs::read_dir(key_path(&root).parent().unwrap())
+            .unwrap()
+            .count();
+        assert_eq!(left, 2, "the key and .gitignore, no temporary file");
         // reloaded as-is, without regeneration
         assert_eq!(load_or_create_key(&root).unwrap(), cle);
         #[cfg(unix)]

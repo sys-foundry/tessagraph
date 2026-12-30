@@ -181,6 +181,13 @@ fn trash_follows_the_real_files_and_keeps_the_discussions() {
     assert!(app.root.join("tables/io.meta.yaml").is_file());
     assert_eq!(app.index.lock().unwrap().threads("REQ-0001").unwrap().len(), 1);
 
+    // A flat item keeps its place too: the layout may change in the meantime.
+    crate::trash_move(&app, "item", "REQ-0001").unwrap();
+    let origin = std::fs::read_to_string(app.root.join("trash/item/REQ-0001.origin")).unwrap();
+    assert_eq!(origin, "items/REQ-0001.md");
+    crate::trash_restore(&app, "item", "REQ-0001").unwrap();
+    assert!(app.root.join("items/REQ-0001.md").is_file());
+
     // Restoring what would break the project leaves it in the trash.
     crate::trash_move(&app, "table", "io").unwrap();
     write_item(&app.root, "REQ-0009", "Same id", "");

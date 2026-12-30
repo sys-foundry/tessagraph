@@ -43,11 +43,10 @@ pub struct Suspect {
     pub reasons: Vec<String>,
 }
 
-/// Nanoseconds since the epoch of an ISO 8601 date, with an optional time and
+/// Seconds since the epoch, then the digits of the fraction, of an ISO 8601 date, with an optional time and
 /// offset (`2026-01-02`, `2026-01-01T23:30:00Z`, `2026-01-02T00:00:00+02:00`).
 /// Without an offset the time is taken as UTC.
-fn instant(text: &str) -> Option<i128> {
-    const SECOND: i128 = 1_000_000_000;
+fn instant(text: &str) -> Option<(i64, String)> {
     let text = text.trim();
     let date = text.get(..10).filter(|d| crate::schema::is_iso_date(d))?;
     let mut ymd = date.split('-').filter_map(|p| p.parse::<i64>().ok());
@@ -61,7 +60,7 @@ fn instant(text: &str) -> Option<i128> {
 
     let rest = text.get(10..)?;
     if rest.is_empty() {
-        return Some(i128::from(days * 86_400) * SECOND);
+        return Some((days * 86_400, String::new()));
     }
     let time = rest.strip_prefix(['T', 't', ' '])?;
     let (clock, offset) = if let Some(clock) = time.strip_suffix(['Z', 'z']) {
@@ -79,28 +78,28 @@ fn instant(text: &str) -> Option<i128> {
     let mut hms = clock.split(':');
     let hours = hms.next()?.parse::<i64>().ok()?;
     let minutes = hms.next()?.parse::<i64>().ok()?;
-    let (seconds, nanos) = match hms.next() {
+    let (seconds, fraction) = match hms.next() {
         Some(s) => {
             let (whole, fraction) = s.split_once(['.', ',']).unwrap_or((s, "0"));
             if fraction.is_empty() || !fraction.bytes().all(|b| b.is_ascii_digit()) {
                 return None;
             }
-            let digits: String = fraction.chars().chain("000000000".chars()).take(9).collect();
-            (whole.parse::<i64>().ok()?, digits.parse::<i128>().ok()?)
+            // Without its last zeros, a fraction sorts as text, whatever its length.
+            (whole.parse::<i64>().ok()?, fraction.trim_end_matches('0'))
         }
-        None => (0, 0),
+        None => (0, ""),
     };
     let valid = (0..24).contains(&hours) && (0..60).contains(&minutes) && (0..=60).contains(&seconds);
     if !valid {
         return None;
     }
     let at = days * 86_400 + hours * 3600 + minutes * 60 + seconds - offset;
-    Some(i128::from(at) * SECOND + nanos)
+    Some((at, fraction.to_string()))
 }
 
 /// Order of a run in the journal: its instant, then its number — `TR-10000`
 /// comes after `TR-9999` when both carry the same date.
-fn run_order(run: &WorkItem) -> (Option<i128>, String, u64) {
+fn run_order(run: &WorkItem) -> (Option<(i64, String)>, String, u64) {
     let date = run.attrs.get("executed_at").cloned().unwrap_or_default();
     let number = run.id.rsplit('-').next().and_then(|n| n.parse().ok());
     match instant(&date) {
@@ -324,8 +323,19 @@ mod tests {
             ]),
             "failed"
         );
+        assert_eq!(
+            latest(vec![
+                run("TR-0001", "2026-01-01T12:00:00.0000000009Z", "TC-0001", "failed"),
+                run("TR-0002", "2026-01-01T12:00:00.0000000001Z", "TC-0001", "passed"),
+            ]),
+            "failed"
+        );
+        assert_eq!(
+            instant("2026-01-01T12:00:00.500"),
+            instant("2026-01-01T12:00:00.5Z")
+        );
         assert_eq!(instant("2026-01-01T9223372036854775807:00"), None);
-        assert_eq!(instant("1970-01-02"), Some(86_400_000_000_000));
+        assert_eq!(instant("1970-01-02"), Some((86_400, String::new())));
         assert_eq!(instant("2024-02-29T01:00:00+01:00"), instant("2024-02-29"));
         assert_eq!(instant("yesterday"), None);
         assert_eq!(instant("2026-01-01T99:00"), None);

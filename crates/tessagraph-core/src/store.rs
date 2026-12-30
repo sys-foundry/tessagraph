@@ -204,6 +204,18 @@ impl Project {
         write_atomic(&path, rendered.as_bytes()).with_context(|| format!("cannot write item {}", item.id))
     }
 
+    /// Write an item that does not exist yet. A file that took its place in the
+    /// meantime is an error, never replaced.
+    pub fn save_new(&self, item: &WorkItem) -> Result<()> {
+        self.refuse_table(&item.id, item.table)?;
+        let path = self.item_path(&item.id);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        craft_atomic::write_new(&path, item.to_text()?.as_bytes())
+            .with_context(|| format!("cannot create item {}", item.id))
+    }
+
     /// Every `.md` file under `items/`, in a stable order. Recursive by
     /// default so sharded repositories load exactly like flat ones.
     pub fn all_paths(&self) -> Result<Vec<PathBuf>> {
@@ -297,7 +309,8 @@ impl Project {
             .open(&path)
             .with_context(|| format!("cannot open {}", path.display()))?;
         match file.lock() {
-            // Some network file systems have no locks: nothing better to do.
+            // Some network file systems have no locks. `save_new` still never
+            // replaces an item, and `check` reports a `pid` given twice.
             Err(e) if e.kind() != std::io::ErrorKind::Unsupported => {
                 Err(e).with_context(|| format!("cannot lock {}", path.display()))
             }
@@ -503,6 +516,19 @@ mod tests {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         std::env::temp_dir().join(format!("tsg-store-{tag}-{nanos}"))
+    }
+
+    #[test]
+    fn a_new_item_never_replaces_another() {
+        let root = racine("save-new");
+        let p = Project::init(&root, "Test", "TST").unwrap();
+        // Two processes that chose the same identifier.
+        p.save_new(&WorkItem::new("REQ-0001", Kind::Requirement(), "first"))
+            .unwrap();
+        assert!(p
+            .save_new(&WorkItem::new("REQ-0001", Kind::Requirement(), "second"))
+            .is_err());
+        assert_eq!(Project::load(&root).unwrap().items["REQ-0001"].title, "first");
     }
 
     #[test]

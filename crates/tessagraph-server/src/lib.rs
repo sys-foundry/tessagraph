@@ -490,8 +490,8 @@ fn trash_move(app: &App, kind: &str, id: &str) -> Result<serde_json::Value> {
     if dst.exists() {
         return Err(anyhow::anyhow!("trash: {kind} {id} already in it"));
     }
-    // An item of a subfolder goes back there.
-    if kind == "item" && src.parent() != Some(Project::items_dir(&app.root).as_path()) {
+    // An item goes back where it was, even if the layout has changed since.
+    if kind == "item" {
         let origin = src.strip_prefix(&app.root).unwrap_or(&src);
         std::fs::write(dst.with_extension("origin"), origin.to_string_lossy().as_bytes())?;
     }

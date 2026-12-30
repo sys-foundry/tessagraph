@@ -49,6 +49,9 @@ fn bundled_typst(exe: &Path) -> Option<String> {
 /// build directory (`cards.typ`, the JSON model) that belong to one document.
 static RENDER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Longest run of words separated by periods that is looked up as one identifier.
+const MAX_ID: usize = 128;
+
 /// Replace every whole identifier found in `labels`, in one pass: `REQ-1000`
 /// is left alone inside `REQ-10000`, and a label is never replaced again.
 fn relabel_text(text: &str, labels: &std::collections::HashMap<String, String>) -> String {
@@ -60,6 +63,25 @@ fn relabel_text(text: &str, labels: &std::collections::HashMap<String, String>) 
         let id = token.trim_matches(['-', '_', '.']);
         labels.get(id).map(|label| token.replacen(id, label, 1))
     };
+    // The most words from the start that make an identifier, else the first one.
+    let longest = |token: &str| {
+        let ends: Vec<usize> = token
+            .match_indices('.')
+            .map(|(at, _)| at + 1)
+            .take_while(|end| *end <= MAX_ID)
+            .chain((token.len() <= MAX_ID).then_some(token.len()))
+            .collect();
+        ends.iter()
+            .rev()
+            .filter_map(|end| token.get(..*end))
+            .find_map(|part| relabel(part).map(|label| (part.to_string(), Some(label))))
+            .unwrap_or_else(|| {
+                (
+                    token.split_inclusive('.').next().unwrap_or(token).to_string(),
+                    None,
+                )
+            })
+    };
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(start) = rest.find(word) {
@@ -70,8 +92,11 @@ fn relabel_text(text: &str, labels: &std::collections::HashMap<String, String>) 
         match relabel(token) {
             Some(label) => out.push_str(&label),
             None => {
-                for part in token.split_inclusive('.') {
-                    out.push_str(relabel(part).as_deref().unwrap_or(part));
+                let mut left = token;
+                while !left.is_empty() {
+                    let (part, label) = longest(left);
+                    out.push_str(label.as_deref().unwrap_or(&part));
+                    left = left.strip_prefix(part.as_str()).unwrap_or_default();
                 }
             }
         }
@@ -983,6 +1008,12 @@ mod tests {
             relabel_text("See SYS.REQ-0001.", &dotted),
             "See SYS.REQ-AEB-0001."
         );
+        assert_eq!(
+            relabel_text("a.SYS.REQ-0001.Next...SYS.REQ-0001.SYS.REQ-0002", &dotted),
+            "a.SYS.REQ-AEB-0001.Next...SYS.REQ-AEB-0001.SYS.REQ-0002"
+        );
+        let leader = ".".repeat(5000);
+        assert_eq!(relabel_text(&leader, &dotted), leader);
     }
 
     #[test]

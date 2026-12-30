@@ -654,7 +654,7 @@ fn run(cli: Cli) -> Result<()> {
                     .with_context(|| format!("attribute `{pair}` must be KEY=VALUE"))?;
                 item.attrs.insert(k.trim().to_string(), v.trim().to_string());
             }
-            project.save(&item)?;
+            project.save_new(&item)?;
             println!("{}  {}", id, item.title);
             println!("    {} · {}", item.id, project.item_path(&id).display());
             Ok(())
@@ -1711,14 +1711,12 @@ fn run(cli: Cli) -> Result<()> {
                         data["seal"].as_str().unwrap_or("—"),
                         data["key_fingerprint"].as_str().unwrap_or("—")
                     );
+                    // Append-only ledger: the digest of every dossier ever issued.
+                    // It comes first: no dossier leaves without its entry.
+                    record_dossier(&project.root, &data)?;
                     let path = tessagraph_core::render::render_template_json(
                         &project, "dossier", "dossier", &data, &out,
                     )?;
-                    // Append-only ledger: the digest of every dossier ever issued.
-                    // Without its entry, the dossier does not count as issued.
-                    record_dossier(&project.root, &data).with_context(|| {
-                        format!("{} was written but could not be recorded", path.display())
-                    })?;
                     println!("{}", path.display());
                 }
             };
@@ -1923,13 +1921,25 @@ fn bench(dir: &Path, count: usize, reuse: bool) -> Result<()> {
 
     // A database of its own: that of the repository also holds comments,
     // approvals and history, which no synchronisation brings back.
-    let scratch = dir
-        .join(".tessagraph/build")
-        .join(format!("bench-{}", std::process::id()));
-    std::fs::create_dir_all(&scratch)?;
+    let scratch = new_scratch(&dir.join(".tessagraph/build"))?;
     let result = measure(dir, count, &scratch.join("index.sqlite"));
     let _ = std::fs::remove_dir_all(&scratch);
     result
+}
+
+/// A directory that did not exist: an interrupted run may have left its own,
+/// and its index would make the cold synchronisation a warm one.
+fn new_scratch(build: &Path) -> Result<PathBuf> {
+    std::fs::create_dir_all(build)?;
+    let mut n = 0u32;
+    loop {
+        let scratch = build.join(format!("bench-{}-{n}", std::process::id()));
+        match std::fs::create_dir(&scratch) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(e).with_context(|| format!("cannot create {}", scratch.display())),
+            Ok(()) => return Ok(scratch),
+        }
+    }
 }
 
 fn measure(dir: &Path, count: usize, index_path: &Path) -> Result<()> {
@@ -2215,7 +2225,7 @@ fn cmd_testrun(root: &std::path::Path, action: TestrunCmd) -> anyhow::Result<()>
             } else {
                 notes.trim().to_string()
             };
-            p.save(&run)?;
+            p.save_new(&run)?;
             println!("{id}  {case}  {verdict}  {date}");
             Ok(())
         }

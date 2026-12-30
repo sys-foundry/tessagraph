@@ -410,6 +410,21 @@ fn review_generates_review_dossier_verifies_seal_and_detects_drift() {
 }
 
 #[test]
+fn a_dossier_that_cannot_be_recorded_is_not_written() {
+    let sb = Sandbox::new("ledger");
+    init_project(&sb);
+    let _ = create_item(&sb, "Requirement under review");
+    // A directory in place of the ledger: it cannot be opened.
+    std::fs::create_dir_all(sb.path().join(".tessagraph/dossier-ledger.jsonl")).unwrap();
+    let out = sb.run(&["review", "--out", "out/dossier.pdf", "--init-key"]);
+    assert_no_panic(&out, "review without a ledger");
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(err.contains("dossier-ledger"), "{err}");
+    assert!(!sb.path().join("out/dossier.pdf").exists());
+}
+
+#[test]
 fn doc_structure_show_add_move_remove_and_release() {
     let sb = Sandbox::new("doc-struct");
     init_project(&sb);
