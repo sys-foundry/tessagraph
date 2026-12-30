@@ -20,8 +20,9 @@ content, so a change of process is reviewed like any other change.
 | `.tessagraph/signing.key` | Key of the review seal | Never: back it up in a safe place |
 | `.tessagraph/build/`, `out/` | Generated files | No |
 
-Add `.tessagraph/index.sqlite*` to the `.gitignore` of your project if it is not
-there.
+The `.gitignore` that `init` writes covers the index and the generated files. In a
+project that has its own `.gitignore`, check that `.tessagraph/index.sqlite*` is in
+it.
 
 ## Workflow and rules: `config.yaml`
 

@@ -11,6 +11,7 @@ exclude_path = [
     "crates/tiny_http",
     # Pages embedded in the program: their paths are routes of the server.
     "crates/tessagraph-server/assets/(static|ui|web)",
+    "web/index.html",
 ]
 exclude = [
     # Addresses of the user's own machine.

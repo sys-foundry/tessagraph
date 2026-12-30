@@ -10,13 +10,12 @@ specification and a redline. It takes about ten minutes. You need Tessagraph
 tessagraph --root my-project init "My project" --key DEMO
 cd my-project
 git init
-echo '.tessagraph/index.sqlite*' >> .gitignore
 ```
 
 `--root` names the project folder. Without it, Tessagraph works in the current
 folder, which is what the next commands do. The key, `DEMO`, starts the name of
-every printed file. The last line keeps the local index, with its comments and
-approvals, out of git.
+every printed file. The `.gitignore` that `init` writes keeps the local index, with
+its comments and approvals, out of git.
 
 You now have:
 
