@@ -9,8 +9,17 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$REPO_ROOT/target/release/tessagraph"
 CORPUS="$REPO_ROOT/examples/acme-aeb"
 
-if [[ ! -x "$BIN" ]]; then
-  echo "[e2e-serve] binary missing — web interface, then release build..." >&2
+# The binary embeds the interface and the templates: one that is older than any
+# of its sources would test another version.
+stale() {
+  [[ ! -x "$BIN" ]] && return 0
+  [[ -n "$(find "$REPO_ROOT/Cargo.toml" "$REPO_ROOT/Cargo.lock" "$REPO_ROOT/crates" "$REPO_ROOT/web" \
+    \( -name node_modules -o -path '*/assets/web' -o -name test-results -o -name playwright-report -o -name __tests__ -o -path "$REPO_ROOT/web/e2e" \) -prune \
+    -o -type f ! -name '*.config.ts' -newer "$BIN" -print -quit)" ]]
+}
+
+if stale; then
+  echo "[e2e-serve] binary missing or older than its sources — web interface, then release build..." >&2
   bash "$REPO_ROOT/scripts/build-web.sh" >&2
 fi
 

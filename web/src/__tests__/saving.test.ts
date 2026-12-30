@@ -20,6 +20,7 @@ import {
   refreshDoc,
   saveDoctree,
   saveNow,
+  staleBodies,
   store,
 } from "../store";
 
@@ -132,11 +133,100 @@ describe("saving", () => {
     expect(await saveNow()).toBe(false);
     expect(store.pending).toMatchObject([{ id: "A1", field: "title", value: "second", baseRevision: 2 }]);
     expect(store.pendingLinks[0]?.links).toHaveLength(2);
-    expect(store.pendingAttrs[0]).toMatchObject({ attrs: { rationale: "two", note: "n" }, baseRevision: 2 });
+    // The note was not sent: its author still saw the first revision.
+    expect(store.pendingAttrs).toMatchObject([
+      { attrs: { rationale: "two" }, baseRevision: 2 },
+      { attrs: { note: "n" }, baseRevision: 1 },
+    ]);
     expect(card("A1")?.title).toBe("second");
     expect(await saveNow()).toBe(true);
     expect(db.items.get("A1")).toMatchObject({ title: "second", attrs: { rationale: "two", note: "n" } });
     expect(db.items.get("A1")?.links).toHaveLength(2);
+  });
+
+  it("a value typed back during its save is saved too", async () => {
+    editField("A1", "title", "B");
+    db.gate = async (method) => {
+      if (method !== "PATCH") return undefined;
+      db.gate = async () => undefined;
+      editField("A1", "title", "title A1");
+      return undefined;
+    };
+    expect(await saveNow()).toBe(false);
+    expect(card("A1")?.title).toBe("title A1");
+    expect(await saveNow()).toBe(true);
+    expect(db.items.get("A1")?.title).toBe("title A1");
+  });
+
+  it("an attribute that was not sent keeps the revision its author saw", async () => {
+    pushAttr("A1", { rationale: "mine" });
+    db.gate = async (method) => {
+      if (method !== "PATCH") return undefined;
+      db.gate = async () => undefined;
+      pushAttr("A1", { note: "mine" });
+      // Someone else writes the same note just before.
+      Object.assign(db.items.get("A1")!, { attrs: { note: "theirs" }, revision: 2 });
+      db.fieldRevs.set("A1 attr:note", 2);
+      return undefined;
+    };
+    await saveNow();
+    expect(await saveNow()).toBe(false);
+    expect(db.items.get("A1")?.attrs).toEqual({ rationale: "mine", note: "theirs" });
+    expect(store.status).toContain("attr:note");
+  });
+
+  it("shows what a save wrote when it was cancelled too late", async () => {
+    editField("A1", "title", "B");
+    let release = (): void => undefined;
+    db.gate = (method) =>
+      method === "PATCH" ? new Promise((ok) => (release = () => ok(undefined))) : Promise.resolve(undefined);
+    const saving = saveNow();
+    await new Promise((ok) => setTimeout(ok));
+    cancelPending();
+    expect(card("A1")?.title).toBe("title A1");
+    release();
+    await saving;
+    await vi.waitFor(() => expect(card("A1")?.title).toBe("B"));
+    expect(store.pending).toEqual([]);
+  });
+
+  it("a statement never goes with the revision of another one", async () => {
+    let release = (): void => undefined;
+    const old = json({ total: 1, items: [{ ...db.items.get("A1") }] });
+    db.gate = (_m, url) =>
+      url.includes("bodies=1") ? new Promise((ok) => (release = () => ok(old))) : Promise.resolve(undefined);
+    const slow = loadAllBodies();
+    await new Promise((ok) => setTimeout(ok));
+    Object.assign(db.items.get("A1")!, { body_md: "theirs", revision: 2 });
+    db.fieldRevs.set("A1 body", 2);
+    await refreshDoc();
+    release();
+    await slow;
+    expect(store.bodies.A1).toBe("theirs");
+    // The row alone is newer: the edit is still based on what was read.
+    Object.assign(db.items.get("A1")!, { body_md: "theirs again", revision: 3 });
+    db.fieldRevs.set("A1 body", 3);
+    store.items.find((i) => i.id === "A1")!.revision = 3;
+    expect(staleBodies()).toBe(true);
+    editField("A1", "body_md", "mine");
+    expect(await saveNow()).toBe(false);
+    expect(db.items.get("A1")?.body_md).toBe("theirs again");
+  });
+
+  it("a section and a copy are made in one project, whatever is opened meanwhile", async () => {
+    for (const make of [() => api.createSection("New", "requirement", "SRS"), () => api.duplicateItem("A1")]) {
+      const urls: string[] = [];
+      routing.projectId = "p1";
+      db.items.set("NEW-1", item("NEW-1", "SRS"));
+      db.gate = async (_m, url) => {
+        urls.push(url);
+        routing.projectId = "p2";
+        return undefined;
+      };
+      await make();
+      expect(urls.length).toBeGreaterThan(1);
+      expect(urls.every((u) => u.startsWith("/api/p/p1/"))).toBe(true);
+    }
   });
 
   it("keeps the refused fields of a save accepted in part, with the reason", async () => {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { cancelPending, docSynthetic, pendingCount, refreshDoc, saveNow, store, toggleSplit, type ViewName, clipboard, pasteItem, openDoc, openItem } from "../store";
 import { api, type SearchHit } from "../api";
 
@@ -33,8 +33,10 @@ async function submitCreate(): Promise<void> {
     store.status = "Create: enter a title";
     return;
   }
+  const project = store.projectId;
   try {
     const id = await api.createItem({ kind: newKind.value, title: t, doc: store.docId });
+    if (project !== store.projectId) return;
     store.status = `Item created: ${id}`;
     newTitle.value = "";
     createOpen.value = false;
@@ -51,9 +53,10 @@ async function submitSection(): Promise<void> {
     store.status = "Section: enter a name";
     return;
   }
+  const project = store.projectId;
   try {
-    const id = await api.createItem({ kind: newKind.value, title: `Section ${name}`, doc: store.docId });
-    await api.patch(id, { actor: "local", base_revision: 1, section: name });
+    const id = await api.createSection(name, newKind.value, store.docId);
+    if (project !== store.projectId) return;
     store.status = `Section "${name}" created (${id})`;
     newSection.value = "";
     sectionOpen.value = false;
@@ -91,11 +94,19 @@ function onSearchInput(): void {
   }, 200);
 }
 
-async function openHit(h: SearchHit): Promise<void> {
+function closeSearch(): void {
+  if (timer) clearTimeout(timer);
   searchRun++;
   searchOpen.value = false;
   q.value = "";
   hits.value = [];
+}
+
+// The results belong to the project where they were found.
+watch(() => store.projectId, closeSearch);
+
+async function openHit(h: SearchHit): Promise<void> {
+  closeSearch();
   store.view = "document";
   await openItem(h.id);
 }

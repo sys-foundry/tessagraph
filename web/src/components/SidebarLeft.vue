@@ -32,23 +32,21 @@ const unclassified = computed(() => {
   return (store.boot?.docs ?? []).filter((d) => !ranked.has(d.id));
 });
 
-async function reloadBaselines(): Promise<void> {
-  const project = store.projectId;
-  const r = await api.baselines().catch(() => null);
-  if (r && project === store.projectId) baselines.value = r.rows;
+/** A loader whose last question alone is answered, in the project where it was
+ * asked. Without an answer, the list stays as it is. */
+function loader<T>(ask: () => Promise<T>, show: (answer: T) => void): () => Promise<void> {
+  let last = 0;
+  return async () => {
+    const run = ++last;
+    const project = store.projectId;
+    const answer = await ask().catch(() => null);
+    if (answer !== null && run === last && project === store.projectId) show(answer);
+  };
 }
 
-async function reloadTrash(): Promise<void> {
-  const project = store.projectId;
-  const r = await api.trashList().catch(() => null);
-  if (r && project === store.projectId) trashRows.value = r.items ?? [];
-}
-
-async function reloadTrace(): Promise<void> {
-  const project = store.projectId;
-  const r = await api.trace().catch(() => null);
-  if (r && project === store.projectId) trace.value = r;
-}
+const reloadBaselines = loader(api.baselines, (r) => (baselines.value = r.rows));
+const reloadTrash = loader(api.trashList, (r) => (trashRows.value = r.items ?? []));
+const reloadTrace = loader(api.trace, (r) => (trace.value = r));
 
 // The sidebar stays in place when the project changes: its lists do not.
 watch(

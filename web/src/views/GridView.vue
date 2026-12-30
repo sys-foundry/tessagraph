@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { store, saveNow, pendingCount, loadAllBodies } from "../store";
+import { store, saveNow, pendingCount, loadAllBodies, staleBodies } from "../store";
 import { gridRows, gridAfterEdit, type GridEdit, type GridRow } from "../grid";
 
 const props = defineProps<{ side?: "main" | "second" | undefined }>();
@@ -34,13 +34,15 @@ const source = computed<GridRow[]>(() => {
 /** Counts the refused edits: the rows are drawn again without them. */
 const refusals = ref(0);
 
-// "All items" also shows documents that were never opened.
+// "All items" also shows documents that were never opened, or that changed since.
 watch(
-  () => [store.gridScope, store.items.length, store.projectId],
-  () => {
-    if (store.gridScope !== "all") return;
+  [() => store.projectId, () => (store.gridScope === "all" && staleBodies() ? store.items : null)],
+  ([, wanted], _former, onCleanup) => {
+    if (!wanted) return;
+    let current = true;
+    onCleanup(() => (current = false));
     loadAllBodies().catch((err: unknown) => {
-      store.status = `Statements not loaded: ${err instanceof Error ? err.message : String(err)}`;
+      if (current) store.status = `Statements not loaded: ${err instanceof Error ? err.message : String(err)}`;
     });
   },
   { immediate: true },
