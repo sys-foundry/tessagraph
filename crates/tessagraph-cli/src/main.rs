@@ -1603,7 +1603,9 @@ fn run(cli: Cli) -> Result<()> {
             let n = if in_project {
                 let data =
                     std::fs::read(&input).with_context(|| format!("cannot read {}", input.display()))?;
-                tessagraph_core::xlsx::import_into_project(&cli.root, &out_path, &data)?
+                tessagraph_core::xlsx::import_into_project(&out_path, &data, || {
+                    Project::load(&cli.root).map(|_| ())
+                })?
             } else {
                 tessagraph_core::xlsx::import_to_csv(&input, &out_path)?
             };

@@ -3677,9 +3677,13 @@ fn import_xlsx_core(app: &App, name: &str, body: &[u8]) -> Result<usize> {
         anyhow::bail!("unrecognized file: a .xlsx workbook is expected");
     }
     let out_csv = app.root.join("tables").join(format!("{name}.csv"));
-    let imported = tessagraph_core::xlsx::import_into_project(&app.root, &out_csv, body)?;
-    refresh_app_states(app)?;
-    Ok(imported)
+    let imported = tessagraph_core::xlsx::import_into_project(&out_csv, body, || refresh_app_states(app));
+    if imported.is_err() {
+        // The former table is back: the shared states follow it, now or at the
+        // next read. The first error is the one to report.
+        let _ = refresh_app_states(app);
+    }
+    imported
 }
 
 /// Route `POST /api/import/xlsx?name=<name>` — body = raw `.xlsx`

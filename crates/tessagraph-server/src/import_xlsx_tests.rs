@@ -113,6 +113,24 @@ fn nom_hostile_ou_non_zip_refuse_sans_ecriture() -> anyhow::Result<()> {
 }
 
 #[test]
+fn a_failed_refresh_brings_the_former_table_back() -> anyhow::Result<()> {
+    let root = corpus()?;
+    let csv = root.join("tables").join("imported.csv");
+    let bytes = classeur_valide()?;
+    let import =
+        |refresh: anyhow::Result<()>| tessagraph_core::xlsx::import_into_project(&csv, &bytes, || refresh);
+    assert!(import(Err(anyhow::anyhow!("index locked"))).is_err());
+    assert!(!csv.exists(), "there was no table before");
+    let former = "id,title\nOLD-0001,Former\n";
+    std::fs::write(&csv, former)?;
+    assert!(import(Err(anyhow::anyhow!("index locked"))).is_err());
+    assert_eq!(std::fs::read_to_string(&csv)?, former);
+    assert_eq!(import(Ok(()))?, 1);
+    std::fs::remove_dir_all(&root)?;
+    Ok(())
+}
+
+#[test]
 fn import_en_doublon_refuse_et_nettoie() -> anyhow::Result<()> {
     let root = corpus()?;
     let app = app_for(&root)?;

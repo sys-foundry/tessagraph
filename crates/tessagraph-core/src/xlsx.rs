@@ -195,9 +195,9 @@ pub fn import_bytes_to_csv(data: &[u8], out_csv: &Path) -> Result<usize> {
 }
 
 /// Import a workbook into a table of a project, or leave the project as it was:
-/// the former table comes back when the project cannot be read with the new one
-/// (an id that exists elsewhere, for instance).
-pub fn import_into_project(root: &Path, out_csv: &Path, data: &[u8]) -> Result<usize> {
+/// the former table comes back when `read`, which loads the project again,
+/// fails with the new one (an id that exists elsewhere, for instance).
+pub fn import_into_project(out_csv: &Path, data: &[u8], read: impl FnOnce() -> Result<()>) -> Result<usize> {
     if let Some(dir) = out_csv.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
     }
@@ -207,7 +207,7 @@ pub fn import_into_project(root: &Path, out_csv: &Path, data: &[u8]) -> Result<u
         Err(e) => return Err(e).with_context(|| format!("cannot read {}", out_csv.display())),
     };
     let imported = import_bytes_to_csv(data, out_csv)?;
-    if let Err(e) = crate::store::Project::load(root) {
+    if let Err(e) = read() {
         match former {
             Some(bytes) => crate::store::write_atomic(out_csv, &bytes)?,
             None => std::fs::remove_file(out_csv)?,
