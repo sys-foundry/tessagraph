@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { store, editField, pushAttr, moveItem, uidOf, type CmpInfo, trashItem, copyItem } from "../store";
 import { useEditor, EditorContent, type Editor } from "@tiptap/vue-3";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
 import { TableKit } from "@tiptap/extension-table";
-import { keepRefs } from "../markdown";
+import { sameStatement, savedMarkdown } from "../markdown";
 import type { ItemDto } from "../api";
 
 const props = defineProps<{
@@ -60,7 +60,21 @@ function cleanPaste(html: string): string {
 }
 
 /** The statement is Markdown on both sides: read as such, saved as such. */
-const markdown = (ed: Editor): string => keepRefs(ed.getMarkdown());
+const markdown = (ed: Editor): string => savedMarkdown(ed.getMarkdown());
+
+/** The rich editor would lose a part of this statement: its Markdown is shown
+ * instead. Decided when a text arrives, never while it is being typed. */
+const asSource = ref(false);
+let typed: string | undefined;
+
+function checkSource(ed: Editor, source: string): void {
+  asSource.value = !sameStatement(source, markdown(ed));
+}
+
+function onSource(ev: Event): void {
+  typed = (ev.target as HTMLTextAreaElement).value;
+  editField(props.item.id, "body_md", typed);
+}
 
 const editor = useEditor({
   extensions: [StarterKit, Markdown, ...(TableKit ? [TableKit] : [])],
@@ -85,6 +99,11 @@ const editor = useEditor({
   },
 });
 
+// After the hook of `useEditor`, which creates the editor.
+onMounted(() => {
+  if (editor.value) checkSource(editor.value as Editor, props.item.body_md ?? "");
+});
+
 watch(readonly, (locked) => editor.value?.setEditable(!locked, false));
 
 // The statement changed elsewhere: other panel, grid, cancelled edit, save.
@@ -94,10 +113,15 @@ watch(
   () => props.item.body_md,
   (v) => {
     const ed = editor.value;
-    if (!ed || v === undefined || markdown(ed).trim() === v.trim()) return;
+    if (!ed || v === undefined || (asSource.value && v.trim() === typed?.trim())) return;
+    if (markdown(ed).trim() === v.trim()) {
+      asSource.value = false;
+      return;
+    }
     suppress = true;
     ed.commands.setContent(v, { contentType: "markdown", emitUpdate: false });
     suppress = false;
+    checkSource(ed, v);
   },
 );
 
@@ -169,7 +193,7 @@ const statusClass = computed(() => {
       <!-- BubbleMenu Oxynote-style: floating tools on selection, actually
            wired to editor.chain().focus()...run(). -->
       <div
-        v-if="editor && active && hasSel && !readonly"
+        v-if="editor && active && hasSel && !readonly && !asSource"
         class="bubblemenu flex gap-1 rounded border border-line bg-surface px-2 py-1 shadow-lg"
       >
         <button class="h-6 w-7 rounded text-xs font-bold hover:bg-accent-soft" title="Bold" @click="editor.chain().focus().toggleBold().run()">B</button>
@@ -178,7 +202,20 @@ const statusClass = computed(() => {
         <button class="h-6 w-7 rounded text-xs hover:bg-accent-soft" title="List" @click="editor.chain().focus().toggleBulletList().run()">•—</button>
         <button class="h-6 w-7 rounded text-xs hover:bg-accent-soft" title="Table" @click="editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()">▦</button>
       </div>
-      <editor-content v-if="editor" :editor="editor" class="prose-sm tiptap-body" />
+      <!-- The rich editor does not know a part of this text: Markdown as is. -->
+      <template v-if="asSource">
+        <p class="source-note mt-1 text-xs text-ink-soft">Shown as Markdown: the rich editor cannot keep all of this text.</p>
+        <textarea
+          class="source mt-1 w-full resize-y rounded border border-line bg-canvas px-2 py-1 font-mono text-xs outline-none focus:border-accent"
+          aria-label="Statement in Markdown"
+          :rows="Math.min(24, (item.body_md ?? '').split('\n').length + 1)"
+          :value="item.body_md"
+          :readonly="readonly"
+          @input="onSource"
+          @click.stop
+        />
+      </template>
+      <editor-content v-else-if="editor" :editor="editor" class="prose-sm tiptap-body" />
       <!-- Rationale: shown again under the statement, editable via PENDING. -->
       <label v-if="!readonly" :for="'rationale-' + item.id" class="mt-2 block border-t border-line pt-2 text-[10px] font-semibold uppercase tracking-wide text-ink-soft">Rationale</label>
       <textarea
