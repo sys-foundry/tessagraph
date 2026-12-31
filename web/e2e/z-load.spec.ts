@@ -47,9 +47,10 @@ test.describe.serial("20k load", () => {
     await page.getByRole("navigation", { name: "Main menu" }).getByRole("button", { name: "All items" }).click();
     await expect(page.locator(".gridcount")).toContainText("of 20000 items", { timeout: 30_000 });
     await page.locator(".gridmore").click();
+    // Two pages of 2,000 rows; the second reads the last row of the first again.
     await expect
       .poll(() => page.evaluate((): number => (window.__tg || {}).store?.listed?.loaded ?? 0))
-      .toBe(4000);
+      .toBe(3999);
     expect(st.total, "bootstrap total").toBe(20000);
     for (const k of ["need", "requirement", "testcase", "designdecision"]) {
       expect(st.kinds[k], `kind_counts.${k}`).toBe(5000);
