@@ -35,7 +35,7 @@ everything that can be computed from them is only a cache.
 | `tessagraph-index` | SQLite index with queries, validation and coverage; experimental PostgreSQL backend in `pg.rs` |
 | `tessagraph-server` | HTTP API on `tiny_http`, full-text search with Tantivy, live events, several projects, embedded files |
 | `tessagraph-cli` | The `tessagraph` command, on the same core as the server |
-| `tessagraph-layout` | Traceability graphs cut into sheets, with cross-references; same input, same drawing |
+| `tessagraph-layout` | Architecture diagrams, or any graph of linked objects, cut into sheets, with cross-references; same input, same drawing |
 | `tessagraph-typst` | Title block, sheets and redlines, compiled by the `typst` program |
 | `tessagraph-dto` | Types of the data sent to the web interface, mirrored in `web/src/api.ts` |
 

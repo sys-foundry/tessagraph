@@ -97,7 +97,7 @@ The built-in kinds are `requirement`, `arch`, `testcase`, `risk`, `defect`,
 |---|---|
 | `render [doc] [--all] [--draft] [-o folder]` | Print documents as PDF |
 | `render-redline <doc> --from A --to B -o file.pdf` | Print the differences between two states |
-| `render-diagram <doc> -o file.pdf [--format a3\|a4]` | Print the traceability diagram, as PDF and SVG |
+| `render-diagram <doc> -o file.pdf [--format a3\|a4]` | Print the [diagram](#architecture-diagrams) of a document, as PDF and SVG |
 | `doc list`, `show`, `import`, `add`, `move`, `remove`, `release` | Manage the structure of a document |
 | `collection list`, `show`, `new`, `query`, `members`, `release` | Manage named sets of objects |
 | `baseline create`, `list`, `show`, `diff`, `verify`, `restore` | Freeze, compare and restore a state |
@@ -124,7 +124,8 @@ The interface has three views of the same objects:
 
 - **Document**: read and edit the specification section by section.
 - **Grid**: one row per object, with editable cells and filters.
-- **Diagrams**: the links, drawn on A3 or A4 sheets. A bar changes sheet and zoom.
+- **Diagrams**: the objects of the document and their links, laid out on sheets. Made
+  for [system architectures](#architecture-diagrams). A bar changes sheet and zoom.
 
 | Shortcut | Action |
 |---|---|
@@ -176,6 +177,47 @@ public address of your proxy with `--allow-host`. A name alone stands for
 tessagraph serve --allow-host alm.example.org
 tessagraph serve --allow-host https://alm.example.org:8443
 ```
+
+## Architecture diagrams
+
+Diagrams are meant to show the architecture of a system over several sheets, as in
+a set of engineering drawings: an A3 or A4 frame, an ISO 7200 title block, and
+references from one sheet to another.
+
+Each block is an object of type `arch`, and each arrow is a link. Declare a
+relation between blocks, and a document to hold them, in
+`.tessagraph/config.yaml`. Add these entries to the lists that are already there:
+
+```yaml
+links:
+  sends_to: {from: arch, to: arch}
+
+docs:
+- id: SAD
+  title: System architecture
+  kinds: [arch]
+  template: spec
+```
+
+Then create the blocks, link them and print the sheets:
+
+```bash
+tessagraph new arch "Front radar" --doc SAD --section "1 Perception"
+tessagraph new arch "Sensor fusion" --doc SAD --section "1 Perception"
+tessagraph link ARC-0001 sends_to ARC-0002
+tessagraph doc import SAD
+tessagraph render-diagram SAD -o out/SAD-diagram.pdf --format a3
+```
+
+![First sheet of a system architecture](images/architecture-pdf.png)
+
+`→ F2 / B1` means that the arrow continues on sheet 2, in cell B1 of the frame.
+
+> [!NOTE]
+> The layout is automatic: blocks are sorted by section, then by number, and a new
+> sheet starts when one is full. You cannot place a block by hand, put a block
+> inside another, or name what travels on an arrow. In a document that holds
+> requirements, the same view draws the links between them.
 
 ## Printed documents
 
