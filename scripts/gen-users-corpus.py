@@ -96,7 +96,10 @@ def write_tree(docs: int) -> None:
 
 
 def main() -> None:
-    docs = int(sys.argv[1]) // PER_DOC
+    objects = int(sys.argv[1])
+    if objects <= 0 or objects % PER_DOC:
+        sys.exit(f"OBJECTS must be a multiple of {PER_DOC}")
+    docs = objects // PER_DOC
     write_config(docs)
     write_tree(docs)
     step = max(1, docs // 64)

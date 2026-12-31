@@ -14,10 +14,11 @@
 //! Lock order: `write_lock`, then `looking`, then `files`, then one of the others
 //! at a time.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 use std::time::{Duration, Instant};
@@ -25,7 +26,7 @@ use std::time::{Duration, Instant};
 use tessagraph_core::config::DocDef;
 use tessagraph_core::model::WorkItem;
 use tessagraph_core::schema::Schema;
-use tessagraph_core::store::Project;
+use tessagraph_core::store::{Lock, Project};
 use tessagraph_index::Index;
 
 use crate::{search, trace, Hub};
@@ -60,6 +61,8 @@ pub struct App {
     looking: Mutex<()>,
     /// Wakes the thread that looks at the files; absent, requests do it.
     lookout: OnceLock<SyncSender<()>>,
+    /// Turn of `Project::lock` whose items are all in the view.
+    turn: AtomicU64,
 }
 
 /// One version of the project, with what is counted and sorted from it.
@@ -68,6 +71,10 @@ pub struct View {
     pub project: Arc<Project>,
     pub counts: Counts,
     members: Members,
+    /// The search index, as it was with this version.
+    pub searcher: tantivy::Searcher,
+    /// Version of the graph that describes this one.
+    pub graph: u64,
 }
 
 /// Number of items by kind, by status, and by attribute of a kind.
@@ -97,6 +104,8 @@ pub struct Files {
     torn: bool,
     /// How long it took to look at them.
     took: Duration,
+    /// Turn of `Project::lock` before they were read.
+    turn: u64,
 }
 
 struct Pace {
@@ -109,11 +118,13 @@ struct Pace {
 }
 
 impl View {
-    fn new(project: Project) -> View {
+    fn new(project: Project, searcher: tantivy::Searcher, graph: u64) -> View {
         let mut view = View {
             project: Arc::new(project),
             counts: Counts::default(),
             members: Members::default(),
+            searcher,
+            graph,
         };
         let project = view.project.clone();
         for item in project.items.values() {
@@ -169,17 +180,21 @@ impl App {
     /// the stamps of the files before it read them: a change made since then
     /// is seen by the next look. Without stamps, the next look reads every file.
     pub(crate) fn new(index: Index, project: Project, files: Files) -> Result<App> {
+        let search = search::SearchState::from_project(&project)?;
+        let graph = trace::TraceState::from_project(&project);
+        let view = View::new(project, search.searcher(), graph.version());
         Ok(App {
-            root: project.root.clone(),
+            root: view.project.root.clone(),
             index: Mutex::new(index),
             write_lock: Mutex::new(()),
             hub: Hub::default(),
-            schema: Mutex::new(project.schema.clone()),
-            trace: RwLock::new(trace::TraceState::from_project(&project)),
+            schema: Mutex::new(view.project.schema.clone()),
+            trace: RwLock::new(graph),
             analysis: Mutex::new(None),
             linked: Mutex::default(),
-            search: RwLock::new(Arc::new(search::SearchState::from_project(&project)?)),
-            view: RwLock::new(Arc::new(View::new(project))),
+            search: RwLock::new(Arc::new(search)),
+            view: RwLock::new(Arc::new(view)),
+            turn: AtomicU64::new(files.turn),
             pace: Mutex::new(Pace {
                 last: Instant::now(),
                 took: files.took,
@@ -226,11 +241,21 @@ impl App {
         self.lookout.get().is_none() || self.pace().took < QUICK
     }
 
-    /// As if a look had taken a minute, and the next one were due.
+    /// As if a look had taken a minute, just now, with the next one due or not.
     #[cfg(test)]
-    pub(crate) fn pretend_large(&self) {
+    pub(crate) fn pretend_large(&self, due: bool) {
         let mut pace = self.pace();
-        (pace.took, pace.now) = (Duration::from_secs(60), true);
+        (pace.last, pace.took, pace.now) = (Instant::now(), Duration::from_secs(60), due);
+    }
+
+    /// The view that is served, whatever its age.
+    pub(crate) fn view(&self) -> Arc<View> {
+        self.view.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Keeps the shared states of one version, until it is dropped.
+    pub(crate) fn still(&self) -> impl Drop + '_ {
+        self.files.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn torn(&self) -> bool {
@@ -267,7 +292,7 @@ pub fn current(app: &App) -> Result<Arc<View>> {
             }
         }
     }
-    Ok(app.view.read().unwrap_or_else(|e| e.into_inner()).clone())
+    Ok(app.view())
 }
 
 /// The current project: see `current`.
@@ -276,12 +301,29 @@ pub fn cached_project(app: &App) -> Result<Arc<Project>> {
 }
 
 /// The project, for a request that writes. It refuses to start from files that
-/// cannot be read.
+/// cannot be read. The rules (configuration, metamodel) are those of now, even
+/// when the item files are looked at in the background.
 pub(crate) fn project_to_write(app: &App) -> Result<Arc<Project>> {
     let broken = app.pace().broken;
     if broken || app.quick() {
         look(app)?;
+    } else {
+        settle(app, &[])?;
     }
+    cached_project(app)
+}
+
+/// The project, for the holder of `Project::lock`: it knows the items that the
+/// other holders created, whose identifiers are taken.
+pub(crate) fn project_to_extend(app: &App, lock: &Lock) -> Result<Arc<Project>> {
+    let project = project_to_write(app)?;
+    let mine = app.turn.load(Ordering::Relaxed);
+    if app.quick() || lock.turn == mine + 1 {
+        app.turn.store(lock.turn, Ordering::Relaxed);
+        return Ok(project);
+    }
+    look(app)?;
+    app.turn.store(lock.turn, Ordering::Relaxed);
     cached_project(app)
 }
 
@@ -300,6 +342,17 @@ pub(crate) fn look(app: &App) -> Result<()> {
 fn look_alone(app: &App) -> Result<()> {
     let started = Instant::now();
     app.pace().now = false;
+    let moved = moved(app);
+    let took = started.elapsed();
+    let outcome = moved.and_then(|moved| settle(app, &moved));
+    let mut pace = app.pace();
+    (pace.last, pace.took) = (Instant::now(), took);
+    pace.broken = outcome.is_err();
+    outcome
+}
+
+/// The item files that differ from those the view was read from.
+fn moved(app: &App) -> Result<Vec<PathBuf>> {
     let seen = app.files.lock().unwrap_or_else(|e| e.into_inner()).seen.clone();
     let mut moved = Vec::new();
     let mut there = HashSet::with_capacity(seen.len());
@@ -309,18 +362,13 @@ fn look_alone(app: &App) -> Result<()> {
             moved.push(path);
         }
         there.insert(key);
-    });
+    })?;
     if seen.keys().any(|key| !there.contains(key)) {
-        let view = app.view.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let view = app.view();
         let files = view.project.items.values().filter_map(|i| i.file.clone());
         moved.extend(files.filter(|path| !there.contains(&hash(path))));
     }
-    let took = started.elapsed();
-    let outcome = settle(app, &moved);
-    let mut pace = app.pace();
-    (pace.last, pace.took) = (Instant::now(), took);
-    pace.broken = outcome.is_err();
-    outcome
+    Ok(moved)
 }
 
 /// Bring the shared states to what these item files hold now, and to the
@@ -332,7 +380,7 @@ pub(crate) fn settle(app: &App, paths: &[PathBuf]) -> Result<()> {
     let settings = settings_stamp(&app.root);
     let (mut written, mut gone, mut stamps) = (Vec::new(), Vec::new(), Vec::new());
     for path in paths {
-        let (key, stamp) = (hash(path), stamp(path));
+        let (key, stamp) = (hash(path), stamp(path)?);
         stamps.push((key, stamp));
         match stamp {
             // Followed already, by the request that wrote it.
@@ -345,7 +393,7 @@ pub(crate) fn settle(app: &App, paths: &[PathBuf]) -> Result<()> {
     if written.is_empty() && gone.is_empty() && !new_settings && !files.torn {
         return Ok(());
     }
-    let old = app.view.read().unwrap_or_else(|e| e.into_inner()).clone();
+    let old = app.view();
     let step = old.project.step(&written, &gone, new_settings)?;
     let view = follow(app, &old, step, &written, files.torn);
     files.torn = view.is_err();
@@ -389,18 +437,21 @@ fn follow(
     *app.schema.lock().unwrap_or_else(|e| e.into_inner()) = project.schema.clone();
     if torn {
         let search = search::SearchState::from_project(&project)?;
+        let searcher = search.searcher();
         *app.search.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(search);
         let graph = trace::TraceState::from_project(&project);
+        let version = graph.version();
         *app.trace.write().unwrap_or_else(|e| e.into_inner()) = graph;
         *app.analysis.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *app.linked.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
-        return Ok(View::new(project));
+        return Ok(View::new(project, searcher, version));
     }
     let changed: Vec<&WorkItem> = step
         .changed
         .iter()
         .filter_map(|id| project.items.get(id))
         .collect();
+    let mut view = old.clone();
     if !changed.is_empty() || !step.removed.is_empty() {
         let search = app.search.read().unwrap_or_else(|e| e.into_inner()).clone();
         search.update(&changed, &step.removed)?;
@@ -411,8 +462,8 @@ fn follow(
         for item in &changed {
             graph.refresh_item(item);
         }
+        (view.searcher, view.graph) = (search.searcher(), graph.version());
     }
-    let mut view = old.clone();
     for id in step.changed.iter().chain(&step.removed) {
         if let Some(item) = old.project.items.get(id) {
             view.count(item, false);
@@ -437,22 +488,39 @@ fn hash(value: impl Hash) -> u64 {
 }
 
 /// Size and time of a file, or `None` when there is none. Through a link: that
-/// is the file the project reads.
-fn stamp(path: &Path) -> Option<u64> {
-    let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
-    Some(hash((meta.len(), meta.modified().ok())))
+/// is the file the project reads. A file that cannot be reached is not one that
+/// is gone: this is an error.
+fn stamp(path: &Path) -> Result<Option<u64>> {
+    match std::fs::metadata(path) {
+        Ok(meta) => Ok(meta.is_file().then(|| hash((meta.len(), meta.modified().ok())))),
+        Err(e) if absent(&e) => Ok(None),
+        // As `Project::load`, which leaves out a link that leads nowhere.
+        Err(_) if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink()) => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
+    }
+}
+
+fn absent(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    matches!(e.kind(), NotFound | NotADirectory)
 }
 
 /// Every item file, with its stamp.
-fn walk_items(root: &Path, each: &mut dyn FnMut(PathBuf, u64)) {
-    let files = walkdir::WalkDir::new(root.join("items"))
-        .into_iter()
-        .filter_map(|e| e.ok());
-    for entry in files.filter(|e| e.path().extension().is_some_and(|x| x == "md")) {
-        if let Some(stamp) = stamp(entry.path()) {
-            each(entry.into_path(), stamp);
+fn walk_items(root: &Path, each: &mut dyn FnMut(PathBuf, u64)) -> Result<()> {
+    for entry in walkdir::WalkDir::new(root.join("items")) {
+        let entry = match entry {
+            Ok(entry) => entry,
+            // Removed since its folder was listed.
+            Err(e) if e.io_error().is_some_and(absent) => continue,
+            Err(e) => return Err(e.into()),
+        };
+        if entry.path().extension().is_some_and(|x| x == "md") {
+            if let Some(stamp) = stamp(entry.path())? {
+                each(entry.into_path(), stamp);
+            }
         }
     }
+    Ok(())
 }
 
 /// Stamp of what a project is read from, apart from its item files.
@@ -465,22 +533,26 @@ fn settings_stamp(root: &Path) -> u64 {
     files.push(Project::config_path(root));
     files.push(Schema::path(root));
     files.sort();
-    hash(files.iter().map(|path| (path, stamp(path))).collect::<Vec<_>>())
+    // Unlike an item file, one that cannot be reached is read, which gives the error.
+    let stamps = files.iter().map(|path| (path, stamp(path).ok().flatten()));
+    hash(stamps.collect::<Vec<_>>())
 }
 
 impl Files {
     /// To call before the project is read.
-    pub(crate) fn of(root: &Path) -> Files {
+    pub(crate) fn of(root: &Path) -> Result<Files> {
         let started = Instant::now();
+        let turn = Project::lock_turn(root);
         let mut seen = HashMap::new();
         walk_items(root, &mut |path, stamp| {
             seen.insert(hash(&path), stamp);
-        });
-        Files {
+        })?;
+        Ok(Files {
             seen,
             settings: settings_stamp(root),
             torn: false,
             took: started.elapsed(),
-        }
+            turn,
+        })
     }
 }

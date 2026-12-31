@@ -588,6 +588,7 @@ function settle(batch: Batch, revision: number | null, conflicts: PatchConflictD
     store.bodyRevs[id] = revision;
     ahead.set(id, ++saves);
   }
+  if (revision !== null) written++;
   prune();
 }
 
@@ -725,6 +726,8 @@ function forget(id: string): void {
  * of that save, until rows that were asked for later arrive. */
 const ahead = new Map<string, number>();
 let saves = 0;
+/** Edits that the server accepted: what was asked for before one may be older. */
+let written = 0;
 
 /** Statements in the cache that the cards and the grid read. One that is older
  * than the statement on screen is left out, unless its item did go back to that
@@ -778,6 +781,15 @@ function listsAll(): boolean {
 }
 
 let listRun = 0;
+/** The filters of the rows that are listed, and the last of these rows. */
+let listed = { of: "", last: "" };
+
+const listFilters = (): string => JSON.stringify([routing.projectId, store.kindFilter, store.statusFilter]);
+
+function setListed(of: string, items: ItemDto[], loaded: number, total: number): void {
+  store.listed = { total, loaded };
+  listed = { of, last: items[items.length - 1]?.id ?? "" };
+}
 
 /** Rows of the grid of all items from `from` on, `upTo` in all at least. */
 async function readList(from: number, upTo: number): Promise<{ items: ItemDto[]; total: number }> {
@@ -796,15 +808,29 @@ async function readList(from: number, upTo: number): Promise<{ items: ItemDto[];
  * them, and the rest of the project stays where it is. */
 export async function loadRows(next = false): Promise<void> {
   const run = ++listRun;
-  const before = saves;
-  const project = routing.projectId;
-  const from = next ? store.listed.loaded : 0;
-  const { items, total } = await readList(from, from + 1);
+  const before = written;
+  const of = listFilters();
+  // The rows of other filters have no next ones here.
+  const loaded = next && listed.of === of ? store.listed.loaded : 0;
   // After a save, the reload that follows it reads these rows again.
-  if (run !== listRun || before !== saves || project !== routing.projectId) return;
-  store.listed = { total, loaded: from + items.length };
-  placeRows(items, (row) => next || inUse(row));
-  applyPending(new Map(cacheBodies(items).map((i) => [i.id, i])));
+  const current = (): boolean => run === listRun && before === written && of === listFilters();
+  try {
+    // The last row is read again: elsewhere it may have moved, with those that
+    // follow it.
+    let from = Math.max(0, loaded - 1);
+    let { items, total } = await readList(from, loaded + 1);
+    if (from && current() && (total !== store.listed.total || items[0]?.id !== listed.last)) {
+      from = 0;
+      ({ items, total } = await readList(0, loaded + 1));
+    }
+    if (!current()) return;
+    const goesOn = from > 0;
+    setListed(of, items, from + items.length, total);
+    placeRows(items, (row) => goesOn || inUse(row));
+    applyPending(new Map(cacheBodies(items).map((i) => [i.id, i])));
+  } catch (err) {
+    if (current()) throw err;
+  }
 }
 
 /** An item that may not be loaded yet: a link or a search leads anywhere. */
@@ -813,10 +839,16 @@ async function loadItem(id: string): Promise<ItemDto | null> {
   const row = loaded();
   if (row) return row;
   const project = routing.projectId;
-  const item = await api.item(id).catch((err: unknown) => {
-    store.status = `Cannot open ${id}: ${messageOf(err)}`;
-    return null;
-  });
+  let item: ItemFullDto | null;
+  let before: number;
+  do {
+    before = written;
+    item = await api.item(id).catch((err: unknown) => {
+      store.status = `Cannot open ${id}: ${messageOf(err)}`;
+      return null;
+    });
+    // What was read may be from before a save that ended meanwhile.
+  } while (item && before !== written && project === routing.projectId);
   if (!item || project !== routing.projectId) return null;
   if (!loaded()) {
     placeRows([item], () => true);
@@ -999,23 +1031,33 @@ export function docHolds(docId: string, item: ItemDto): boolean {
 }
 
 let selectRun = 0;
+/** What is open and selected: an item that was asked for gives way to what was
+ * chosen since then, in any panel. */
+const place = (): string => JSON.stringify([routing.projectId, store.docId, store.selectedId]);
 
 /** Selects an item, wherever it is in the project. */
 export async function selectItem(id: string): Promise<void> {
   const run = ++selectRun;
-  if ((await loadItem(id)) && run === selectRun) store.selectedId = id;
+  const from = place();
+  if ((await loadItem(id)) && run === selectRun && from === place()) store.selectedId = id;
 }
 
 /** Shows an item in the document that holds it. */
 export async function openItem(id: string): Promise<void> {
   const run = ++selectRun;
+  let from = place();
+  const current = (): boolean => run === selectRun && from === place();
   const item = await loadItem(id);
-  if (!item || run !== selectRun) return;
+  if (!item || !current()) return;
   if (!docHolds(store.docId, item)) {
     const doc = store.boot?.docs.find((d) => !d.synthetic && docHolds(d.id, item));
-    if (doc) await openDoc(doc.id);
+    if (doc) {
+      const opening = openDoc(doc.id);
+      from = place();
+      await opening;
+    }
     // Obsolete, or of no document: the document did not bring it.
-    if (run !== selectRun || !(await loadItem(id)) || run !== selectRun) return;
+    if (!current() || !(await loadItem(id)) || !current()) return;
   }
   store.selectedId = id;
   store.reveal = { id };
@@ -1047,6 +1089,10 @@ export function exitCompare(): void {
 // document and the project on screen.
 let mainRun = 0;
 let splitRun = 0;
+/** Reloads of each panel that were shown: they share their rows, and the other
+ * panel reads again what it had read before. */
+let mainShown = 0;
+let splitShown = 0;
 
 /** Loading / reloading of the main document (after Ctrl+S, nav), with the
  * rows of the grid, so the base revisions stay correct from one save to the
@@ -1065,25 +1111,39 @@ export async function refreshDoc(): Promise<void> {
   const before = saves;
   const current = (): boolean => run === mainRun && docId === store.docId && project === routing.projectId;
   const listing = ++listRun;
+  const filters = listFilters();
+  const splitBefore = splitShown;
   const [doc, own, list] = await Promise.all([
     api.docView(docId),
     api.docItems(docId),
     listsAll() ? readList(0, store.listed.loaded) : null,
   ]);
   if (!current()) return;
+  const read = new Set([...(list?.items ?? []), ...own].map((i) => i.id));
+  const missing = [...kept()].filter((id) => !read.has(id));
+  // One that is gone is no longer shown; without an answer, its row stays.
+  const gone = new Set<string>();
+  const found = await Promise.all(
+    missing.map((id) =>
+      api.item(id).catch((err: unknown) => {
+        if (err instanceof HttpError && err.status === 404) gone.add(id);
+        return null;
+      }),
+    ),
+  );
+  if (!current()) return;
+  if (splitBefore !== splitShown) return refreshDoc();
+  mainShown++;
+  const extra = found.filter((i): i is ItemFullDto => i !== null);
+  // A list read meanwhile, for other filters, stays instead.
   const others = listing === listRun ? list : null;
   const rows = [...(others?.items ?? []), ...own];
-  const read = new Set(rows.map((i) => i.id));
-  const missing = [...kept()].filter((id) => !read.has(id));
-  // One that is gone is no longer shown.
-  const found = await Promise.all(missing.map((id) => api.item(id).catch(() => null)));
-  if (!current()) return;
-  const extra = found.filter((i): i is ItemFullDto => i !== null);
   for (const [id, save] of ahead) if (save <= before) ahead.delete(id);
   store.doc = doc;
-  if (others) store.listed = { total: others.total, loaded: others.items.length };
-  const besides = (row: ItemDto): boolean => store.split.open && docHolds(store.split.docId, row);
-  // A list read meanwhile, for other filters, stays too.
+  if (others) setListed(filters, others.items, others.items.length, others.total);
+  const chosen = kept();
+  const besides = (row: ItemDto): boolean =>
+    (chosen.has(row.id) && !gone.has(row.id)) || (store.split.open && docHolds(store.split.docId, row));
   placeRows([...extra, ...rows], (row) => besides(row) || (!others && listsAll() && !docHolds(docId, row)));
   const cards = doc.sections.flatMap((s) => s.items);
   applyPending(new Map([...own.map((i) => ({ ...i })), ...cacheBodies([...extra, ...(others?.items ?? []), ...cards])].map((i) => [i.id, i])));
@@ -1095,8 +1155,11 @@ export async function refreshSplit(): Promise<void> {
   if (!docId) return;
   const run = ++splitRun;
   const project = routing.projectId;
+  const mainBefore = mainShown;
   const [doc, own] = await Promise.all([api.docView(docId), api.docItems(docId)]);
   if (run !== splitRun || docId !== store.split.docId || project !== routing.projectId) return;
+  if (mainBefore !== mainShown) return refreshSplit();
+  splitShown++;
   store.split.doc = doc;
   placeRows(own, (row) => !docHolds(docId, row));
   const cards = cacheBodies(doc.sections.flatMap((s) => s.items));

@@ -132,6 +132,16 @@ watch([newTo, editTo], async (now, former) => {
   if (run === targetsRun && project === store.projectId) targets.value = rows;
 });
 
+// What is typed and proposed belongs to the project.
+watch(
+  () => store.projectId,
+  () => {
+    newTo.value = "";
+    targets.value = [];
+    targetsRun++;
+  },
+);
+
 // An open link edit belongs to the item it was opened on.
 watch(
   () => [store.projectId, store.selectedId, frozen.value],

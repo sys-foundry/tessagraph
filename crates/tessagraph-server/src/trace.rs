@@ -49,6 +49,10 @@ impl TraceState {
         st
     }
 
+    pub(crate) fn version(&self) -> u64 {
+        self.version
+    }
+
     fn node(&mut self, id: &str) -> NodeIndex {
         if let Some(&n) = self.nodes.get(id) {
             return n;
@@ -253,11 +257,23 @@ pub fn linked(app: &App, raw_query: &str) -> Result<String> {
     let limit = of("limit").parse().unwrap_or(200).min(2000);
     let offset = of("offset").parse().unwrap_or(0);
     let kinds: Vec<&str> = others.split(',').filter(|k| !k.is_empty()).collect();
-    let project = crate::cached_project(app)?;
+    crate::cached_project(app)?;
 
-    // Held while it is computed: those who ask meanwhile wait for one result.
-    let mut last = app.linked.lock().unwrap_or_else(|e| e.into_inner());
-    let st = app.trace.read().unwrap_or_else(|e| e.into_inner());
+    // The project and the graph of one version: during an update, wait for its
+    // end and hold the next one. `linked` is held while a table is computed:
+    // those who ask meanwhile wait for one result.
+    let mut still = None;
+    let (view, mut last, st) = loop {
+        let last = app.linked.lock().unwrap_or_else(|e| e.into_inner());
+        let view = app.view();
+        let st = app.trace.read().unwrap_or_else(|e| e.into_inner());
+        if st.version == view.graph || still.is_some() {
+            break (view, last, st);
+        }
+        drop((st, last));
+        still = Some(app.still());
+    };
+    let project = &view.project;
     let asked = format!("{kind}\n{others}");
     let table = match last.0.get(&asked) {
         Some((version, table)) if *version == st.version => table.clone(),

@@ -97,6 +97,7 @@ tessagraph bench --items 100000 --dir /tmp/tessagraph-bench --reuse
 tessagraph init --root /tmp/many "Many people"
 (cd /tmp/many && python3 "$OLDPWD/scripts/gen-users-corpus.py" 1000000)
 tessagraph serve --root /tmp/many --port 7801 &
+curl -sf -o /dev/null --retry 120 --retry-delay 1 --retry-connrefused http://127.0.0.1:7801/api/projects
 node scripts/load-users.mjs 7801 1000000 100 60
 ```
 

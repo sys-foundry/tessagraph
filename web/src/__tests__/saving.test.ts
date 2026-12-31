@@ -18,6 +18,7 @@ import {
   pushLinks,
   pushSectionRename,
   refreshDoc,
+  refreshSplit,
   removeLink,
   saveDoctree,
   saveNow,
@@ -663,6 +664,144 @@ describe("a project too large to be loaded", () => {
     release();
     await slow;
     expect([store.docId, store.selectedId]).toEqual(["SRS", "A2"]);
+  });
+
+  /** Holds the first answer to a URL that ends so: what the server knew when it
+   * was asked, or `late`. */
+  const hold = (end: string, late?: () => Response): (() => void) => {
+    let release = (): void => undefined;
+    let held = false;
+    db.gate = (method, url) => {
+      if (held || method !== "GET" || !url.endsWith(end)) return Promise.resolve(undefined);
+      held = true;
+      const known = late?.() ?? answer(url);
+      return new Promise((ok) => (release = () => ok(known)));
+    };
+    return () => release();
+  };
+  const settled = (): Promise<void> => new Promise((ok) => setTimeout(ok));
+
+  it("no row is skipped when one leaves between two pages", async () => {
+    for (const id of ["A3", "A4", "A5"]) db.items.set(id, item(id, "SRS"));
+    db.items.delete("T1");
+    db.page = 2;
+    await openDoc("STP");
+    await showAll();
+    expect(ids()).toEqual(["A1", "A2"]);
+    db.items.delete("A1");
+    while (store.listed.loaded < store.listed.total) await loadRows(true);
+    expect(ids()).toEqual(["A2", "A3", "A4", "A5"]);
+  });
+
+  it("more rows are those of the filters on screen", async () => {
+    for (const id of ["T2", "T3"]) db.items.set(id, item(id, "STP", { status: "old" }));
+    db.page = 1;
+    await showAll();
+    const release = hold("status=old");
+    store.statusFilter = "old";
+    const first = loadRows();
+    await loadRows(true);
+    release();
+    await first;
+    expect(ids()).toEqual(["T2"]);
+    expect(store.listed).toEqual({ total: 2, loaded: 1 });
+  });
+
+  it("the failure of a former list is not reported", async () => {
+    const release = hold("status=old", () => json({ error: "busy" }, 500));
+    store.statusFilter = "old";
+    const slow = showAll();
+    store.statusFilter = "";
+    await loadRows();
+    release();
+    await expect(slow).resolves.toBeUndefined();
+  });
+
+  it("a list and a selection made while the selected item is read again stay", async () => {
+    db.items.set("T2", item("T2", "STP", { status: "old" }));
+    await selectItem("T1");
+    store.view = "grid";
+    store.gridScope = "all";
+    store.statusFilter = "draft";
+    // Not in the list any more: read apart.
+    db.items.set("T1", item("T1", "STP", { status: "old" }));
+    const release = hold("/item/T1");
+    const slow = refreshDoc();
+    await settled();
+    store.statusFilter = "old";
+    await loadRows();
+    await selectItem("T2");
+    release();
+    await slow;
+    expect(store.listed.total).toBe(2);
+    expect(ids()).toEqual(["T1", "T2"]);
+    expect(store.selectedId).toBe("T2");
+    store.gridScope = "doc";
+    await refreshDoc();
+    expect(loaded()).toEqual(["A1", "A2", "T2"]);
+  });
+
+  it("the selected item stays when the server does not answer, and leaves when it is gone", async () => {
+    await selectItem("T1");
+    const release = hold("/item/T1", () => json({ error: "busy" }, 500));
+    const slow = refreshDoc();
+    await settled();
+    release();
+    await slow;
+    expect(loaded()).toEqual(["A1", "A2", "T1"]);
+    db.items.delete("T1");
+    await refreshDoc();
+    expect(loaded()).toEqual(["A1", "A2"]);
+  });
+
+  it("an item that comes late does not undo what was chosen since", async () => {
+    let release = hold("/item/T1");
+    let slow = openItem("T1");
+    store.selectedId = "A2";
+    release();
+    await slow;
+    expect([store.docId, store.selectedId]).toEqual(["SRS", "A2"]);
+    await openDoc("SRS");
+    db.items.set("T2", item("T2", "STP"));
+    release = hold("/item/T2");
+    slow = selectItem("T2");
+    store.selectedId = "A1";
+    release();
+    await slow;
+    expect(store.selectedId).toBe("A1");
+  });
+
+  it("an item read before a save is read again", async () => {
+    await selectItem("T1");
+    editField("T1", "title", "edited");
+    await openDoc("SRS");
+    expect(loaded()).toEqual(["A1", "A2"]);
+    const release = hold("/item/T1");
+    const slow = selectItem("T1");
+    expect(await saveNow()).toBe(true);
+    release();
+    await slow;
+    expect(store.items.find((i) => i.id === "T1")).toMatchObject({ title: "edited", revision: 2 });
+  });
+
+  it("the second panel does not bring back what the first one replaced, nor the reverse", async () => {
+    store.split.open = true;
+    store.split.docId = "SRS";
+    for (const [late, early] of [[refreshSplit, refreshDoc], [refreshDoc, refreshSplit]] as const) {
+      const release = hold("/items?limit=2000&doc=SRS");
+      const slow = late();
+      const a1 = db.items.get("A1")!;
+      db.items.set("A1", { ...a1, title: `${a1.title}+`, revision: a1.revision + 1 });
+      await early();
+      release();
+      await slow;
+      const now = { title: `${a1.title}+`, revision: a1.revision + 1 };
+      expect(store.items.find((i) => i.id === "A1")).toMatchObject(now);
+      for (const doc of [store.doc, store.split.doc]) {
+        expect(doc?.sections[0]?.items.find((i) => i.id === "A1")).toMatchObject(now);
+      }
+    }
+    store.split.open = false;
   });
 
   it("edits of an item that is no longer loaded are saved, or kept with what the server holds", async () => {

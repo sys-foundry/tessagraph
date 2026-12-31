@@ -153,6 +153,14 @@ describe("side panel", () => {
     await flushPromises();
     expect(panel.findAll("datalist option")).toHaveLength(0);
     expect(asked.filter((u) => u.includes("suggest"))).toEqual(["/api/suggest?q=B"]);
+    // Those of another project are not proposed.
+    await panel.find(".linknewto").setValue("B1");
+    await flushPromises();
+    expect(panel.findAll("datalist option")).toHaveLength(1);
+    store.projectId = "other";
+    await flushPromises();
+    expect(panel.findAll("datalist option")).toHaveLength(0);
+    expect((panel.find(".linknewto").element as HTMLInputElement).value).toBe("");
   });
 });
 
@@ -196,6 +204,15 @@ describe("document", () => {
     await nextTick();
     expect(view.findAll(".card").map((c) => c.attributes("data-item"))).toEqual(["A2"]);
     expect(view.findAll(".farcard")).toHaveLength(1);
+    // A comparison shows its text in both.
+    const segments = [{ op: "delete", text: "old " }, { op: "insert", text: "new " }, { op: "equal", text: "text" }];
+    store.compare = {
+      docId: docId(0), from: "BL-1", to: "worktree", baselineView: true,
+      data: { added: [], removed: [], changed: [{ id: "A1", fields: [], segments }], counts: {} },
+    } as unknown as typeof store.compare;
+    await nextTick();
+    expect(view.find(".farcard").text()).toBe("uid-A1 title A1old text");
+    store.compare = null;
   });
 
   it("shows every card without an observer", async () => {
