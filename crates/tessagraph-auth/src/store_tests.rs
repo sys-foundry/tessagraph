@@ -106,6 +106,47 @@ fn every_failed_sign_in_gives_the_same_answer() {
             "{login}"
         );
     }
+    // Nor does the wait tell which ones exist.
+    for login in ["anna", "nobody", "invited", "blocked"] {
+        for _ in 1..FREE_FAILURES {
+            assert!(refusal(a.sign_in(login, "guess")).starts_with("wrong"), "{login}");
+        }
+        assert!(
+            refusal(a.sign_in(login, "guess")).starts_with("too many"),
+            "{login}"
+        );
+    }
+}
+
+#[test]
+fn cheap_refusals_are_recorded_up_to_a_limit() {
+    let a = accounts();
+    let count = || a.verify_journal().unwrap().entries;
+    for _ in 0..FREE_FAILURES {
+        a.sign_in("anna", "guess").unwrap_err();
+    }
+    let before = count();
+    for _ in 0..REFUSALS_A_MINUTE * 2 {
+        a.sign_in("anna", "guess").unwrap_err();
+    }
+    // The minute may turn during the test.
+    let written = count() - before;
+    assert!(written >= i64::from(REFUSALS_A_MINUTE), "{written}");
+    let before = count();
+    wait(&a, MINUTE);
+    a.sign_in("nobody", "guess").unwrap_err();
+    assert_eq!(count(), before + 1);
+}
+
+#[test]
+fn a_password_changed_meanwhile_opens_nothing() {
+    let a = accounts();
+    let (who, _) = sign_in(&a, "anna");
+    let checked = a.check_password("anna", PASSWORD).unwrap();
+    a.change_password(&who, PASSWORD, "a brand new password").unwrap();
+    let conn = a.conn();
+    let (id, _) = known_user(&conn, "anna").unwrap();
+    assert_eq!(refusal(still_current(&conn, id, &checked)), WRONG.0);
 }
 
 #[test]
@@ -255,6 +296,40 @@ fn a_token_is_bound_to_a_project_a_role_and_its_owner() {
 }
 
 #[test]
+fn a_token_loses_the_groups_of_an_owner_who_stays_away() {
+    let a = accounts();
+    a.set_role(
+        "root",
+        SubjectKind::Group,
+        "quality",
+        "brakes",
+        Some(Role::Reviewer),
+    )
+    .unwrap();
+    let enter = || {
+        let groups = ["quality".to_string()];
+        a.sign_in_external("https://id.example", "s-1", "zoe", "", &groups)
+            .unwrap()
+    };
+    let who = a.session(&enter().secret).unwrap().unwrap();
+    let value = a.create_token(&who, "ci", "brakes", Role::Reader, 366).unwrap();
+    let role = || a.role_in(&a.token(&value).unwrap().unwrap(), "brakes").unwrap();
+    assert_eq!(role(), Some(Role::Reader));
+    wait(&a, TOKEN_GROUPS_LIFE);
+    assert_eq!(role(), None);
+    enter();
+    assert_eq!(role(), Some(Role::Reader));
+    // Out of the group: a session opened before does not bring it back.
+    a.sign_in_external("https://id.example", "s-1", "zoe", "", &[])
+        .unwrap();
+    let late = a.create_token(&who, "late", "brakes", Role::Reader, 366).unwrap();
+    for token in [&value, &late] {
+        let script = a.token(token).unwrap().unwrap();
+        assert_eq!(a.role_in(&script, "brakes").unwrap(), None);
+    }
+}
+
+#[test]
 fn a_token_expires() {
     let a = accounts();
     a.set_role("root", SubjectKind::User, "anna", "brakes", Some(Role::Author))
@@ -327,6 +402,11 @@ fn the_file_is_private_and_two_processes_share_it() {
         std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o600
     );
+    // A copy that others can read is closed again.
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    drop(Accounts::open(&path).unwrap());
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
     std::thread::scope(|s| {
         for (store, name) in [(&a, "a"), (&b, "b")] {
             s.spawn(move || {

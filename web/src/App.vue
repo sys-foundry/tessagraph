@@ -40,6 +40,7 @@ function onKeydown(e: KeyboardEvent): void {
     toggleSplit();
   }
 }
+const reload = (): void => location.reload();
 /** The browser asks before it closes a page with changes to save. */
 function onLeave(e: BeforeUnloadEvent): void {
   if (pendingCount.value > 0) e.preventDefault();
@@ -59,9 +60,13 @@ watchEffect(() => {
 </script>
 
 <template>
+  <main v-if="session.unreachable" class="unreachable m-auto max-w-md p-6 text-center">
+    <h1 class="text-lg font-semibold">The server does not answer</h1>
+    <button type="button" class="mt-4 h-9 rounded border border-line bg-surface px-4 text-sm" @click="reload">Try again</button>
+  </main>
   <SignIn v-if="signInNeeded()" @ready="boot()" />
-  <div v-if="waiting" />
-  <AdminConsole v-else-if="store.adminOpen" />
+  <div v-if="waiting || session.unreachable" />
+  <AdminConsole v-else-if="store.adminOpen" :inert="signInNeeded()" />
   <div v-else-if="noProject" class="noproject flex h-full flex-col">
     <header class="flex h-11 items-center justify-between border-b border-line bg-surface px-3">
       <span class="text-sm font-semibold tracking-tight">Tessagraph</span><AccountMenu />
@@ -75,14 +80,15 @@ watchEffect(() => {
         <p v-if="session.user?.server_admin" class="mt-2 text-sm text-ink-soft">
           You administer this server. That gives no access to the projects: give yourself a role in one first.
         </p>
-        <button class="mt-4 h-9 rounded border border-line bg-surface px-4 text-sm" @click="boot()">Check again</button>
-        <button v-if="session.user?.server_admin" class="openadmin ml-2 mt-4 h-9 rounded bg-accent px-4 text-sm text-white" @click="openAdmin('roles')">Give a role</button>
       </template>
       <p v-else class="text-sm text-ink-soft">{{ store.status || "Loading…" }}</p>
+      <button v-if="store.status" type="button" class="mt-4 h-9 rounded border border-line bg-surface px-4 text-sm" @click="boot()">Check again</button>
+      <button type="button" v-if="store.status === 'No project' && session.user?.server_admin" class="openadmin ml-2 mt-4 h-9 rounded bg-accent px-4 text-sm text-white" @click="openAdmin('roles')">Give a role</button>
     </main>
     <ProjectPanels />
   </div>
-  <div v-else class="relative flex h-full flex-col">
+  <!-- Under the sign-in form, the keyboard must not reach the document. -->
+  <div v-else class="workspace relative flex h-full flex-col" :inert="signInNeeded()">
     <Topbar />
     <div class="flex min-h-0 flex-1">
       <SidebarLeft v-if="store.leftOpen" />

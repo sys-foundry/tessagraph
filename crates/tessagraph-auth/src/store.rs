@@ -16,8 +16,12 @@ const MINUTE: i64 = 60 * SECOND;
 const HOUR: i64 = 60 * MINUTE;
 
 /// A working day. Groups are read at sign-in, so this is also the longest time a
-/// group removed at the identity provider keeps its effect.
+/// group removed at the identity provider keeps its effect in a session.
 const SESSION_LIFE: i64 = 8 * HOUR;
+/// How long a token keeps the rights of the groups of its owner, after the owner
+/// last signed in through the identity provider: someone who left the group, or
+/// the organisation, does not keep them through a script.
+const TOKEN_GROUPS_LIFE: i64 = 7 * 24 * HOUR;
 const INVITE_LIFE: i64 = 72 * HOUR;
 /// Longest life of an API token.
 const MAX_TOKEN_DAYS: u32 = 366;
@@ -27,6 +31,13 @@ const MAX_WAIT: i64 = 15 * MINUTE;
 /// Password checks at the same time: they are slow on purpose, and must not
 /// take every processor.
 const PARALLEL_CHECKS: usize = 2;
+
+/// Logins whose failures are remembered: strangers can invent as many as they
+/// like, but each one costs them a password check.
+const MAX_FAILURES: usize = 100_000;
+/// Refusals that cost nothing to provoke, written in the journal each minute.
+/// Without a limit, a stranger could fill the disk.
+const REFUSALS_A_MINUTE: u32 = 60;
 
 const TOKEN_PREFIX: &str = "tgp_";
 
@@ -41,6 +52,8 @@ CREATE TABLE IF NOT EXISTS users(
   active       INTEGER NOT NULL DEFAULT 1,
   server_admin INTEGER NOT NULL DEFAULT 0,
   created_at   INTEGER NOT NULL,
+  groups       TEXT NOT NULL DEFAULT '[]',
+  groups_at    INTEGER NOT NULL DEFAULT 0,
   UNIQUE(issuer, subject)
 );
 CREATE TABLE IF NOT EXISTS invites(
@@ -62,8 +75,7 @@ CREATE TABLE IF NOT EXISTS tokens(
   name       TEXT NOT NULL,
   project    TEXT NOT NULL,
   role       TEXT NOT NULL,
-  expires_at INTEGER NOT NULL,
-  groups     TEXT NOT NULL
+  expires_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS grants(
   kind    TEXT NOT NULL,
@@ -145,6 +157,8 @@ struct Failures {
 pub struct Accounts {
     conn: Mutex<Connection>,
     failures: Mutex<HashMap<String, Failures>>,
+    /// The current minute, and the cheap refusals written during it.
+    refusals: Mutex<(i64, u32)>,
     checks: (Mutex<usize>, Condvar),
     #[cfg(test)]
     skew: std::sync::atomic::AtomicI64,
@@ -230,6 +244,18 @@ fn open_session(conn: &Connection, id: i64, user: User, groups: &[String], now: 
     })
 }
 
+const WRONG: Refused = Refused("wrong login or password");
+
+/// The password may have changed while the former one was being checked.
+fn still_current(conn: &Connection, id: i64, checked: &str) -> Result<()> {
+    let stored: Option<String> =
+        conn.query_row("SELECT password FROM users WHERE id = ?1", [id], |r| r.get(0))?;
+    if stored.as_deref() != Some(checked) {
+        return Err(WRONG.into());
+    }
+    Ok(())
+}
+
 fn new_invitation(conn: &Connection, id: i64, login: &str, now: i64) -> Result<Invitation> {
     let value = secret::random()?;
     conn.execute(
@@ -259,7 +285,7 @@ fn keep_an_admin(conn: &Connection) -> Result<()> {
 impl Accounts {
     /// Open the accounts file, and create it when it does not exist.
     pub fn open(path: &Path) -> Result<Accounts> {
-        create_private(path).with_context(|| format!("cannot create {}", path.display()))?;
+        create_private(path).with_context(|| format!("cannot keep {} private", path.display()))?;
         let conn = Connection::open(path).with_context(|| format!("cannot open {}", path.display()))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         Accounts::with(conn).with_context(|| format!("cannot use {} as accounts file", path.display()))
@@ -278,6 +304,7 @@ impl Accounts {
         Ok(Accounts {
             conn: Mutex::new(conn),
             failures: Mutex::default(),
+            refusals: Mutex::default(),
             checks: (Mutex::new(0), Condvar::new()),
             #[cfg(test)]
             skew: Default::default(),
@@ -393,10 +420,11 @@ impl Accounts {
     /// Change one's own password. Every other session of the account ends.
     pub fn change_password(&self, who: &Identity, current: &str, new_password: &str) -> Result<Session> {
         password::check(new_password)?;
-        self.check_password(who.login(), current)?;
+        let checked = self.check_password(who.login(), current)?;
         let hash = self.slow(|| password::hash(new_password))?;
         self.change(who.login(), "account.password", "", who.login(), |tx, now| {
             let (id, user) = known_user(tx, who.login())?;
+            still_current(tx, id, &checked)?;
             tx.execute("DELETE FROM sessions WHERE user_id = ?1", [id])?;
             tx.execute("UPDATE users SET password = ?2 WHERE id = ?1", params![id, hash])?;
             open_session(tx, id, user, &[], now)
@@ -457,17 +485,18 @@ impl Accounts {
     /// Sign in with a local password.
     pub fn sign_in(&self, login: &str, given: &str) -> Result<Session> {
         let login = login.trim().to_ascii_lowercase();
-        self.check_password(&login, given)?;
+        let checked = self.check_password(&login, given)?;
         self.change(&login, "sign-in", "", "", |tx, now| {
             let (id, user) = known_user(tx, &login)?;
+            still_current(tx, id, &checked)?;
             open_session(tx, id, user, &[], now)
         })
     }
 
     /// The answer is the same for an unknown login, a blocked account and a wrong
-    /// password, and takes the same time.
-    fn check_password(&self, login: &str, given: &str) -> Result<()> {
-        const WRONG: Refused = Refused("wrong login or password");
+    /// password, and takes the same time. An unknown login has to wait after
+    /// failures like the others. Returns the stored hash that was checked.
+    fn check_password(&self, login: &str, given: &str) -> Result<String> {
         let stored: Option<String> = self
             .conn()
             .query_row(
@@ -477,49 +506,54 @@ impl Accounts {
             )
             .optional()?
             .flatten();
-        let Some(stored) = stored else {
-            self.slow(|| password::waste(given));
-            // Not the login itself: people type their password there by mistake.
-            self.record(&Event {
-                actor: "?",
-                action: "sign-in",
-                outcome: "refused",
-                ..Default::default()
-            })?;
-            return Err(WRONG.into());
-        };
-        let now = self.now();
-        // Counted before the check: requests sent together do not each get one.
-        {
-            let mut failures = self.failures.lock().unwrap_or_else(|e| e.into_inner());
-            let entry = failures.entry(login.to_string()).or_default();
-            if entry.wait_until > now {
-                return Err(Refused("too many attempts: wait a few minutes, then try again").into());
-            }
-            entry.count = entry.count.saturating_add(1);
-            if let Some(extra) = entry.count.checked_sub(FREE_FAILURES) {
-                let wait = (30 * SECOND).saturating_mul(1i64 << extra.min(10));
-                entry.wait_until = now.saturating_add(wait.min(MAX_WAIT));
-            }
-        }
-        if self.slow(|| password::verify(given, &stored))? {
-            self.forget_failures(login);
-            return Ok(());
-        }
-        self.record(&Event {
-            actor: login,
+        let refused = Event {
+            // Not an unknown login: people type their password there by mistake.
+            actor: if stored.is_some() { login } else { "?" },
             action: "sign-in",
             outcome: "refused",
             ..Default::default()
-        })?;
+        };
+        // Counted before the check: requests sent together do not each get one.
+        if !self.count_attempt(login) {
+            self.record_cheap_refusal(&refused)?;
+            return Err(Refused("too many attempts: wait a few minutes, then try again").into());
+        }
+        if let Some(stored) = stored {
+            if self.slow(|| password::verify(given, &stored))? {
+                self.forget_failures(login);
+                return Ok(stored);
+            }
+        } else {
+            self.slow(|| password::waste(given));
+        }
+        self.record(&refused)?;
         Err(WRONG.into())
+    }
+
+    /// `false` when this login has to wait.
+    fn count_attempt(&self, login: &str) -> bool {
+        let now = self.now();
+        let mut failures = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+        if failures.len() >= MAX_FAILURES {
+            failures.retain(|_, f| f.wait_until > now);
+        }
+        let entry = failures.entry(secret::digest(login)).or_default();
+        if entry.wait_until > now {
+            return false;
+        }
+        entry.count = entry.count.saturating_add(1);
+        if let Some(extra) = entry.count.checked_sub(FREE_FAILURES) {
+            let wait = (30 * SECOND).saturating_mul(1i64 << extra.min(10));
+            entry.wait_until = now.saturating_add(wait.min(MAX_WAIT));
+        }
+        true
     }
 
     fn forget_failures(&self, login: &str) {
         self.failures
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .remove(login);
+            .remove(&secret::digest(login));
     }
 
     fn slow<T>(&self, work: impl FnOnce() -> T) -> T {
@@ -586,11 +620,10 @@ impl Accounts {
                 return Err(Refused("this account is blocked: ask the server administrator").into());
             }
             user.name = clean_name(name, &login);
-            tx.execute("UPDATE users SET name = ?2 WHERE id = ?1", params![id, user.name])?;
-            // A token acts with the groups of its owner, as last seen.
+            // The tokens of a person act with these groups, as last seen.
             tx.execute(
-                "UPDATE tokens SET groups = ?2 WHERE user_id = ?1",
-                params![id, serde_json::to_string(groups)?],
+                "UPDATE users SET name = ?2, groups = ?3, groups_at = ?4 WHERE id = ?1",
+                params![id, user.name, serde_json::to_string(groups)?, now],
             )?;
             open_session(tx, id, user, groups, now)
         })
@@ -663,16 +696,15 @@ impl Accounts {
             let (id, _) = known_user(tx, who.login())?;
             let life = i64::from(days).saturating_mul(24 * HOUR);
             tx.execute(
-                "INSERT INTO tokens(hash, user_id, name, project, role, expires_at, groups)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO tokens(hash, user_id, name, project, role, expires_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
                     secret::digest(&value),
                     id,
                     name,
                     project,
                     role.as_str(),
-                    now.saturating_add(life),
-                    serde_json::to_string(&who.groups)?
+                    now.saturating_add(life)
                 ],
             )?;
             Ok(())
@@ -723,7 +755,7 @@ impl Accounts {
             .conn()
             .query_row(
                 &format!(
-                    "SELECT {USER_COLUMNS}, t.groups, t.project, t.role FROM tokens t
+                    "SELECT {USER_COLUMNS}, u.groups, t.project, t.role, u.groups_at FROM tokens t
                      JOIN users u ON u.id = t.user_id
                      WHERE t.hash = ?1 AND t.expires_at > ?2 AND u.active = 1"
                 ),
@@ -734,16 +766,21 @@ impl Accounts {
                         r.get::<_, String>(7)?,
                         r.get::<_, String>(8)?,
                         r.get::<_, String>(9)?,
+                        r.get::<_, i64>(10)?,
                     ))
                 },
             )
             .optional()?;
-        let Some((user, groups, project, role)) = found else {
+        let Some((user, groups, project, role, groups_at)) = found else {
             return Ok(None);
         };
         Ok(Some(Identity {
             user,
-            groups: serde_json::from_str(&groups)?,
+            groups: if self.now() < groups_at.saturating_add(TOKEN_GROUPS_LIFE) {
+                serde_json::from_str(&groups)?
+            } else {
+                Vec::new()
+            },
             limit: Some((project, role.parse()?)),
         }))
     }
@@ -865,6 +902,23 @@ impl Accounts {
         journal::append(&mut self.conn(), now, event)
     }
 
+    /// Record a refusal that a stranger can provoke at no cost. Past the limit of
+    /// the minute, it is not written.
+    pub fn record_cheap_refusal(&self, event: &Event) -> Result<()> {
+        let minute = self.now().div_euclid(MINUTE);
+        {
+            let mut refusals = self.refusals.lock().unwrap_or_else(|e| e.into_inner());
+            if refusals.0 != minute {
+                *refusals = (minute, 0);
+            }
+            if refusals.1 >= REFUSALS_A_MINUTE {
+                return Ok(());
+            }
+            refusals.1 = refusals.1.saturating_add(1);
+        }
+        self.record(event)
+    }
+
     pub fn journal(&self, filter: &Filter) -> Result<Vec<Entry>> {
         journal::read(&self.conn(), filter)
     }
@@ -874,8 +928,9 @@ impl Accounts {
     }
 }
 
-/// The file holds password hashes: nobody else on the machine reads it. SQLite
-/// gives its side files the same permissions.
+/// The file holds password hashes: nobody else on the machine reads it, even
+/// when it was copied or restored with other permissions. SQLite gives the side
+/// files that it creates the same ones.
 fn create_private(path: &Path) -> std::io::Result<()> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -885,9 +940,32 @@ fn create_private(path: &Path) -> std::io::Result<()> {
         options.mode(0o600);
     }
     match options.open(path) {
-        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => Err(e),
-        _ => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => close_to_others(path),
+        other => other.map(drop),
     }
+}
+
+#[cfg(unix)]
+fn close_to_others(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    for side in ["", "-wal", "-shm"] {
+        let mut file = path.as_os_str().to_owned();
+        file.push(side);
+        let mode = match std::fs::metadata(&file) {
+            Ok(found) => found.permissions().mode(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        if mode & 0o077 != 0 {
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode & 0o700))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn close_to_others(_: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
 #[cfg(test)]

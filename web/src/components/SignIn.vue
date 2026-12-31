@@ -16,6 +16,13 @@ const MIN_LENGTH = 12;
 function done(user: PersonDto): void {
   password.value = "";
   again.value = "";
+  // Another person would start the page again, and lose what is not saved.
+  const owner = session.user?.login;
+  if (session.expired && user.login !== owner && pendingCount.value > 0) {
+    login.value = owner ?? "";
+    session.error = `${user.login} is signed in here now. Sign in as ${owner} to keep what is not saved, or reload the page to drop it.`;
+    return;
+  }
   const next = welcome(user);
   if (next === "load") emit("ready");
   if (next === "restart") location.reload();
@@ -44,14 +51,20 @@ async function submit(): Promise<void> {
 async function onFocus(): Promise<void> {
   if (!session.expired || busy.value) return;
   const user = await checkAgain().catch(() => null);
-  if (user && session.expired) done(user);
+  if (!user || !session.expired) return;
+  done(user);
 }
-onMounted(() => window.addEventListener("focus", onFocus));
+const root = ref<HTMLElement | null>(null);
+onMounted(() => {
+  window.addEventListener("focus", onFocus);
+  // The keyboard may still be in the document behind.
+  root.value?.querySelector<HTMLElement>("a, input")?.focus();
+});
 onUnmounted(() => window.removeEventListener("focus", onFocus));
 </script>
 
 <template>
-  <div class="signin fixed inset-0 z-[60] flex items-center justify-center bg-canvas/95 p-4" role="dialog" aria-modal="true" aria-labelledby="signin-title">
+  <div ref="root" class="signin fixed inset-0 z-[60] flex items-center justify-center bg-canvas/95 p-4" role="dialog" aria-modal="true" aria-labelledby="signin-title">
     <form class="w-full max-w-sm rounded-lg border border-line bg-surface p-6 shadow-lg" @submit.prevent="submit">
       <h1 id="signin-title" class="text-lg font-semibold tracking-tight">
         {{ invited ? "Choose your password" : session.expired ? "Your session has ended" : "Sign in to Tessagraph" }}
@@ -71,7 +84,7 @@ onUnmounted(() => window.removeEventListener("focus", onFocus));
 
       <template v-if="!invited">
         <label for="signin-login" class="mt-3 block text-sm">Login</label>
-        <input id="signin-login" v-model="login" class="signin-field" autocomplete="username" autocapitalize="none" spellcheck="false" required :autofocus="!session.provider" />
+        <input id="signin-login" v-model="login" class="signin-field" autocomplete="username" autocapitalize="none" spellcheck="false" required />
       </template>
       <label for="signin-password" class="mt-3 block text-sm">Password</label>
       <input id="signin-password" v-model="password" class="signin-field" type="password" :autocomplete="invited ? 'new-password' : 'current-password'" :minlength="invited ? MIN_LENGTH : undefined" required />

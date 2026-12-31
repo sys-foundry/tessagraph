@@ -10,6 +10,8 @@ export const session = reactive({
   user: null as PersonDto | null,
   /** The session ended while the page was in use: the edits are still there. */
   expired: false,
+  /** The server did not say whether it has accounts: nothing can be shown. */
+  unreachable: false,
   /** Secret of the invitation link that opened the page. */
   invitation: "",
   error: "",
@@ -25,18 +27,25 @@ function readLink(): void {
 
 /** `true` when the projects can be loaded. */
 export async function startSession(): Promise<boolean> {
-  readLink();
   // The link was opened in a tab that already shows this page.
   window.addEventListener("hashchange", () => {
     if (location.hash.startsWith("#invite=")) location.reload();
   });
-  const me = await sessionApi.me();
+  let me: Awaited<ReturnType<typeof sessionApi.me>>;
+  try {
+    me = await sessionApi.me();
+  } catch {
+    session.unreachable = true;
+    return false;
+  }
+  readLink();
   session.accounts = me.accounts;
   session.provider = me.provider ?? false;
   session.user = me.user ?? null;
   return !session.accounts || (session.user !== null && !session.invitation);
 }
 
+routing.user = () => session.user?.login ?? "";
 routing.onSignedOut = () => {
   if (session.user) session.expired = true;
 };

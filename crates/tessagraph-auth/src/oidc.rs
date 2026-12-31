@@ -119,12 +119,11 @@ const SIGNATURES: [CoreJwsSigningAlgorithm; 9] = [
 const MAX_ANSWER: u64 = 1024 * 1024;
 const MAX_GROUPS: usize = 1000;
 
-fn is_loopback(url: &str) -> bool {
-    url.strip_prefix("http://").is_some_and(|rest| {
-        let authority = rest.split('/').next().unwrap_or("");
-        let host = authority.rsplit_once(':').map_or(authority, |(h, _)| h);
-        matches!(host, "localhost" | "127.0.0.1" | "[::1]")
-    })
+/// The secret and the tokens never travel in clear outside this machine.
+fn is_protected(issuer: &IssuerUrl) -> bool {
+    let url = issuer.url();
+    url.scheme() == "https"
+        || (url.scheme() == "http" && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))
 }
 
 fn http_client() -> Result<ureq::Agent> {
@@ -163,13 +162,13 @@ impl Provider {
     /// Check the settings. The provider is not contacted yet: this server starts
     /// even when the other one is down.
     pub fn new(settings: Settings) -> Result<Provider> {
-        if !settings.issuer.starts_with("https://") && !is_loopback(&settings.issuer) {
+        let issuer = IssuerUrl::new(settings.issuer.clone()).context("invalid OpenID Connect issuer")?;
+        if !is_protected(&issuer) {
             bail!("the OpenID Connect issuer must be an https:// address");
         }
         if settings.client_secret.trim().is_empty() {
             bail!("the OpenID Connect client secret is empty");
         }
-        let issuer = IssuerUrl::new(settings.issuer.clone()).context("invalid OpenID Connect issuer")?;
         RedirectUrl::new(settings.redirect_uri.clone()).context("invalid address of this server")?;
         Ok(Provider {
             settings,
@@ -324,6 +323,7 @@ mod tests {
             "http://localhost:9000/x",
             "http://127.0.0.1",
             "http://[::1]:1",
+            "http://[::1]",
         ] {
             assert!(Provider::new(settings(ok)).is_ok(), "{ok}");
         }
@@ -331,6 +331,8 @@ mod tests {
             "http://id.example.org",
             "http://localhost.evil.example",
             "ftp://x",
+            "http://localhost:x@evil.example",
+            "http://localhost@evil.example",
             "http://127.0.0.1.evil.example/",
         ] {
             assert!(Provider::new(settings(bad)).is_err(), "{bad}");

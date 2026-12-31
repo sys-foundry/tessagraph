@@ -24,9 +24,10 @@ beforeEach(() => {
     const [status, body] = answers[url] ?? [404, { error: "not found" }];
     return new Response(JSON.stringify(body), { status });
   });
-  Object.assign(session, { accounts: true, provider: false, user: { ...anna }, expired: false, invitation: "", error: "" });
+  Object.assign(session, { accounts: true, provider: false, user: { ...anna }, expired: false, unreachable: false, invitation: "", error: "" });
   store.projects = [{ id: "p", name: "P", role: "author" }];
   store.projectId = "p";
+  store.adminOpen = false;
   store.pending = [];
 });
 
@@ -63,6 +64,24 @@ describe("account menu", () => {
     expect(reload).toHaveBeenCalledOnce();
   });
 
+  it("signs out of a session that ended already", async () => {
+    answers["/api/auth/logout"] = [401, { error: "sign in first" }];
+    await (await opened()).find(".signout").trigger("click");
+    await flushPromises();
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("offers to sign in when the session ended before a new password", async () => {
+    const menu = await opened();
+    await menu.find(".accountmenu button").trigger("click");
+    await menu.find("#pw-current").setValue("the old password");
+    await menu.find("#pw-next").setValue("the new password");
+    answers["/api/auth/password"] = [401, { error: "sign in first" }];
+    await menu.find("form").trigger("submit");
+    await flushPromises();
+    expect(session.expired).toBe(true);
+  });
+
   it("changes the password, and shows why it was refused", async () => {
     const menu = await opened();
     await menu.find(".accountmenu button").trigger("click");
@@ -85,6 +104,20 @@ describe("account menu", () => {
   });
 });
 
+describe("a session that ends in the administration", () => {
+  it("keeps the keyboard in the sign-in form", async () => {
+    store.adminOpen = true;
+    const page = mount(App);
+    // jsdom does not know `inert`: Vue writes it as text.
+    const inert = (): string | undefined => page.find(".adminconsole").attributes("inert");
+    expect(inert()).toBe("false");
+    session.expired = true;
+    await flushPromises();
+    expect(page.find(".signin").exists()).toBe(true);
+    expect(inert()).toBe("true");
+  });
+});
+
 describe("someone without a project", () => {
   it("learns what to ask for, and can look again", async () => {
     store.projects = [];
@@ -99,6 +132,18 @@ describe("someone without a project", () => {
     await page.find(".noproject main button").trigger("click");
     await flushPromises();
     expect(calls.map((c) => c.url)).toEqual(["/api/projects"]);
+  });
+
+  it("can try again after an error", async () => {
+    store.projects = [];
+    store.status = "Loading error: HTTP 500";
+    const page = mount(App);
+    expect(page.find(".noproject main").text()).toContain("HTTP 500");
+    expect(page.find(".noproject main button").exists()).toBe(true);
+    session.unreachable = true;
+    await flushPromises();
+    await page.find(".unreachable button").trigger("click");
+    expect(reload).toHaveBeenCalledOnce();
   });
 
   it("shows only the form to someone who is not signed in", () => {

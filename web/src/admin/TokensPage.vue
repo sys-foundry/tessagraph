@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
 import { accountsApi, type Role, type TokenDto } from "../api";
+import { session } from "../session";
 import { ROLES, store } from "../store";
 import { humanise } from "../labels";
 import { attempts, day } from "./attempt";
@@ -59,5 +60,6 @@ const projectName = (id: string): string => store.projects.find((p) => p.id === 
       <label>Days <input v-model.number="fresh.days" type="number" min="1" max="366" required class="tokendays field mt-1 w-24" /></label>
       <button type="submit" class="addtoken btn" :disabled="state.busy"><Icon name="plus" :size="16" /> Create</button>
     </form>
+    <p v-if="session.provider" class="groupnote text-sm text-ink-soft">With a role that you have through a group of your organisation, a token works for 7 days after your last sign-in. For a script that runs without you, ask for a role given to you directly.</p>
   </div>
 </template>

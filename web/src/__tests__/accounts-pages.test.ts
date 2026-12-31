@@ -252,6 +252,15 @@ describe("access tokens", () => {
     expect((app.get(".tokenproject").element as HTMLSelectElement).value).toBe("brakes");
   });
 
+  it("tells people of an identity provider how long the role of a group lasts", async () => {
+    await open("tokens");
+    expect(app.find(".groupnote").exists()).toBe(false);
+    session.provider = true;
+    await flushPromises();
+    expect(app.get(".groupnote").text()).toContain("7 days after your last sign-in");
+    session.provider = false;
+  });
+
   it("creates one that does no more than the person, shows it once, and deletes it", async () => {
     await open("tokens");
     expect(app.findAll(".tokenrole option").map((o) => o.text())).toEqual(["Reader", "Author", "Reviewer"]);

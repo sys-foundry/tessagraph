@@ -225,7 +225,9 @@ export interface PatchBody {
  * `/api/p/<projectId>/...`. Empty -> `/api` (default project). */
 export const routing = {
   projectId: "",
-  /** Called when the server no longer knows who asks. */
+  /** Login of the person this page was made for. */
+  user: (): string => "",
+  /** Called when the server no longer knows who asks, or knows someone else. */
   onSignedOut: (): void => {},
 };
 export const base = (): string => (routing.projectId ? `/api/p/${routing.projectId}` : "/api");
@@ -252,6 +254,9 @@ async function withSlot<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+/** A refusal here is about what was typed, not about the session. */
+const SIGNING_IN = ["/api/auth/login", "/api/auth/invitation"];
+
 /** v0.1.11 — guarded fetch: timeout (abort), then ONE replay on a healthy
  * socket. Only reads are replayed: a write whose answer is late may well
  * have been done, and sending it again would do it twice. */
@@ -259,13 +264,17 @@ async function fetchGuarded(url: string, init?: RequestInit, timeoutMs?: number)
   const reads = (init?.method ?? "GET") === "GET";
   const retries = reads ? 1 : 0;
   timeoutMs ??= reads ? 4_000 : 60_000;
+  // Another tab may have signed someone else in: the server then refuses.
+  const headers = new Headers(init?.headers);
+  const user = routing.user();
+  if (user) headers.set("X-Tessagraph-User", user);
   return withSlot(async () => {
     for (let attempt = 0; ; attempt++) {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), timeoutMs);
       try {
-        const resp = await fetch(url, { ...init, signal: ctrl.signal });
-        if (resp.status === 401 && !url.startsWith("/api/auth/")) routing.onSignedOut();
+        const resp = await fetch(url, { ...init, headers, signal: ctrl.signal });
+        if (resp.status === 401 && !SIGNING_IN.includes(url)) routing.onSignedOut();
         return resp;
       } catch (err) {
         const aborted = err instanceof DOMException && err.name === "AbortError";
