@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, reactive, ref, watch, type ObjectDirective } from "vue";
-import { docSynthetic, exitCompare, pushSectionRename, refreshDoc, store, uidOf, type CmpInfo } from "../store";
+import { can, docSynthetic, exitCompare, pushSectionRename, refreshDoc, store, uidOf, type CmpInfo } from "../store";
 import { api, type ItemDto, type CompareChanged } from "../api";
 import ItemCard from "../components/ItemCard.vue";
 
@@ -75,7 +75,7 @@ const titleEditing = ref(false);
 const secEditing = ref("");
 
 function startTitleEdit(): void {
-  if (docSynthetic.value || locked.value) return;
+  if (docSynthetic.value || !can("author") || locked.value) return;
   titleDraft.value = doc.value?.title ?? "";
   titleEditing.value = true;
 }
@@ -107,7 +107,7 @@ watch([() => store.projectId, docId], () => {
 const secDraft = ref("");
 
 function startSecEdit(name: string): void {
-  if (docSynthetic.value || locked.value || isSecond.value) return;
+  if (docSynthetic.value || !can("author") || locked.value || isSecond.value) return;
   secEditing.value = name;
   secDraft.value = name;
 }
@@ -197,7 +197,7 @@ function cmpFor(id: string): CmpInfo | undefined {
       <h1 v-else class="doctitle cursor-pointer text-3xl font-semibold" :title="isSecond ? '' : 'Click to edit the title'" @click="!isSecond && startTitleEdit()">
         {{ doc?.title ?? "" }}
       <!-- v0.1.11 — synthetic document: explicit read-only -->
-      <span v-if="docSynthetic && !isSecond" title="Made from the other documents" class="synthetic-badge mr-2 rounded border border-line bg-surface px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-ink-soft">Read-only</span></h1>
+      <span v-if="(docSynthetic || !can('author')) && !isSecond" :title="docSynthetic ? 'Made from the other documents' : 'You can read this project, not change it'" class="synthetic-badge mr-2 rounded border border-line bg-surface px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-ink-soft">Read-only</span></h1>
       <p class="text-xs text-ink-soft">{{ docId }}</p>
 
       <section v-for="sec in grouped" :key="sec.name">

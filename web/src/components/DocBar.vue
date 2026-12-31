@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { clipboard, docSynthetic, openDoc, pasteItem, refreshDoc, store, toggleSplit, type ViewName } from "../store";
+import { can, clipboard, docSynthetic, openDoc, pasteItem, refreshDoc, store, toggleSplit, type ViewName } from "../store";
 import { api } from "../api";
 import Icon from "./Icon.vue";
 
@@ -117,7 +117,7 @@ function openImport(): void {
       >{{ v.label }}</button>
     </div>
 
-    <template v-if="!docSynthetic && !allItems">
+    <template v-if="can('author') && !docSynthetic && !allItems">
       <div class="menuhost relative">
         <button class="additem btn" :aria-expanded="createOpen" @click="toggle('item')"><Icon name="plus" :size="16" /> Item</button>
         <div v-if="createOpen" class="objmenu absolute left-0 top-11 z-30 flex w-72 flex-col gap-3 rounded-md border border-line bg-surface p-4 shadow-lg">
@@ -150,7 +150,7 @@ function openImport(): void {
         <a class="menulink" :href="api.diagramPdfUrl(store.docId, store.paper)" target="_blank">Diagram as PDF ({{ store.paper.toUpperCase() }})</a>
         <button class="menulink" @click="openRedline">Changes between two versions, as PDF…</button>
         <a class="menulink" :href="api.docXlsxUrl(store.docId)" download>Excel workbook</a>
-        <button class="menulink border-t border-line" @click="openImport">Import an Excel workbook…</button>
+        <button v-if="can('author')" class="menulink border-t border-line" @click="openImport">Import an Excel workbook…</button>
       </div>
     </div>
     <button class="splittoggle btn px-2 max-md:hidden" title="Split View (Alt+S)" aria-label="Two documents side by side" :aria-pressed="store.split.open" @click="toggleSplit()"><Icon name="split" /></button>

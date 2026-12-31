@@ -512,6 +512,9 @@ pub struct ProjectDto {
     pub name: String,
     #[serde(default)]
     pub default: bool,
+    /// Role of the person who asks, when the server has accounts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

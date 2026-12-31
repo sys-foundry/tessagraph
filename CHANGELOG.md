@@ -17,6 +17,10 @@ minor version may change file formats or commands.
 - Traceability table by pages (`GET /api/trace/linked`), and link targets
   proposed while you type (`GET /api/suggest`).
 - Opening a search result scrolls to the object.
+- Accounts, with local passwords or an identity provider (OpenID Connect, tested
+  with Kanidm), a role per project, API tokens and a journal that shows later
+  changes. See [Accounts, roles and journal](docs/accounts.md).
+- `forbid_own_approval` in the project configuration.
 
 ### Changed
 
@@ -30,6 +34,8 @@ minor version may change file formats or commands.
 - On a very large project, a change made outside the server shows within about a
   minute instead of a second.
 - A large tree of workspaces starts folded.
+- `serve --host` beyond this machine and `serve --allow-host` now need `--accounts`,
+  or `--no-auth` when a proxy already authenticates every user.
 
 ### Fixed
 

@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from "vue";
 import Icon from "./Icon.vue";
 import {
+  can,
   store,
   type DoctreeNode,
   doctreePaths,
@@ -79,7 +80,7 @@ async function remove(): Promise<void> {
   <div class="wsnode">
     <div class="foldrow docline flex items-center rounded hover:bg-accent-soft" :style="{ paddingLeft: pad }">
       <button class="foldtoggle flex min-w-0 flex-1 items-center gap-1 px-2 py-1.5 text-left font-medium" :aria-expanded="open" @click="open = !open"><Icon :name="open ? 'down' : 'right'" :size="14" /><span class="truncate">{{ node.name }}</span></button>
-      <span class="doctools">
+      <span v-if="can('author')" class="doctools">
         <button class="wsadd rounded p-1 text-accent" :aria-label="'New folder in ' + node.name" title="New folder inside" @click="startCreate"><Icon name="plus" :size="15" /></button>
         <button class="foldx rounded p-1 text-ink-soft hover:text-warn" :aria-label="'Remove the folder ' + node.name" title="Remove the folder: its content moves up, nothing is lost" @click="remove"><Icon name="close" :size="15" /></button>
       </span>
@@ -87,7 +88,7 @@ async function remove(): Promise<void> {
     <template v-if="open">
       <div v-for="d in node.docs.slice(0, shown)" :key="d" class="docline group flex items-center rounded hover:bg-accent-soft" :style="{ paddingLeft: padDocs }">
         <button class="docrow min-w-0 flex-1 truncate py-1.5 pl-5 pr-1 text-left" :class="{ 'font-medium text-accent': d === store.docId }" :title="d" @click="openText(d)">{{ docTitle(d) }}</button>
-        <span class="doctools">
+        <span v-if="can('author')" class="doctools">
           <select class="docmove h-6 w-20 rounded border border-line bg-surface text-xs" :aria-label="'Move ' + docTitle(d) + ' to a folder'" title="Move to a folder" :value="node.id" @pointerenter="moving = d" @focus="moving = d" @change="moveDoc(d, $event)">
             <option value="">No folder</option>
             <option v-for="p in moving === d ? doctreePaths : own" :key="p.id" :value="p.id">{{ p.label }}</option>

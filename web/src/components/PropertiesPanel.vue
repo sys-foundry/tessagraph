@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { watch, reactive, computed, ref, type Ref } from "vue";
 import { humanise, relLabel, kindLabel } from "../labels";
-import { goToItem, store, uidOf, selectedItem, pastState, editField, pushAttr, removeLink, pushLinks } from "../store";
+import { can, goToItem, store, uidOf, selectedItem, pastState, editField, pushAttr, removeLink, pushLinks } from "../store";
 import { api, type HistoryDto, type CommentsDto, type SearchHit } from "../api";
 
 /** Right panel with tabs — v0.1.5: Properties / Review / History,
@@ -28,7 +28,7 @@ function edit(field: keyof typeof form): void {
 }
 
 /** Nothing to edit: a table row, or the past state that the document shows. */
-const frozen = computed(() => !!selectedItem.value?.readonly || pastState.value);
+const frozen = computed(() => !!selectedItem.value?.readonly || pastState.value || !can("author"));
 
 /** Last question asked for each list. */
 const asked = new WeakMap<object, number>();

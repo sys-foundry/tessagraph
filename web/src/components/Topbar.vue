@@ -2,6 +2,7 @@
 import { cancelPending, pendingCount, saveNow, store, switchProject } from "../store";
 import { count } from "../labels";
 import Icon from "./Icon.vue";
+import AccountMenu from "./AccountMenu.vue";
 
 /** The bar that never changes: where I am, search, and whether my work is
  * saved. What acts on a document is in DocBar. */
@@ -35,5 +36,6 @@ function discardAll(): void {
     <button v-if="pendingCount" class="discard btn" @click="discardAll">Discard</button>
     <button class="save btn btn-main" title="Save (Ctrl+S)" :disabled="pendingCount === 0 || store.saving" @click="saveNow()">Save</button>
     <button class="btn px-3" aria-label="Help" title="Help" @click="store.helpOpen = true">?</button>
+    <AccountMenu />
   </header>
 </template>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { store, editField, pushAttr, moveItem, uidOf, type CmpInfo, trashItem, copyItem } from "../store";
+import { can, store, editField, pushAttr, moveItem, uidOf, type CmpInfo, trashItem, copyItem } from "../store";
 import { useEditor, EditorContent, type Editor } from "@tiptap/vue-3";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
@@ -21,7 +21,7 @@ const props = defineProps<{
 }>();
 
 /** Rows of a table and past states are read, not edited. */
-const readonly = computed(() => !!props.item.readonly || !!props.locked);
+const readonly = computed(() => !!props.item.readonly || !!props.locked || !can("author"));
 
 const isSelected = computed(
   () => props.item.id === (props.side === "second" ? store.split.selectedId : store.selectedId),
@@ -161,10 +161,10 @@ const statusClass = computed(() => {
       <span class="pill-status shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium" :class="statusClass" :title="'Revision ' + item.revision">{{ humanise(item.status) }}</span>
       <span v-if="item.readonly" class="shrink-0 rounded bg-warn/10 px-1.5 py-0.5 text-[11px] text-warn" title="Comes from a table file: edit the file">Read-only</span>
       <span v-if="!locked && !cmp" class="ordtools ml-auto shrink-0 gap-1">
-        <button v-if="!item.readonly" class="h-6 w-6 rounded hover:bg-accent-soft" title="Move up" aria-label="Move up" @click.stop="moveItem(item.id, -1)">↑</button>
-        <button v-if="!item.readonly" class="h-6 w-6 rounded hover:bg-accent-soft" title="Move down" aria-label="Move down" @click.stop="moveItem(item.id, 1)">↓</button>
+        <button v-if="!readonly" class="h-6 w-6 rounded hover:bg-accent-soft" title="Move up" aria-label="Move up" @click.stop="moveItem(item.id, -1)">↑</button>
+        <button v-if="!readonly" class="h-6 w-6 rounded hover:bg-accent-soft" title="Move down" aria-label="Move down" @click.stop="moveItem(item.id, 1)">↓</button>
         <button class="rounded px-1.5 hover:bg-accent-soft" title="Copy, then paste it from the Item menu" @click.stop="copyItem(item.id)">Copy</button>
-        <button v-if="!item.readonly" class="flex h-6 w-6 items-center justify-center rounded hover:bg-accent-soft hover:text-warn" title="Move to the trash" aria-label="Move to the trash" @click.stop="trashConfirm(item.id)"><Icon name="trash" :size="15" /></button>
+        <button v-if="!readonly" class="flex h-6 w-6 items-center justify-center rounded hover:bg-accent-soft hover:text-warn" title="Move to the trash" aria-label="Move to the trash" @click.stop="trashConfirm(item.id)"><Icon name="trash" :size="15" /></button>
       </span>
     </div>
     <input

@@ -8,7 +8,7 @@
  * Only what is on screen is loaded: a project can hold a million items.
  */
 import { ref, reactive, computed, toRaw } from "vue";
-import { api, routing, HttpError, type PatchConflictDto, type PendingEdit, type ItemDto, type ItemFullDto, type DocView, type BootstrapDto, type LinkDto, type LinkRelDto, type CompareDto, type CompareField, type CompareSegment, type ProjectsDto } from "./api";
+import { api, routing, HttpError, type PatchConflictDto, type PendingEdit, type ItemDto, type ItemFullDto, type DocView, type BootstrapDto, type LinkDto, type LinkRelDto, type CompareDto, type CompareField, type CompareSegment, type ProjectInfoDto, type ProjectsDto, type Role } from "./api";
 
 /** v0.1.8 — last opened document, restored at boot: an F5 (typical
  * after filing a document) no longer switches the current document. */
@@ -83,7 +83,7 @@ interface StoreState {
   doc: DocView | null;
   // v0.1.11 — multi-projets
   projectId: string;
-  projects: { id: string; name: string; default?: boolean }[];
+  projects: ProjectInfoDto[];
   multiProjectMode: boolean;
   projectGuard: { target: string } | null;
   projectModalOpen: boolean;
@@ -239,6 +239,10 @@ function editable(id: string): ItemDto | null {
   if (!item) return null;
   if (switchingTo !== null) {
     store.status = "Switching projects: this edit was not taken";
+    return null;
+  }
+  if (!can("author")) {
+    store.status = "You can read this project, not change it";
     return null;
   }
   if (item.readonly) {
@@ -638,6 +642,11 @@ async function drain(): Promise<boolean> {
       if (!(err instanceof HttpError)) {
         // The server cannot be reached: the rest waits as it is.
         failure = messageOf(err);
+        break;
+      }
+      if (err.status === 401) {
+        // The session ended: nothing is refused, the same person signs in again.
+        failure = "sign in again, then save";
         break;
       }
       const why = err.message;
@@ -1174,6 +1183,13 @@ async function bootInner(run: number, forceProject?: string): Promise<void> {
   store.status = "";
   const prj = await loadProjects();
   if (run !== bootRun) return;
+  // Signed in, but nobody has opened a project to this person yet.
+  if (prj.projects.length === 0) {
+    store.projectId = routing.projectId = "";
+    store.boot = null;
+    store.status = "No project";
+    return;
+  }
   const savedProj = (() => {
     try {
       return localStorage.getItem(PROJECT_KEY) ?? "";
@@ -1213,6 +1229,16 @@ export async function loadProjects(): Promise<ProjectsDto> {
   store.projects = prj.projects;
   store.multiProjectMode = prj.multi_project_mode;
   return prj;
+}
+
+const ROLES: Role[] = ["reader", "author", "reviewer", "admin"];
+
+/** The person has at least this role in the current project. Without accounts,
+ * everything is allowed. The server checks it again: this only spares people
+ * the buttons that it would refuse. */
+export function can(role: Role): boolean {
+  const mine = store.projects.find((p) => p.id === store.projectId)?.role;
+  return mine === undefined || ROLES.indexOf(mine) >= ROLES.indexOf(role);
 }
 
 /** v0.1.11 — synthetic document (e.g. TRC): read-only on the UI side. */

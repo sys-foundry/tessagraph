@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
-import { DOCS_SHOWN, addWorkspaceNode, allNodeDocs, doctreePaths, goToItem, loadCompare, moveDocToNode, openDoc, restoreFromTrash, showItems, store, trashDoc, type MainView } from "../store";
+import { can, DOCS_SHOWN, addWorkspaceNode, allNodeDocs, doctreePaths, goToItem, loadCompare, moveDocToNode, openDoc, restoreFromTrash, showItems, store, trashDoc, type MainView } from "../store";
 import { api, type BaselineRowDto } from "../api";
 import WorkspaceNode from "./WorkspaceNode.vue";
 import Icon from "./Icon.vue";
+import { session } from "../session";
 
 /** Left menu: the four places, the documents in their folders, and the outline
  * of the one on screen. Versions and trash, less used, stay folded. */
@@ -202,7 +203,7 @@ async function addBaseline(): Promise<void> {
         <WorkspaceNode v-for="n in store.doctree.nodes" :key="n.id" :node="n" :depth="0" />
         <div v-for="d in unclassified.slice(0, shown)" :key="d.id" class="docline group relative flex items-center rounded hover:bg-accent-soft">
           <button class="docrow min-w-0 flex-1 truncate py-1.5 pl-3 pr-1 text-left" :class="{ 'font-medium text-accent': d.id === store.docId }" :title="d.id" @click="openText(d.id)">{{ d.title }}</button>
-          <span class="doctools">
+          <span v-if="can('author')" class="doctools">
             <select v-if="doctreePaths.length" class="docmove h-6 w-20 rounded border border-line bg-surface text-xs" :aria-label="'Move ' + d.title + ' to a folder'" title="Move to a folder" @pointerenter="moving = d.id" @focus="moving = d.id" @change="moveDoc(d.id, $event)">
               <option value="">Move to…</option>
               <template v-if="moving === d.id"><option v-for="p in doctreePaths" :key="p.id" :value="p.id">{{ p.label }}</option></template>
@@ -212,14 +213,14 @@ async function addBaseline(): Promise<void> {
         </div>
         <button v-if="unclassified.length > shown" class="docmore px-3 py-1 text-accent" @click="shown += DOCS_SHOWN">{{ unclassified.length - shown }} more…</button>
         <input v-if="addingNode" ref="newNodeInput" v-model="newNodeName" aria-label="Folder name" class="folder-name field mt-1 h-8" placeholder="Folder name" @keydown.enter="createNode" @keydown.escape="addingNode = false" @blur="createNode" />
-        <button v-else class="addfolder flex items-center gap-1 rounded px-3 py-1.5 text-accent hover:bg-accent-soft" data-testid="ws-add-space" @click="startNode('')"><Icon name="plus" :size="14" /> Folder</button>
+        <button v-else-if="can('author')" class="addfolder flex items-center gap-1 rounded px-3 py-1.5 text-accent hover:bg-accent-soft" data-testid="ws-add-space" @click="startNode('')"><Icon name="plus" :size="14" /> Folder</button>
       </div>
 
       <button class="sechead baselines mt-2 flex w-full items-center gap-1 rounded px-2 py-1 text-xs font-semibold text-ink-soft hover:bg-accent-soft" :aria-expanded="baseOpen" @click="baseOpen = !baseOpen"><Icon :name="baseOpen ? 'down' : 'right'" :size="14" /> Frozen versions (baselines)</button>
       <div v-show="baseOpen" class="px-1">
         <button v-for="b in baselines" :key="b.name" class="baseline-row block w-full truncate rounded px-2 py-1.5 text-left hover:bg-accent-soft" :title="'See what changed since ' + b.name" @click="activateCompare(b.name)">{{ b.name }}</button>
         <p v-if="baselines.length === 0" class="px-2 py-1 text-ink-soft">No version yet. Freeze one to compare with it later.</p>
-        <div class="mt-1 flex items-center gap-1 px-1">
+        <div v-if="can('reviewer')" class="mt-1 flex items-center gap-1 px-1">
           <input v-model="newName" aria-label="Name of the version" class="baseline-name field h-8 min-w-0" placeholder="rev-a" @keydown.enter="addBaseline" />
           <button class="addbaseline btn h-8" @click="addBaseline">Freeze</button>
         </div>
@@ -229,13 +230,13 @@ async function addBaseline(): Promise<void> {
       <div v-show="trashOpen">
         <div v-for="r in trashRows" :key="r.kind + r.id" class="flex items-center gap-1 px-3 py-1">
           <span class="min-w-0 flex-1 truncate text-ink-soft" :title="r.id">{{ r.title || r.id }}</span>
-          <button class="trashrestore rounded px-1 text-accent hover:bg-accent-soft" :aria-label="'Restore ' + r.id" @click="restoreRow(r.kind, r.id)">Restore</button>
+          <button v-if="can('author')" class="trashrestore rounded px-1 text-accent hover:bg-accent-soft" :aria-label="'Restore ' + r.id" @click="restoreRow(r.kind, r.id)">Restore</button>
         </div>
         <p v-if="trashRows.length === 0" class="px-3 py-1 text-ink-soft">The trash is empty.</p>
       </div>
     </div>
 
-    <div class="shrink-0 border-t border-line p-2">
+    <div v-if="can('admin') || session.user?.server_admin" class="shrink-0 border-t border-line p-2">
       <button class="openadmin flex h-10 w-full items-center gap-3 rounded-md px-3 text-left hover:bg-accent-soft" @click="store.adminOpen = true"><Icon name="settings" /> Administration</button>
     </div>
   </aside>

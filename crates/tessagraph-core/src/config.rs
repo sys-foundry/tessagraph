@@ -111,6 +111,10 @@ pub struct Config {
     /// Main colour of the interface: one of `ACCENTS`, the first when empty.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub accent: String,
+    /// Refuse an approval by the author of the last change. It needs a server
+    /// with accounts: without them, names prove nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub forbid_own_approval: bool,
 }
 
 /// Main colours of the interface. A closed list: each one is readable on white
@@ -345,6 +349,7 @@ pub fn default_config(project: &str, key: &str) -> Config {
     ];
 
     Config {
+        forbid_own_approval: false,
         workflows: BTreeMap::new(),
         doc_workflow: BTreeMap::new(),
         project: project.to_string(),

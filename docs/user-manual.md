@@ -109,7 +109,8 @@ The built-in kinds are `requirement`, `arch`, `testcase`, `risk`, `defect`,
 
 | Command | Purpose |
 |---|---|
-| `serve [--port] [--host] [--allow-host] [--projects-dir]` | Start the web interface |
+| `serve [--port] [--host] [--allow-host] [--projects-dir] [--accounts]` | Start the web interface |
+| `account --accounts <FILE> …` | Manage [accounts, roles and journal](accounts.md) |
 | `index sync`, `index rebuild`, `index status` | Maintain the local index |
 | `query [--kind] [--status] [--text] [--sql]` | Search the index |
 | `pg-sync`, `pg-query`, `pg-govern` | Experimental [PostgreSQL](#postgresql) commands |
@@ -206,23 +207,28 @@ with a warning.
 
 ### Exposing the server
 
-The server listens on `127.0.0.1`, so only your machine can reach it. **The API
-has no authentication**: whoever can reach the port can read and change the
-project.
-
-`--host <address>` makes it listen elsewhere. Do this only behind a reverse proxy
-that authenticates users and provides HTTPS, and block direct access to the port
-with a firewall. Names in comments and approvals are typed by the user; they do
-not prove who wrote them.
-
-The server answers only to `localhost`, to plain IP addresses and to the names
-that you allow, and it refuses changes sent by a page of another site. Give the
-public address of your proxy with `--allow-host`. A name alone stands for
-`https://` on the usual port; give the full address when it differs:
+The server listens on `127.0.0.1`, so only your machine can reach it, and nobody
+has to sign in. To share it, give it [accounts](accounts.md): each person signs
+in, and has a role per project.
 
 ```bash
-tessagraph serve --allow-host alm.example.org
-tessagraph serve --allow-host https://alm.example.org:8443
+tessagraph serve --accounts /srv/tessagraph/accounts.sqlite --allow-host alm.example.org
+```
+
+`--host <address>` makes the server listen elsewhere, and `--allow-host` names the
+public address of the reverse proxy that provides HTTPS. Both need `--accounts`.
+If your proxy already authenticates every user, `--no-auth` accepts a server
+without accounts: whoever reaches the port can then read and change the projects,
+so block direct access to it with a firewall. Names in comments and approvals are
+then typed by the user; they do not prove who wrote them.
+
+The server answers only to `localhost`, to plain IP addresses and to the names
+that you allow, and it refuses changes sent by a page of another site. A name
+alone stands for `https://` on the usual port; give the full address when it
+differs:
+
+```bash
+tessagraph serve --accounts accounts.sqlite --allow-host https://alm.example.org:8443
 ```
 
 ## Printed documents
