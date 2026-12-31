@@ -55,6 +55,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use tessagraph_core::config::Config;
+use tessagraph_core::digest::sha384;
 use tessagraph_core::model::{Kind, Status, WorkItem};
 use tessagraph_core::validate::{Coverage, Finding, Severity};
 
@@ -351,7 +352,7 @@ impl Index {
                 tx.execute("DELETE FROM cur WHERE path = ?1", params![path])?;
                 continue;
             };
-            upsert(&tx, &item, &path, size, mtime, &sha256(&text))?;
+            upsert(&tx, &item, &path, size, mtime, &sha384(&text))?;
             stats.parsed += 1;
         }
 
@@ -359,7 +360,7 @@ impl Index {
         // written again.
         for it in table_items.iter().flatten() {
             let path = table_path(&it.id);
-            let hash = sha256(&it.to_text()?);
+            let hash = sha384(&it.to_text()?);
             let same: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM items WHERE path = ?1 AND hash = ?2 AND size = 0)",
                 params![path, hash],
@@ -828,7 +829,7 @@ impl Index {
                 &path.to_string_lossy(),
                 meta.len() as i64,
                 mtime,
-                &sha256(&text),
+                &sha384(&text),
             )?;
         }
         tx.commit()?;
@@ -1022,14 +1023,7 @@ fn tables_stamp(root: &Path) -> String {
         })
         .collect();
     seen.sort();
-    sha256(&seen.join("\n"))
-}
-
-fn sha256(text: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let mut h = Sha256::new();
-    h.update(text.as_bytes());
-    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    sha384(&seen.join("\n"))
 }
 
 fn esc(s: &str) -> String {

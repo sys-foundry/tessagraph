@@ -132,3 +132,6 @@ Hybrid schemes, which combine a post-quantum and a classical algorithm, are
 preferred wherever relevant: for key establishment (for example ML-KEM-1024 with
 ECDH P-384) and for signatures (for example ML-DSA-87 with ECDSA P-384). These
 pairs are examples; the final choice comes with the inventory.
+
+[Cryptography](docs/cryptography.md) holds the inventory: what is aligned, and
+what is left.

@@ -34,8 +34,8 @@ These are documented limits, not vulnerabilities:
   [Accounts, roles and journal](docs/accounts.md).
 - The seal of a review file relies on a key kept on disk (HMAC-SHA256). It is not
   a qualified electronic signature.
-- The cryptography has not been aligned with CNSA 2.0 yet: see the
-  [roadmap](ROADMAP.md).
+- Some of the cryptography is not aligned with CNSA 2.0 yet:
+  [Cryptography](docs/cryptography.md) says what, and why.
 
 [Rust code security](docs/rust-security.md) describes the rules that the code
 follows.
