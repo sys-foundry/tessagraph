@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Icon from "../components/Icon.vue";
 import { computed, ref, watch } from "vue";
 import { store } from "../store";
 import { api } from "../api";
@@ -62,12 +63,12 @@ function up(): void {
 <template>
   <div class="flex h-full flex-col">
     <div class="diagtools flex shrink-0 items-center gap-1 border-b border-line bg-surface px-2 py-1 text-xs text-ink-soft">
-      <button class="folio-prev h-6 w-6 rounded hover:bg-accent-soft disabled:opacity-40" title="Previous folio" :disabled="panel.folio === 0" @click="turn(-1)">‹</button>
+      <button class="folio-prev flex h-6 w-6 items-center justify-center rounded hover:bg-accent-soft disabled:opacity-40" title="Previous folio" aria-label="Previous folio" :disabled="panel.folio === 0" @click="turn(-1)"><Icon name="left" :size="15" /></button>
       <span class="folio-no">Folio {{ panel.folio + 1 }} / {{ folios }}</span>
-      <button class="folio-next h-6 w-6 rounded hover:bg-accent-soft disabled:opacity-40" title="Next folio" :disabled="panel.folio >= folios - 1" @click="turn(1)">›</button>
-      <button class="zoom-out ml-auto h-6 w-6 rounded hover:bg-accent-soft" title="Zoom out" @click="zoom(1 / 1.25)">−</button>
+      <button class="folio-next flex h-6 w-6 items-center justify-center rounded hover:bg-accent-soft disabled:opacity-40" title="Next folio" aria-label="Next folio" :disabled="panel.folio >= folios - 1" @click="turn(1)"><Icon name="right" :size="15" /></button>
+      <button class="zoom-out ml-auto flex h-6 w-6 items-center justify-center rounded hover:bg-accent-soft" title="Zoom out" aria-label="Zoom out" @click="zoom(1 / 1.25)"><Icon name="minus" :size="15" /></button>
       <button class="zoom-reset h-6 rounded px-1 hover:bg-accent-soft" title="Actual size" @click="reset">{{ Math.round(store.zoom * 100) }} %</button>
-      <button class="zoom-in h-6 w-6 rounded hover:bg-accent-soft" title="Zoom in" @click="zoom(1.25)">+</button>
+      <button class="zoom-in flex h-6 w-6 items-center justify-center rounded hover:bg-accent-soft" title="Zoom in" aria-label="Zoom in" @click="zoom(1.25)"><Icon name="plus" :size="15" /></button>
     </div>
   <div class="min-h-0 flex-1 overflow-hidden bg-canvas" @mousedown="down" @mousemove="move" @mouseup="up" @mouseleave="up">
     <div

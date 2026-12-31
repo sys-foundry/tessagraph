@@ -161,8 +161,8 @@ const statusClass = computed(() => {
       <span class="pill-status shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium" :class="statusClass" :title="'Revision ' + item.revision">{{ humanise(item.status) }}</span>
       <span v-if="item.readonly" class="shrink-0 rounded bg-warn/10 px-1.5 py-0.5 text-[11px] text-warn" title="Comes from a table file: edit the file">Read-only</span>
       <span v-if="!locked && !cmp" class="ordtools ml-auto shrink-0 gap-1">
-        <button v-if="!readonly" class="h-6 w-6 rounded hover:bg-accent-soft" title="Move up" aria-label="Move up" @click.stop="moveItem(item.id, -1)">↑</button>
-        <button v-if="!readonly" class="h-6 w-6 rounded hover:bg-accent-soft" title="Move down" aria-label="Move down" @click.stop="moveItem(item.id, 1)">↓</button>
+        <button v-if="!readonly" class="flex h-6 w-6 items-center justify-center rounded hover:bg-accent-soft" title="Move up" aria-label="Move up" @click.stop="moveItem(item.id, -1)"><Icon name="up" :size="15" /></button>
+        <button v-if="!readonly" class="flex h-6 w-6 items-center justify-center rounded hover:bg-accent-soft" title="Move down" aria-label="Move down" @click.stop="moveItem(item.id, 1)"><Icon name="downward" :size="15" /></button>
         <button class="rounded px-1.5 hover:bg-accent-soft" title="Copy, then paste it from the Item menu" @click.stop="copyItem(item.id)">Copy</button>
         <button v-if="!readonly" class="flex h-6 w-6 items-center justify-center rounded hover:bg-accent-soft hover:text-warn" title="Move to the trash" aria-label="Move to the trash" @click.stop="trashConfirm(item.id)"><Icon name="trash" :size="15" /></button>
       </span>
@@ -202,8 +202,8 @@ const statusClass = computed(() => {
         <button class="h-6 w-7 rounded text-xs font-bold hover:bg-accent-soft" title="Bold" @click="editor.chain().focus().toggleBold().run()">B</button>
         <button class="h-6 w-7 rounded text-xs italic hover:bg-accent-soft" title="Italic" @click="editor.chain().focus().toggleItalic().run()">I</button>
         <button class="h-6 w-7 rounded text-xs hover:bg-accent-soft" title="Heading" @click="editor.chain().focus().toggleHeading({ level: 2 }).run()">H2</button>
-        <button class="h-6 w-7 rounded text-xs hover:bg-accent-soft" title="List" @click="editor.chain().focus().toggleBulletList().run()">•—</button>
-        <button class="h-6 w-7 rounded text-xs hover:bg-accent-soft" title="Table" @click="editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()">▦</button>
+        <button class="h-6 w-7 rounded text-xs hover:bg-accent-soft" title="List" aria-label="List" @click="editor.chain().focus().toggleBulletList().run()"><Icon name="list" :size="15" class="mx-auto" /></button>
+        <button class="h-6 w-7 rounded text-xs hover:bg-accent-soft" title="Table" aria-label="Table" @click="editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()"><Icon name="table" :size="15" class="mx-auto" /></button>
       </div>
       <!-- The rich editor does not know a part of this text: Markdown as is. -->
       <template v-if="asSource">

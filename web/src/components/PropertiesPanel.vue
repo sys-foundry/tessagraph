@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { watch, reactive, computed, ref, type Ref } from "vue";
+import Icon from "./Icon.vue";
 import { humanise, relLabel, kindLabel } from "../labels";
 import { can, goToItem, store, uidOf, selectedItem, pastState, editField, pushAttr, removeLink, pushLinks } from "../store";
 import { api, type HistoryDto, type CommentsDto, type SearchHit } from "../api";
@@ -205,12 +206,12 @@ function applyEditLink(id: string, oldRel: string, oldTo: string): void {
                 <option v-for="r in relations" :key="r" :value="r">{{ relLabel(r) }}</option>
               </select>
               <input v-model="editTo" list="tessagraph-item-ids" class="linkeditto h-8 min-w-0 flex-1 rounded border border-line bg-surface px-1 text-xs" :aria-label="'New target (was: ' + l.to + ')'" @keydown.enter="applyEditLink(selectedItem!.id, l.rel, l.to)" @keydown.escape="editing = ''" />
-              <button class="h-5 w-5 rounded text-accent hover:bg-accent-soft" title="Apply edited link" @click="applyEditLink(selectedItem!.id, l.rel, l.to)">✓</button>
+              <button class="flex h-5 w-5 items-center justify-center rounded text-accent hover:bg-accent-soft" title="Apply edited link" aria-label="Apply edited link" @click="applyEditLink(selectedItem!.id, l.rel, l.to)"><Icon name="check" :size="14" /></button>
             </template>
             <template v-else>
               <button class="linkgo flex-1 truncate rounded px-1 text-left text-accent hover:bg-accent-soft" :title="'Open ' + l.to" @click="goToItem(l.to)"><span class="block text-xs text-ink-soft">{{ relLabel(l.rel) }}</span>{{ titleOf(l.to) }}</button>
-              <button v-if="!frozen" class="h-5 w-5 rounded text-ink-soft hover:bg-accent-soft" :title="'Edit ' + l.rel + ' → ' + l.to" @click="startEditLink(l.rel, l.to)">✎</button>
-              <button v-if="!frozen" class="h-5 w-5 rounded text-ink-soft hover:bg-accent-soft" :title="'Remove ' + l.rel" @click="removeLink(selectedItem!.id, l.rel, l.to)">×</button>
+              <button v-if="!frozen" class="flex h-5 w-5 items-center justify-center rounded text-ink-soft hover:bg-accent-soft" :title="'Edit ' + l.rel + ' → ' + l.to" :aria-label="'Edit ' + l.rel + ' → ' + l.to" @click="startEditLink(l.rel, l.to)"><Icon name="edit" :size="14" /></button>
+              <button v-if="!frozen" class="flex h-5 w-5 items-center justify-center rounded text-ink-soft hover:bg-accent-soft" :title="'Remove ' + l.rel" :aria-label="'Remove ' + l.rel" @click="removeLink(selectedItem!.id, l.rel, l.to)"><Icon name="close" :size="14" /></button>
             </template>
           </div>
           <p v-if="links.length === 0" class="text-ink-soft">No link yet.</p>

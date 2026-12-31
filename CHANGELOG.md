@@ -25,6 +25,7 @@ minor version may change file formats or commands.
 
 ### Changed
 
+- Icons of the interface: [Tabler Icons](https://github.com/tabler/tabler-icons).
 - New navigation and colours. The Document, Grid and Diagrams views are now called
   Text, Table and Diagram.
 - Creating a project is now in the administration.

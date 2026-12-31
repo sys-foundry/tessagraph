@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Icon from "./Icon.vue";
 import { store, openDoc, openSplitDoc, type ViewName } from "../store";
 
 /** Mini header of a panel (main or split-secondary):
@@ -51,9 +52,10 @@ function onView(e: Event): void {
     </select>
     <button
       v-if="side === 'second'"
-      class="ml-auto h-6 w-6 rounded text-ink-soft hover:bg-accent-soft"
+      class="ml-auto flex h-6 w-6 items-center justify-center rounded text-ink-soft hover:bg-accent-soft"
       title="Close the split"
+      aria-label="Close the split"
       @click="emit('close')"
-    >×</button>
+    ><Icon name="close" :size="15" /></button>
   </div>
 </template>
