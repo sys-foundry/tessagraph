@@ -6,6 +6,7 @@
 //! few changes that count as an approval wherever they come from.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use serde_json::{json, Value};
@@ -13,8 +14,10 @@ use tessagraph_auth::journal::Event;
 use tessagraph_auth::oidc::Provider;
 use tessagraph_auth::{Accounts, Identity, Role};
 use tessagraph_core::model::Status;
+use tessagraph_core::store::Project;
 use tiny_http::{Method, Request};
 
+use crate::state::{project_to_write, settle};
 use crate::{cached_project, respond_error, App, StatusFromStr as _};
 
 /// Accounts of the server, and how people sign in. The server shares one of them.
@@ -245,7 +248,7 @@ impl Entry<'_> {
             }
             _ => return Ok(None),
         };
-        let project = cached_project(app)?;
+        let project = as_written(app, &to_approve)?;
         for id in to_approve {
             // Sent again with other fields: nothing is being approved.
             let already = path != "/api/approvals"
@@ -285,7 +288,7 @@ impl Entry<'_> {
         if self.role >= Role::Reviewer || !settled(status) {
             return Ok(None);
         }
-        let project = cached_project(app)?;
+        let project = project_to_write(app)?;
         let current = project
             .config
             .doc(id)
@@ -305,11 +308,13 @@ impl Entry<'_> {
         let Ok(items) = read_workbook(bytes) else {
             return Ok(None);
         };
-        let project = cached_project(app)?;
         let settled = |s: Status| matches!(s, Status::Approved | Status::Implemented | Status::Verified);
-        let new = items
+        let to_approve: Vec<_> = items.iter().filter(|i| settled(i.status)).collect();
+        let ids: Vec<&str> = to_approve.iter().map(|i| i.id.as_str()).collect();
+        let project = as_written(app, &ids)?;
+        let new = to_approve
             .iter()
-            .find(|i| settled(i.status) && project.items.get(&i.id).is_none_or(|old| !settled(old.status)));
+            .find(|i| project.items.get(&i.id).is_none_or(|old| !settled(old.status)));
         Ok(new.map(|i| {
             format!(
                 "`{}` arrives already approved: only a reviewer may import it",
@@ -317,6 +322,19 @@ impl Entry<'_> {
             )
         }))
     }
+}
+
+/// The project with the rules of now, and these objects as their files hold them.
+/// On a large project the shared state may be a minute behind the files: a rule
+/// must not be judged on that.
+fn as_written(app: &App, ids: &[&str]) -> Result<Arc<Project>> {
+    let project = project_to_write(app)?;
+    let files: Vec<_> = ids
+        .iter()
+        .filter_map(|id| project.items.get(*id)?.file.clone())
+        .collect();
+    settle(app, &files)?;
+    cached_project(app)
 }
 
 fn is_approved(status: &str) -> bool {
