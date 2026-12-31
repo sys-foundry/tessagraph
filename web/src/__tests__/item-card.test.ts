@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** A statement that the rich editor cannot write back is edited as Markdown. */
-import { mount } from "@vue/test-utils";
-import { beforeEach, describe, expect, it } from "vitest";
+import { enableAutoUnmount, mount } from "@vue/test-utils";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { nextTick } from "vue";
 import ItemCard from "../components/ItemCard.vue";
 import type { ItemDto } from "../api";
@@ -26,6 +26,9 @@ function show(body: string) {
   store.bodies = { "REQ-0001": body };
   return mount(ItemCard, { props: { item: { ...item, body_md: body } } });
 }
+
+// The editor keeps a timer: it must not outlive the page of the test.
+enableAutoUnmount(afterEach);
 
 beforeEach(() => {
   store.pending = [];
