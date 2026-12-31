@@ -32,6 +32,9 @@ minor version may change file formats or commands.
 - An object is suspect when the content of a target has changed, no longer when its
   file is more recent. The warning survives a `git clone`, and a change made on the
   same day is seen.
+- `baseline verify` and `gate --baseline` no longer fail after `doc release` or
+  `collection release`. This also holds for the baselines of 0.1.0, which need the
+  git or jj history when the document had been released before.
 - Editing a text in the document view no longer removes its images, check boxes
   and footnotes. When the rich editor cannot keep a part of a text, the card
   shows its Markdown instead.

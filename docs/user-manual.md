@@ -210,6 +210,10 @@ stores the hash of each object and the current git or jj revision. Restoring
 reads the files from that revision, so commit before you create a baseline.
 `restore` refuses to discard uncommitted changes unless you add `--force`.
 
+`doc release` and `collection release` write the name of the baseline into the
+file of the document or collection. The baseline ignores this mark, so `verify`
+still succeeds after a release.
+
 `gate` fails, with exit code 1, when a rule reports an error, when a requirement
 with `priority: must` is not verified, or when the project has moved since the
 given baseline. In a CI job:
