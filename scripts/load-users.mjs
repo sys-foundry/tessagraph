@@ -88,7 +88,7 @@ function act() {
 function report() {
   const at = (sorted, share) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))].toFixed(0).padStart(8);
   console.log(`${"action".padEnd(18)}${"count".padStart(7)}${["p50", "p95", "p99", "max"].map((h) => h.padStart(8)).join("")}  (ms)`);
-  for (const [action, list] of [...times].sort()) {
+  for (const [action, list] of [...times].sort(([a], [b]) => a.localeCompare(b))) {
     list.sort((a, b) => a - b);
     console.log(`${action.padEnd(18)}${String(list.length).padStart(7)}${[0.5, 0.95, 0.99, 1].map((s) => at(list, s)).join("")}`);
   }

@@ -22,6 +22,7 @@ corpora/
 
 # Local test evidence and artifacts
 docs/preuve-e2e-*.txt
+web/coverage/
 web/test-results/
 web/playwright-report/
 

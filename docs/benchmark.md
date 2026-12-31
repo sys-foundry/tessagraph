@@ -95,7 +95,7 @@ tessagraph bench --items 100000 --dir /tmp/tessagraph-bench --reuse
 
 ```bash
 tessagraph init --root /tmp/many "Many people"
-python3 scripts/gen-users-corpus.py /tmp/many 1000000
+(cd /tmp/many && python3 "$OLDPWD/scripts/gen-users-corpus.py" 1000000)
 tessagraph serve --root /tmp/many --port 7801 &
 node scripts/load-users.mjs 7801 1000000 100 60
 ```

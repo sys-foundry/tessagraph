@@ -3,7 +3,7 @@
 each document, of four kinds, with links between them and texts whose words are
 as unevenly used as those of a language.
 
-usage: gen-users-corpus.py DIR OBJECTS      (DIR: made by `tessagraph init`)
+usage: gen-users-corpus.py OBJECTS      (in a folder made by `tessagraph init`)
 """
 
 import itertools
@@ -38,13 +38,13 @@ def links(rng: random.Random, kind: str, doc: int) -> str:
     return "links:\n" + "".join(f"  - rel: {RELS[kind]}\n    to: {ident(first + t)}\n" for t in targets)
 
 
-def write_docs(job: tuple[str, int, int]) -> None:
-    root, start, end = job
+def write_docs(job: tuple[int, int]) -> None:
+    start, end = job
     rng = random.Random(start)
     for doc in range(start, end):
         kind, prefix = KINDS[doc % 4]
         for i in range(doc * PER_DOC, (doc + 1) * PER_DOC):
-            folder = f"{root}/items/{prefix}/{(i + 1) // 5000:03d}"
+            folder = f"items/{prefix}/{(i + 1) // 5000:03d}"
             os.makedirs(folder, exist_ok=True)
             words = rng.choices(WORDS, cum_weights=WEIGHTS, k=rng.randint(20, 90))
             title = " ".join(rng.choices(WORDS, cum_weights=WEIGHTS, k=6))
@@ -59,8 +59,8 @@ def write_docs(job: tuple[str, int, int]) -> None:
                 )
 
 
-def write_config(root: str, docs: int) -> None:
-    path = f"{root}/.tessagraph/config.yaml"
+def write_config(docs: int) -> None:
+    path = ".tessagraph/config.yaml"
     with open(path, encoding="utf-8") as f:
         former = f.read().splitlines()
     out, in_docs = [], False
@@ -80,7 +80,7 @@ def write_config(root: str, docs: int) -> None:
         f.write("\n".join(out) + "\n")
 
 
-def write_tree(root: str, docs: int) -> None:
+def write_tree(docs: int) -> None:
     """Domains of twenty groups, groups of fifty documents."""
 
     def node(name: str, key: str, first: int, children: list) -> dict:
@@ -91,18 +91,18 @@ def write_tree(root: str, docs: int) -> None:
         node(f"Domain {a // 1000}", f"n{a}", a, [node(f"Group {b // 50}", f"n{a}-{b}", b, []) for b in range(a, min(docs, a + 1000), 50)])
         for a in range(0, docs, 1000)
     ]
-    with open(f"{root}/.tessagraph/doctree.json", "w", encoding="utf-8") as f:
+    with open(".tessagraph/doctree.json", "w", encoding="utf-8") as f:
         json.dump({"nodes": nodes}, f)
 
 
 def main() -> None:
-    root, docs = sys.argv[1], int(sys.argv[2]) // PER_DOC
-    write_config(root, docs)
-    write_tree(root, docs)
+    docs = int(sys.argv[1]) // PER_DOC
+    write_config(docs)
+    write_tree(docs)
     step = max(1, docs // 64)
     with multiprocessing.Pool() as pool:
-        pool.map(write_docs, [(root, d, min(docs, d + step)) for d in range(0, docs, step)])
-    print(f"{docs * PER_DOC} objects, {docs} documents in {root}")
+        pool.map(write_docs, [(d, min(docs, d + step)) for d in range(0, docs, step)])
+    print(f"{docs * PER_DOC} objects, {docs} documents")
 
 
 if __name__ == "__main__":
