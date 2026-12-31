@@ -9,6 +9,10 @@ minor version may change file formats or commands.
 ### Added
 
 - Owner, creator and approver of a document, for the title block of its diagrams.
+- Accounts, with local passwords or an identity provider (OpenID Connect, tested
+  with Kanidm), a role per project, API tokens and a journal that shows later
+  changes. See [Accounts, roles and journal](docs/accounts.md).
+- `forbid_own_approval` in the project configuration.
 - Traceability table by pages (`GET /api/trace/linked`), and link targets
   proposed while you type (`GET /api/suggest`).
 - Opening a search result scrolls to the object.
@@ -21,6 +25,8 @@ minor version may change file formats or commands.
   for. References between sheets use the new grid.
 - The identification number of a diagram is the code of its document, or
   `KEY-DOC`, instead of the short id of the document alone.
+- `serve --host` beyond this machine and `serve --allow-host` now need `--accounts`,
+  or `--no-auth` when a proxy already authenticates every user.
 - The web server answers a hundred people on a million objects: see
   [Benchmark](docs/benchmark.md#many-people-at-once).
 - The web interface loads and draws what is on screen only. The grid of all

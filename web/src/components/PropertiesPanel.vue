@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { watch, reactive, computed, ref, type Ref } from "vue";
-import { store, selectedItem, pastState, editField, pushAttr, removeLink, pushLinks, selectItem } from "../store";
+import { can, store, selectedItem, pastState, editField, pushAttr, removeLink, pushLinks, selectItem } from "../store";
 import { api, type HistoryDto, type CommentsDto, type SearchHit } from "../api";
 
 /** Right panel with tabs — v0.1.5: Properties / Review / History,
@@ -27,7 +27,7 @@ function edit(field: keyof typeof form): void {
 }
 
 /** Nothing to edit: a table row, or the past state that the document shows. */
-const frozen = computed(() => !!selectedItem.value?.readonly || pastState.value);
+const frozen = computed(() => !!selectedItem.value?.readonly || pastState.value || !can("author"));
 
 /** Last question asked for each list. */
 const asked = new WeakMap<object, number>();
@@ -70,7 +70,7 @@ async function sendComment(): Promise<void> {
   const draft = newComment.value;
   const body = draft.trim();
   const key = draftKey.value;
-  if (!it || !body) return;
+  if (!it || !body || !can("author")) return;
   try {
     await api.addComment({ item: it.id, actor: "local", body });
     // What was written since it was sent stays.
@@ -238,8 +238,10 @@ function applyEditLink(id: string, oldRel: string, oldTo: string): void {
             <span class="ml-1 text-ink-soft">{{ t.body }}</span>
           </div>
           <p v-if="(comments?.threads ?? []).length === 0" class="text-ink-soft">no comments</p>
-          <textarea v-model="newComment" aria-label="New comment" class="newcmt mt-2 min-h-[2.4rem] w-full rounded border border-line bg-canvas px-2 py-1 outline-none focus:border-accent" placeholder="New comment…" />
-          <button class="cmtsubmit mt-1 w-full rounded bg-accent px-2 py-1 text-white" @click="sendComment">Post</button>
+          <template v-if="can('author')">
+            <textarea v-model="newComment" aria-label="New comment" class="newcmt mt-2 min-h-[2.4rem] w-full rounded border border-line bg-canvas px-2 py-1 outline-none focus:border-accent" placeholder="New comment…" />
+            <button class="cmtsubmit mt-1 w-full rounded bg-accent px-2 py-1 text-white" @click="sendComment">Post</button>
+          </template>
         </template>
 
         <!-- History -->
