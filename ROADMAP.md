@@ -60,12 +60,18 @@ Three defects of 0.1.0 come first, because reviews and traceability rely on them
 - Import of a Word document, with its headings turned into sections and its
   paragraphs into objects.
 
-## 0.4.0: test and approve
+## 0.4.0: draw and approve
 
-- Test steps and expected results as real fields, edited in the interface.
-- Test runs executed in the browser, step by step, with evidence attached and a
-  defect created from a failure.
-- Import of automated results in the JUnit XML format.
+- **System architectures drawn by hand**, over several A3 or A4 sheets. Today the
+  program places the blocks itself. What is missing:
+  - an editor in the web interface to place, nest and connect the blocks, and to
+    name what travels on a connection;
+  - blocks that are objects of the project, linked to their requirements;
+  - cross-references between sheets that follow each change, and lead to the
+    other sheet with a click;
+  - one small text file for each sheet, so that git shows what moved.
+- **Links seen and made from the margin** of a document or of a table: a symbol in
+  front of each object opens its links, and adds one by typing a few words.
 - Review campaigns for a document or a baseline: reviewers, due date, progress.
 - Statuses of your own, and conditions on a transition, such as "all links are
   checked" or "two approvals".
@@ -85,7 +91,14 @@ Three defects of 0.1.0 come first, because reviews and traceability rely on them
   - a review campaign on a whole collection, and a new collection started from
     a former one for the next release.
 
-## 0.5.0: trace and reuse
+## 0.5.0: test
+
+- Test steps and expected results as real fields, edited in the interface.
+- Test runs executed in the browser, step by step, with evidence attached and a
+  defect created from a failure.
+- Import of automated results in the JUnit XML format.
+
+## 0.6.0: trace and reuse
 
 - Coverage matrix, impact analysis, and the list of suspect objects in the web
   interface. They exist today on the command line or in the API.
@@ -96,7 +109,7 @@ Three defects of 0.1.0 come first, because reviews and traceability rely on them
   proposed later.
 - Branches of a document, compared and merged in the interface.
 
-## 0.6.0: exchange with other tools
+## 0.7.0: exchange with other tools
 
 - ReqIF import and export, which is also the way out of Polarion, Codebeamer or
   DOORS.

@@ -33,10 +33,10 @@ command line. **No**: absent.
 |---|---|---|
 | LiveDoc: free text and objects in one page | **Partly**: sections and objects, one editor for each object | 0.3.0 |
 | Several people in one document | **Partly**: a conflict on a field is detected, not avoided | 0.3.0 |
-| Import from Word, round trip with Word | **No** | 0.3.0 for the import, after 0.6.0 for the round trip |
+| Import from Word, round trip with Word | **No** | 0.3.0 for the import, after 0.7.0 for the round trip |
 | PDF export | **Yes**, with templates that you can edit | |
 | Comparison of two states | **Yes**, on screen and as PDF | |
-| Branch, reuse and merge of documents | **No** in the tool; git can do it on the files | 0.5.0 |
+| Branch, reuse and merge of documents | **No** in the tool; git can do it on the files | 0.6.0 |
 | Variants chosen by features | **No** | Later |
 | Document signature | **Partly**: a seal proves that the review file is unchanged; it covers neither the text of the document nor the identity of the person | 0.4.0 |
 
@@ -45,10 +45,10 @@ command line. **No**: absent.
 | Polarion | Tessagraph 0.1.0 | Planned |
 |---|---|---|
 | Typed links with rules | **Yes** | |
-| Coverage matrix | **Partly**: command line and PDF | 0.5.0 |
-| Impact analysis | **Partly**: API only | 0.5.0 |
-| Suspect links | **Partly**: command line, based on file dates | 0.2.0 for the rule, 0.5.0 for the interface |
-| Links to another project, to a web address, to OSLC | **No** | 0.5.0, then 0.6.0 |
+| Coverage matrix | **Partly**: command line and PDF | 0.6.0 |
+| Impact analysis | **Partly**: API only | 0.6.0 |
+| Suspect links | **Partly**: command line, based on file dates | 0.2.0 for the rule, 0.6.0 for the interface |
+| Links to another project, to a web address, to OSLC | **No** | 0.6.0, then 0.7.0 |
 | Baselines | **Yes**, for the project, a document or a collection | |
 | Collections: documents that go together, each at a chosen revision, open or closed | **Partly**: collections of objects, on the command line. A release does not close them | 0.4.0 |
 
@@ -57,20 +57,20 @@ command line. **No**: absent.
 | Polarion | Tessagraph 0.1.0 | Planned |
 |---|---|---|
 | Test cases | **Yes** | |
-| Test steps and their results | **Partly**: steps are lines of the attribute `steps`, results are given by step number on the command line, and the PDF joins them. The interface does not know them | 0.4.0 |
-| Test runs, templates, campaigns | **Partly**: one run for each case, on the command line | 0.4.0 |
-| Test parameters | **No** | 0.4.0 |
-| Import of xUnit and Excel results | **No** | 0.4.0 for xUnit |
-| Evidence attached to a result | **No** | 0.4.0 |
+| Test steps and their results | **Partly**: steps are lines of the attribute `steps`, results are given by step number on the command line, and the PDF joins them. The interface does not know them | 0.5.0 |
+| Test runs, templates, campaigns | **Partly**: one run for each case, on the command line | 0.5.0 |
+| Test parameters | **No** | 0.5.0 |
+| Import of xUnit and Excel results | **No** | 0.5.0 for xUnit |
+| Evidence attached to a result | **No** | 0.5.0 |
 
 ## Search and reports
 
 | Polarion | Tessagraph 0.1.0 | Planned |
 |---|---|---|
 | Full-text search and query language | **Yes**, on the identifier, title, text and attributes | |
-| Saved queries | **Partly**: collections made from a query, on the command line | 0.5.0 |
-| Table, tree and matrix views | **Partly**: grid and diagrams | 0.5.0 |
-| Pages with report widgets, dashboards | **No** | 0.5.0 |
+| Saved queries | **Partly**: collections made from a query, on the command line | 0.6.0 |
+| Table, tree and matrix views | **Partly**: grid and diagrams | 0.6.0 |
+| Pages with report widgets, dashboards | **No** | 0.6.0 |
 
 ## Planning
 
@@ -93,11 +93,11 @@ command line. **No**: absent.
 
 | Polarion | Tessagraph 0.1.0 | Planned |
 |---|---|---|
-| Excel round trip | **Partly**: export, and import of new objects | 0.6.0 |
-| ReqIF | **No** | 0.6.0 |
-| REST API with personal tokens | **Partly**: an undocumented API without accounts | 0.2.0 for tokens, 0.6.0 for a stable API |
-| MCP server for AI assistants | **Partly**: an entry point without tools | 0.6.0 |
-| Connectors: Jira, Teamcenter, Simulink | **No** | Links to tickets in 0.6.0; no connector planned |
+| Excel round trip | **Partly**: export, and import of new objects | 0.7.0 |
+| ReqIF | **No** | 0.7.0 |
+| REST API with personal tokens | **Partly**: an undocumented API without accounts | 0.2.0 for tokens, 0.7.0 for a stable API |
+| MCP server for AI assistants | **Partly**: an entry point without tools | 0.7.0 |
+| Connectors: Jira, Teamcenter, Simulink | **No** | Links to tickets in 0.7.0; no connector planned |
 
 ## Where Tessagraph differs on purpose
 
