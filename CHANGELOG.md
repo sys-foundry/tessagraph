@@ -11,6 +11,8 @@ minor version may change file formats or commands.
 - `tessagraph links accept`, and **Accept** next to a link in the web interface:
   say that a link still holds after its target has changed.
 - The Review tab lists the decisions taken on the object.
+- A decision keeps the SHA-384 digest of the text it is about, and the review file
+  prints it. The decisions of 0.1.0 have none.
 
 ### Changed
 

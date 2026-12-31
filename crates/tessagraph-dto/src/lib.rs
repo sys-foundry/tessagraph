@@ -445,6 +445,9 @@ pub struct ApprovalDto {
     pub meaning: String,
     pub revision: u32,
     pub at: String,
+    /// Revision and digest of the text decided on, `r4@sha384-…`.
+    #[serde(default)]
+    pub content: Option<String>,
 }
 
 /// Comments/approvals view of an item (`GET /api/comments/{id}`).

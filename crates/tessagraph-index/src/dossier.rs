@@ -115,6 +115,8 @@ struct Decision {
     meaning: String,
     revision: u32,
     at: String,
+    /// Digest of the text decided on. Absent before 0.2.0.
+    content: Option<String>,
 }
 
 /// Version 0.1.0 kept the decisions taken in the web interface in the attribute
@@ -202,7 +204,7 @@ fn content(index: &Index) -> Result<Content> {
 
     let mut decided: BTreeMap<String, Vec<Decision>> = BTreeMap::new();
     let mut stmt = tx.prepare(&format!(
-        "SELECT item_id, actor, meaning, revision, at FROM approvals ORDER BY {}",
+        "SELECT item_id, actor, meaning, revision, at, content FROM approvals ORDER BY {}",
         crate::gov::NEWEST_DECISION
     ))?;
     let mut rows = stmt.query([])?;
@@ -212,6 +214,7 @@ fn content(index: &Index) -> Result<Content> {
             meaning: r.get(2)?,
             revision: r.get(3)?,
             at: moment(&r.get::<_, String>(4)?),
+            content: r.get(5)?,
         });
     }
 
@@ -498,7 +501,8 @@ mod tests {
     fn digest_stable_et_sceau_hmac() {
         let idx = index_peuple("stable");
         idx.add_comment("REQ-0001", "alice", "revue", None).unwrap();
-        idx.approve("REQ-0001", "bob", "approved", 1).unwrap();
+        idx.approve("REQ-0001", "bob", "approved", &crate::gov::seen(1))
+            .unwrap();
 
         let a = build(&idx, "Project", "KEY", "Report", "Marie", "engineer", None).unwrap();
         let b = build(&idx, "Project", "KEY", "Report", "Marie", "engineer", None).unwrap();
@@ -538,8 +542,10 @@ mod tests {
         let racine = idx.add_comment("REQ-0001", "alice", "a question?", None).unwrap();
         idx.add_comment("REQ-0001", "dave", "reply", Some(racine))
             .unwrap();
-        idx.approve("REQ-0001", "bob", "approved", 2).unwrap();
-        idx.approve("REQ-0001", "bob", "approved", 2).unwrap(); // duplicate ignored
+        idx.approve("REQ-0001", "bob", "approved", &crate::gov::seen(2))
+            .unwrap();
+        idx.approve("REQ-0001", "bob", "approved", &crate::gov::seen(2))
+            .unwrap(); // duplicate ignored
         idx.add_comment("REQ-0002", "carol", "on steering", None).unwrap();
 
         let d = build(&idx, "P", "K", "T", "S", "r", None).unwrap();
@@ -572,6 +578,7 @@ mod tests {
         assert_eq!(dec.len(), 1);
         assert_eq!(dec[0]["actor"], "bob");
         assert_eq!(dec[0]["meaning"], "approved");
+        assert_eq!(dec[0]["content"], crate::gov::seen(2).to_string());
         assert_eq!(dec[0]["revision"].as_u64(), Some(2));
 
         // audit: newest first, typed items
@@ -627,7 +634,8 @@ mod tests {
     #[test]
     fn what_was_said_of_a_deleted_object_stays() {
         let idx = index_peuple("deleted");
-        idx.approve("REQ-0002", "bob", "approved", 1).unwrap();
+        idx.approve("REQ-0002", "bob", "approved", &crate::gov::seen(1))
+            .unwrap();
         idx.conn
             .execute("DELETE FROM items WHERE id = 'REQ-0002'", [])
             .unwrap();
@@ -663,7 +671,8 @@ mod tests {
             ("zoe", "reviewed"),
             ("bob", "approved"),
         ] {
-            idx.approve("REQ-0001", who, meaning, 1).unwrap();
+            idx.approve("REQ-0001", who, meaning, &crate::gov::seen(1))
+                .unwrap();
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         let d = model(&idx);

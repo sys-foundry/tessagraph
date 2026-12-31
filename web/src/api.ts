@@ -158,6 +158,8 @@ export interface ApprovalDto {
   revision: number;
   /** Milliseconds since 1970. */
   at: string;
+  /** Digest of the text decided on; null before 0.2.0. */
+  content?: string | null;
 }
 
 export interface CommentsDto {

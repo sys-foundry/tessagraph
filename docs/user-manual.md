@@ -273,6 +273,9 @@ tessagraph review --verify <digest> --seal <seal>
 A decision is recorded at once, with the date, the name and the revision that is
 on screen. Save your edits first: a decision on a revision that is no longer the
 current one is refused. Changing your mind adds a decision, the earlier one stays.
+The decision also keeps the SHA-384 digest of the text, computed as for a
+[link](#suspect-objects): it shows later whether the text is still the one that was
+approved, even when a new link has raised the revision.
 
 The review file holds every comment with its replies, every decision and the whole
 audit trail, without a limit. What was said about a deleted object is kept, and

@@ -46,6 +46,30 @@ fn suspects(app: &App) -> Value {
     value(suspects_json(app).unwrap())
 }
 
+/// A link raises the revision of its source: the digest of the decision tells
+/// that apart from a change of the text.
+#[test]
+fn a_decision_keeps_the_digest_of_the_text_it_is_about() {
+    use tessagraph_core::model::Accepted;
+    let app = app("content");
+    let decision = json!({"item": "REQ-0001", "meaning": "approved", "revision": 1});
+    add_approval(&app, &decision).unwrap();
+    let decided = || -> Accepted {
+        let seen = value(comments_json(&app, "REQ-0001").unwrap());
+        seen["approvals"][0]["content"].as_str().unwrap().parse().unwrap()
+    };
+    let now = || Accepted::of(crate::cached_project(&app).unwrap().get("REQ-0001").unwrap());
+    assert_eq!(decided(), now());
+
+    let links = json!([{"rel": "verified_by", "to": "TC-0001"}]);
+    patch(&app, "REQ-0001", json!({"links": links, "base_revision": 1}));
+    assert_eq!((decided().revision, now().revision), (1, 2));
+    assert_eq!(decided().digest, now().digest);
+
+    patch(&app, "REQ-0001", json!({"title": "Other", "base_revision": 2}));
+    assert_ne!(decided().digest, now().digest);
+}
+
 #[test]
 fn a_decision_reaches_the_approvals_and_the_sealed_file() {
     let app = app("decision");

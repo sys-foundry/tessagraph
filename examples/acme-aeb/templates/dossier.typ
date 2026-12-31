@@ -155,6 +155,7 @@
           #text(font: font-sans, size: 7.4pt, fill: if d.meaning == "rejected" { brass } else { ok })[#d.meaning]
           #text(font: font-sans, size: 7.4pt)[ by #d.actor on r#str(d.revision)]
           #if d.at != "" [#text(font: font-sans, size: 6.6pt, fill: faint)[ · #d.at]]
+          #if d.content != none [#linebreak()#text(font: font-mono, size: 5.6pt, fill: faint)[#d.content]]
           #linebreak()
         ]
       ]

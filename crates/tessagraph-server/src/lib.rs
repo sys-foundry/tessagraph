@@ -2516,7 +2516,8 @@ fn add_approval(app: &App, payload: &Value) -> Result<String> {
     };
     // A decision is worth something only on a revision that its author has seen.
     let revision = req.revision;
-    let current = cached_project(app)?.get(&item)?.revision;
+    let seen = tessagraph_core::model::Accepted::of(cached_project(app)?.get(&item)?);
+    let current = seen.revision;
     if revision != current {
         bail!(
             "`{item}` is at revision {current}, and the decision is about revision {revision}: \
@@ -2525,7 +2526,7 @@ fn add_approval(app: &App, payload: &Value) -> Result<String> {
     }
     {
         let index = app.index.lock().unwrap_or_else(|e| e.into_inner());
-        index.approve(&item, &actor, &meaning, revision)?;
+        index.approve(&item, &actor, &meaning, &seen)?;
     }
     app.hub
         .publish(json!({"type": "approval", "id": item, "meaning": meaning, "actor": actor}).to_string());
