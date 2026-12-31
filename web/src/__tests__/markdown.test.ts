@@ -29,6 +29,10 @@ describe("statement through the editor", () => {
     "```\nif a < b && c > d\n```",
     "Written as `&lt;` in HTML.",
     "First line<br>second <b>line</b>",
+    "- \\> 5 V\n- one",
+    "1. \\> 5 V",
+    "> \\> 5 V",
+    "```\n> 5 V\n&gt; 5 V\n```",
   ])("keeps %j", (md) => {
     expect(roundTrip(md)).toBe(md);
   });
@@ -46,6 +50,8 @@ describe("statement through the editor", () => {
     ["```` md\n```\n&lt;\n````\n&lt;", "```` md\n```\n&lt;\n````\n<"],
     ["```a``` &lt;", "```a``` <"],
     ["~~~\n&lt;", "~~~\n&lt;"],
+    ["```\n&gt; 5 V\n```", "```\n&gt; 5 V\n```"],
+    ["`a`&gt; b", "`a`> b"],
   ])("changes the signs outside of code only: %j", (written, saved) => {
     expect(savedMarkdown(written)).toBe(saved);
   });

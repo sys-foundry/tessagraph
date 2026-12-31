@@ -57,6 +57,15 @@ describe("statement of a card", () => {
     expect(store.pending.map((e) => [e.field, e.value])).toEqual([["body_md", `${FIGURE}\n- [ ] to weld`]]);
   });
 
+  it("stays in the Markdown when the server gives back the text without its last blanks", async () => {
+    const card = show(FIGURE);
+    await nextTick();
+    await card.find("textarea.source").setValue("hello\n");
+    await card.setProps({ item: { ...card.props("item"), body_md: "hello" } });
+    await nextTick();
+    expect(card.find("textarea.source").exists()).toBe(true);
+  });
+
   it("switches when the text arrives after the card", async () => {
     const card = show("");
     await card.setProps({ item: { ...card.props("item"), body_md: FIGURE } });

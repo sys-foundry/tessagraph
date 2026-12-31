@@ -113,7 +113,7 @@ watch(
   () => props.item.body_md,
   (v) => {
     const ed = editor.value;
-    if (!ed || v === undefined || (asSource.value && v === typed)) return;
+    if (!ed || v === undefined || (asSource.value && v.trim() === typed?.trim())) return;
     if (markdown(ed).trim() === v.trim()) {
       asSource.value = false;
       return;

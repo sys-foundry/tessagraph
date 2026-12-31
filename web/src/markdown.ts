@@ -52,7 +52,11 @@ function outsideCode(md: string, change: Change): string {
       out += outsideInlineCode(text, change) + line;
       text = "";
       fence = mark;
-    } else text += line;
+    } else {
+      // There, also after the mark of a list or of a quote, a bare `>` would
+      // open a quote.
+      text += line.replace(/^([ \t]*(?:(?:[-*+>]|\d+[.)])[ \t]+)*)&gt;/, "$1\\>");
+    }
   }
   return out + outsideInlineCode(text, change);
 }
@@ -60,9 +64,7 @@ function outsideCode(md: string, change: Change): string {
 /** `<`, `>` and `&` as typed: the editor writes them as HTML entities, which
  * the documents would print letter by letter. */
 function keepSigns(md: string): string {
-  // At the start of a line, a bare `>` would open a quote.
-  const quoteSafe = md.replace(/^([ \t]*)&gt;/gm, "$1\\>");
-  return outsideCode(quoteSafe, (text) =>
+  return outsideCode(md, (text) =>
     text.replace(/&(lt|gt|amp);/g, (_, name: string) => ({ lt: "<", gt: ">" })[name] ?? "&"),
   );
 }
