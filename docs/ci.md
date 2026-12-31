@@ -52,7 +52,8 @@ undone. The documentation can then give the address of the image.
 A published release is final: the workflow checks it and never changes it. If the
 image did not reach `ghcr.io`, open the run and choose **Re-run failed jobs**: the
 image that was tested is sent again. If its artifact has expired, run the workflow
-by hand with the tag: the image is then built from the published package.
+by hand with the tag: the image is then built from the published package. This does
+not work for 0.1.0, which has no signatures and no image.
 
 ## Run it locally
 

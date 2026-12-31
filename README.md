@@ -69,10 +69,15 @@ same folder, then:
 
 ```sh
 sha512sum --check SHA512SUMS
-sudo apt install ./tessagraph_*_amd64.deb
 ```
 
 From 0.2.0, you can also [check the signatures](docs/user-manual.md#check-a-download).
+Then install the package:
+
+```sh
+sudo apt install ./tessagraph_*_amd64.deb
+```
+
 The package includes Typst, which produces the PDF documents.
 
 ### Docker

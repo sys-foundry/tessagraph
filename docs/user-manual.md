@@ -20,12 +20,13 @@ interface. If you are new, start with [Getting started](getting-started.md).
 
 ### Debian 13 package
 
-Each release carries `tessagraph_<version>_amd64.deb` and `SHA512SUMS`. Download
-both from the [releases page](https://github.com/sys-foundry/tessagraph/releases)
-into the same folder, check the package, then install it:
+Each release carries `tessagraph_<version>_amd64.deb`, `SHA512SUMS` and, from
+0.2.0, its two signatures, `SHA512SUMS.mldsa87.sig` and `SHA512SUMS.p384.sig`.
+Download them from the [releases page](https://github.com/sys-foundry/tessagraph/releases)
+into the same folder, and [check the download](#check-a-download). Then install the
+package:
 
 ```bash
-sha512sum --check SHA512SUMS
 sudo apt install ./tessagraph_*_amd64.deb
 ```
 
@@ -38,18 +39,22 @@ so PDF documents work right away. To remove it: `sudo apt remove tessagraph`.
 `SHA512SUMS` shows that the package arrived intact. From version 0.2.0, two
 signatures also show that it comes from this project: `SHA512SUMS.mldsa87.sig`,
 which resists quantum computers, and `SHA512SUMS.p384.sig`, a classical one.
-Check both. You need them, the two public keys of
-[`docs/release-keys`](release-keys), and OpenSSL 3.5 or later, as in Debian 13:
+Check both, with OpenSSL 3.5 or later, as in Debian 13. Copy the two public keys of
+[`docs/release-keys`](release-keys) into the folder of the download, then, from
+that folder:
 
 ```bash
 openssl pkeyutl -verify -rawin -pubin -inkey mldsa87.pub.pem \
-  -in SHA512SUMS -sigfile SHA512SUMS.mldsa87.sig
+  -in SHA512SUMS -sigfile SHA512SUMS.mldsa87.sig &&
 openssl dgst -sha384 -verify p384.pub.pem \
-  -signature SHA512SUMS.p384.sig SHA512SUMS
+  -signature SHA512SUMS.p384.sig SHA512SUMS &&
 sha512sum --check SHA512SUMS
 ```
 
-The first two commands answer `Signature Verified Successfully` and `Verified OK`.
+The answers are `Signature Verified Successfully`, `Verified OK`, and the name of
+the package followed by `OK`, or its translation. If one is missing, do not install
+the package. For 0.1.0, which has no signatures, run the last command only.
+
 Take the public keys once and keep them: a key that changes without a word in the
 [changelog](../CHANGELOG.md) is a reason not to install.
 
