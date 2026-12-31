@@ -70,10 +70,22 @@ Three defects of 0.1.0 come first, because reviews and traceability rely on them
 - Electronic signature: the person signs in again to sign a given revision, and
   the meaning of the signature is kept.
 - Notifications by e-mail for the objects and documents that you follow.
+- **Collections of documents.** A baseline says what the project was at one
+  moment. A collection says what goes together for a purpose: the specification,
+  the test plan and the risk file of a release or of an audit, each at the
+  baseline chosen for it. Today a collection only lists objects, on the command
+  line. What is missing:
+  - documents as members, each at a given baseline or in its current state;
+  - pages in the web interface to create, fill, compare and print a collection;
+  - a closed state that holds: today, a released collection can still gain or
+    lose objects, and a new release replaces the former one without a trace;
+  - a check that shows the links leaving the collection, before it is closed;
+  - a review campaign on a whole collection, and a new collection started from
+    a former one for the next release.
 
 ## 0.5.0: trace and reuse
 
-- Coverage matrix, impact analysis, suspect objects and collections in the web
+- Coverage matrix, impact analysis, and the list of suspect objects in the web
   interface. They exist today on the command line or in the API.
 - Saved searches, shared with the project, and filters on any attribute.
 - Dashboards: coverage, progress and open risks, on screen and as PDF.
