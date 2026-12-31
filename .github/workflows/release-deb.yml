@@ -150,7 +150,7 @@ jobs:
           if [ "$NEW" = "true" ]; then
             gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$COMMIT" > /dev/null || true
           fi
-          TAGGED="$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$TAG" --jq .sha)"
+          TAGGED="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)"
           [ "$TAGGED" = "$COMMIT" ] || { echo "$TAG is on $TAGGED, the package was built from $COMMIT" >&2; exit 1; }
           DRAFT="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2> /dev/null || true)"
           if [ "$DRAFT" = "true" ]; then
