@@ -23,10 +23,10 @@
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use crate::digest::{matches, sha384};
 use crate::doclib::{self, Collection, Document};
 use crate::model::WorkItem;
 use crate::store::Project;
@@ -111,22 +111,21 @@ impl Diff {
     }
 }
 
-fn hash_text(text: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(text.as_bytes());
-    hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
+/// What a baseline freezes of an object: written and compared through here only.
+fn item_text(item: &WorkItem) -> Result<String> {
+    item.to_text()
 }
 
 fn hash_item(item: &WorkItem) -> Result<String> {
-    Ok(hash_text(&item.to_text()?))
+    Ok(sha384(&item_text(item)?))
 }
 
 fn hash_doc(doc: &Document) -> Result<String> {
-    Ok(hash_text(&crate::yaml::to_string(doc)?))
+    Ok(sha384(&crate::yaml::to_string(doc)?))
 }
 
 fn hash_collection(c: &Collection) -> Result<String> {
-    Ok(hash_text(&crate::yaml::to_string(c)?))
+    Ok(sha384(&crate::yaml::to_string(c)?))
 }
 
 pub fn create(p: &Project, name: &str, scope: Scope) -> Result<Baseline> {
@@ -321,8 +320,7 @@ pub fn diff(p: &Project, baseline: &Baseline) -> Result<Diff> {
         match p.items.get(id) {
             None => diff.removed.push(id.clone()),
             Some(item) => {
-                let hash = hash_item(item)?;
-                if hash != entry.hash {
+                if !matches(&item_text(item)?, &entry.hash) {
                     let reason = if item.revision != entry.revision {
                         format!("rev {} -> {}", entry.revision, item.revision)
                     } else {
@@ -362,7 +360,7 @@ pub fn diff(p: &Project, baseline: &Baseline) -> Result<Diff> {
     for (id, entry) in &baseline.docs {
         match Document::load(&p.root, id) {
             Ok(doc) => {
-                if hash_doc(&doc)? != entry.hash {
+                if !matches(&crate::yaml::to_string(&doc)?, &entry.hash) {
                     diff.structural.push(format!(
                         "document {id} changed (rev {} -> {})",
                         entry.revision, doc.revision
@@ -375,7 +373,7 @@ pub fn diff(p: &Project, baseline: &Baseline) -> Result<Diff> {
     for (id, entry) in &baseline.collections {
         match Collection::load(&p.root, id) {
             Ok(c) => {
-                if hash_collection(&c)? != entry.hash {
+                if !matches(&crate::yaml::to_string(&c)?, &entry.hash) {
                     diff.structural.push(format!("collection {id} changed"));
                 }
             }
@@ -406,8 +404,7 @@ pub fn verify(p: &Project, baseline: &Baseline) -> Result<Vec<String>> {
         match p.items.get(id) {
             None => problems.push(format!("{id}: missing")),
             Some(item) => {
-                let hash = hash_item(item)?;
-                if hash != entry.hash {
+                if !matches(&item_text(item)?, &entry.hash) {
                     problems.push(format!("{id}: content differs from baseline"));
                 }
             }
@@ -416,7 +413,7 @@ pub fn verify(p: &Project, baseline: &Baseline) -> Result<Vec<String>> {
     for (id, entry) in &baseline.docs {
         match Document::load(&p.root, id) {
             Ok(doc) => {
-                if hash_doc(&doc)? != entry.hash {
+                if !matches(&crate::yaml::to_string(&doc)?, &entry.hash) {
                     problems.push(format!("document {id}: structure differs"));
                 }
             }
@@ -426,7 +423,7 @@ pub fn verify(p: &Project, baseline: &Baseline) -> Result<Vec<String>> {
     for (id, entry) in &baseline.collections {
         match Collection::load(&p.root, id) {
             Ok(c) => {
-                if hash_collection(&c)? != entry.hash {
+                if !matches(&crate::yaml::to_string(&c)?, &entry.hash) {
                     problems.push(format!("collection {id}: differs"));
                 }
             }
@@ -945,7 +942,37 @@ mod tests {
     fn hashes_are_stable() {
         let item = WorkItem::new("REQ-1", crate::model::Kind::Requirement(), "T");
         assert_eq!(hash_item(&item).unwrap(), hash_item(&item).unwrap());
-        assert_eq!(hash_item(&item).unwrap().len(), 64);
+        assert_eq!(hash_item(&item).unwrap().len(), 96);
+    }
+
+    /// Every entry of a baseline written by 0.1 holds a SHA-256 digest.
+    #[test]
+    fn a_baseline_of_the_first_version_still_verifies() {
+        use sha2::{Digest, Sha256};
+        let sha256 = |text: String| -> String {
+            Sha256::digest(text.as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect()
+        };
+        let root = committed("sha256");
+        let p = Project::load(&root).unwrap();
+        let mut b = create(&p, "old", Scope::Repo).unwrap();
+        for (id, entry) in &mut b.items {
+            entry.hash = sha256(p.items[id].to_text().unwrap());
+        }
+        for (id, entry) in &mut b.docs {
+            let doc = Document::load(&root, id).unwrap();
+            entry.hash = sha256(crate::yaml::to_string(&doc).unwrap());
+        }
+        assert!(!b.items.is_empty() && !b.docs.is_empty());
+        assert_eq!(verify(&p, &b).unwrap(), Vec::<String>::new());
+        assert!(diff(&p, &b).unwrap().is_empty());
+
+        let p = moved_on(&root);
+        assert!(!verify(&p, &b).unwrap().is_empty());
+        assert!(!diff(&p, &b).unwrap().changed.is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

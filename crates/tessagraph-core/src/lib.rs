@@ -31,6 +31,7 @@ pub mod acronym;
 pub mod baseline;
 pub mod config;
 pub mod conform;
+pub mod digest;
 pub mod doclib;
 pub mod docspec;
 pub mod graph;
