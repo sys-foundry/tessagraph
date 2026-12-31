@@ -1,5 +1,7 @@
 //! `tessagraph account`, and the options of `serve` about accounts.
 
+#![allow(clippy::unwrap_used)]
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
