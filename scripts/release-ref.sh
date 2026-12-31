@@ -15,14 +15,14 @@ case "$GITHUB_EVENT_NAME" in
     VERSION="$(awk -F'"' '/^\[/ { on = ($0 == "[workspace.package]") } on && /^version *=/ { print $2; exit }' Cargo.toml)"
     [ -n "$VERSION" ] || fail "no version in Cargo.toml"
     TAG="${INPUT_TAG:-v$VERSION}"
-    [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "a tag looks like v1.2.3"
+    git check-ref-format "refs/tags/$TAG" || fail "not a valid tag name"
     FOUND="$(git ls-remote --tags origin "refs/tags/$TAG")"
     if [ -n "$FOUND" ]; then
       REF="refs/tags/$TAG" NEW=false
     else
       [ "$GITHUB_REF" = refs/heads/main ] || fail "a new tag is created from main only"
       [ "$TAG" = "v$VERSION" ] || fail "main carries the version $VERSION, not $TAG"
-      grep -qF "## [$VERSION]" CHANGELOG.md || fail "no section for $VERSION in CHANGELOG.md"
+      awk -v head="## [$VERSION]" 'index($0, head) == 1 { found = 1 } END { exit !found }' CHANGELOG.md || fail "no section for $VERSION in CHANGELOG.md"
       REF="$GITHUB_SHA" NEW=true
     fi
     ;;

@@ -144,7 +144,20 @@ jobs:
           sha512sum --check --strict SHA512SUMS
           DEB="tessagraph_${TAG#v}_amd64.deb"
           [ -f "$DEB" ] || { echo "the package version does not match the tag $TAG" >&2; exit 1; }
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+          # A new tag goes on the commit that was tested. The creation fails if
+          # the tag appeared since, or on a second attempt: the check decides.
+          COMMIT="$(git rev-parse HEAD)"
+          if [ "$NEW" = "true" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$COMMIT" > /dev/null || true
+          fi
+          TAGGED="$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$TAG" --jq .sha)"
+          [ "$TAGGED" = "$COMMIT" ] || { echo "$TAG is on $TAGGED, the package was built from $COMMIT" >&2; exit 1; }
+          DRAFT="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2> /dev/null || true)"
+          if [ "$DRAFT" = "true" ]; then
+            # Left by an interrupted run: it gets the files of this one.
+            gh release upload "$TAG" "$DEB" SHA512SUMS --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" --draft=false --verify-tag --repo "$GITHUB_REPOSITORY"
+          elif [ "$DRAFT" = "false" ]; then
             # Never delete a release: its tag could not be used again. A file
             # it already has is the reference, only the missing ones are sent.
             PRESENT="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
@@ -170,13 +183,6 @@ jobs:
                 CHANGELOG.md > release-notes.md
             fi
             grep -q '[^[:space:]]' release-notes.md || { echo "no notes for $TAG in CHANGELOG.md" >&2; exit 1; }
-            # The files are attached to a draft, published once complete. A new
-            # tag is created at that moment, on the commit that was tested.
-            if [ "$NEW" = "true" ]; then
-              ON=(--target "$(git rev-parse HEAD)")
-            else
-              ON=(--verify-tag)
-            fi
-            gh release create "$TAG" "$DEB" SHA512SUMS "${ON[@]}" --title "$TAG" \
+            gh release create "$TAG" "$DEB" SHA512SUMS --verify-tag --title "$TAG" \
               --notes-file release-notes.md --repo "$GITHUB_REPOSITORY"
           fi
