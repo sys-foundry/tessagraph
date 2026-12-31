@@ -70,8 +70,14 @@ Three defects of 0.1.0 come first, because reviews and traceability rely on them
   - cross-references between sheets that follow each change, and lead to the
     other sheet with a click;
   - one small text file for each sheet, so that git shows what moved.
-- **Links seen and made from the margin** of a document or of a table: a symbol in
-  front of each object opens its links, and adds one by typing a few words.
+- **Links made in two clicks**, in a document or in a table: click the padlock in
+  the margin of an object, then the padlock of another one, even in another
+  document. A menu asks for the type of link when several are possible. A list
+  shows the links of each object, and those to check again.
+- **Contents frozen by the workflow.** An object that is in review, or further, no
+  longer accepts a change of its text or of its links; it must go back to draft
+  first. The states that allow changes are set for each object type, and the
+  server and the command line apply them too. Today nothing is frozen.
 - Review campaigns for a document or a baseline: reviewers, due date, progress.
 - Statuses of your own, and conditions on a transition, such as "all links are
   checked" or "two approvals".
