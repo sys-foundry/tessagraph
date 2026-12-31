@@ -442,6 +442,81 @@ export const sessionApi = {
     post<{ user: PersonDto }>("/api/auth/password", { current, password }),
 };
 
+/** Everything about someone that the administrators of the server see. */
+export interface AccountDto extends PersonDto {
+  active: boolean;
+  /** Has not chosen a password yet. */
+  invited: boolean;
+}
+
+/** Secret of an invitation: the server shows it once. */
+export interface InvitationDto {
+  login: string;
+  invitation: string;
+}
+
+export interface GrantDto {
+  kind: "user" | "group";
+  subject: string;
+  project: string;
+  role: Role;
+}
+
+export interface TokenDto {
+  id: number;
+  name: string;
+  project: string;
+  role: Role;
+  expires_at: number;
+}
+
+export interface JournalRowDto {
+  seq: number;
+  at: number;
+  actor: string;
+  action: string;
+  project: string;
+  target: string;
+  outcome: string;
+}
+
+export interface JournalQuery {
+  actor?: string;
+  project?: string;
+  before?: number;
+}
+
+const journalUrl = (path: string, q: JournalQuery): string => {
+  const given = Object.entries(q).filter(([, v]) => v).map(([k, v]) => [k, String(v)]);
+  return `/api/admin/${path}?${new URLSearchParams(given)}`;
+};
+const send = <T>(method: string, path: string, body?: unknown): Promise<T> =>
+  fetchGuarded(path, {
+    method,
+    ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  }).then((r) => json<T>(r));
+const rowsOf = <T>(path: string): Promise<T[]> => send<{ rows: T[] }>("GET", path).then((r) => r.rows);
+const user = (login: string): string => `/api/admin/users/${encodeURIComponent(login)}`;
+
+/** Accounts, roles, tokens and journal: they belong to the server, not to the
+ * project on screen. */
+export const accountsApi = {
+  users: () => rowsOf<AccountDto>("/api/admin/users"),
+  addUser: (body: { login: string; name: string; server_admin: boolean }) => post<InvitationDto>("/api/admin/users", body),
+  changeUser: (login: string, body: { active?: boolean; server_admin?: boolean }) => send<{ ok: boolean }>("PATCH", user(login), body),
+  invite: (login: string) => post<InvitationDto>(`${user(login)}/invitation`, {}),
+  endSessions: (login: string) => send<{ ok: boolean }>("DELETE", `${user(login)}/sessions`),
+  grants: (project: string) => rowsOf<GrantDto>(`/api/admin/roles?project=${encodeURIComponent(project)}`),
+  /** Without a role, it is taken back. */
+  setRole: (body: Omit<GrantDto, "role"> & { role: Role | null }) => send<{ ok: boolean }>("PUT", "/api/admin/roles", body),
+  tokens: () => rowsOf<TokenDto>("/api/auth/tokens"),
+  addToken: (body: { name: string; project: string; role: Role; days: number }) => post<{ token: string }>("/api/auth/tokens", body),
+  revokeToken: (id: number) => send<{ ok: boolean }>("DELETE", `/api/auth/tokens/${id}`),
+  journal: (q: JournalQuery) => rowsOf<JournalRowDto>(journalUrl("journal", q)),
+  journalCsvUrl: (q: JournalQuery) => journalUrl("journal.csv", q),
+  verifyJournal: () => send<{ entries: number; last_hash: string; broken_at: number | null }>("GET", "/api/admin/journal/verification"),
+};
+
 export const api = {
   /** v0.1.11 — projects: registry level, NEVER scoped. Goes through the
    * guarded fetch: it is the FIRST request of every boot — without a

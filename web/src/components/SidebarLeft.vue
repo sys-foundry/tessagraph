@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
-import { can, DOCS_SHOWN, addWorkspaceNode, allNodeDocs, doctreePaths, goToItem, loadCompare, moveDocToNode, openDoc, restoreFromTrash, showItems, store, trashDoc, type MainView } from "../store";
+import { administers, can, openAdmin, DOCS_SHOWN, addWorkspaceNode, allNodeDocs, doctreePaths, goToItem, loadCompare, moveDocToNode, openDoc, restoreFromTrash, showItems, store, trashDoc, type MainView } from "../store";
 import { api, type BaselineRowDto } from "../api";
 import WorkspaceNode from "./WorkspaceNode.vue";
 import Icon from "./Icon.vue";
-import { session } from "../session";
 
 /** Left menu: the four places, the documents in their folders, and the outline
  * of the one on screen. Versions and trash, less used, stay folded. */
@@ -236,8 +235,8 @@ async function addBaseline(): Promise<void> {
       </div>
     </div>
 
-    <div v-if="can('admin') || session.user?.server_admin" class="shrink-0 border-t border-line p-2">
-      <button class="openadmin flex h-10 w-full items-center gap-3 rounded-md px-3 text-left hover:bg-accent-soft" @click="store.adminOpen = true"><Icon name="settings" /> Administration</button>
+    <div v-if="administers()" class="shrink-0 border-t border-line p-2">
+      <button class="openadmin flex h-10 w-full items-center gap-3 rounded-md px-3 text-left hover:bg-accent-soft" @click="openAdmin()"><Icon name="settings" /> Administration</button>
     </div>
   </aside>
 </template>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
-import { goToItem, openDoc, saveNow, store } from "../store";
+import { administers, goToItem, openAdmin, openDoc, saveNow, store } from "../store";
 import { api, type SearchHit } from "../api";
 import { kindLabel } from "../labels";
 import Icon from "./Icon.vue";
@@ -53,7 +53,7 @@ const entries = computed<Entry[]>(() => {
   const actions: Entry[] = [
     { key: "home", group: "Go to", title: "Home", run: () => (store.view = "home") },
     { key: "trace", group: "Go to", title: "Traceability", run: () => (store.view = "trace") },
-    { key: "admin", group: "Go to", title: "Administration", run: () => (store.adminOpen = true) },
+    ...(administers() ? [{ key: "admin", group: "Go to", title: "Administration", run: () => openAdmin() }] : []),
     { key: "save", group: "Go to", title: "Save the changes", detail: "Ctrl S", run: () => void saveNow() },
   ];
   return [...docs, ...items, ...actions.filter((a) => has(a.title))];

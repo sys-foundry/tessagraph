@@ -19,7 +19,8 @@ minor version may change file formats or commands.
 - Opening a search result scrolls to the object.
 - Accounts, with local passwords or an identity provider (OpenID Connect, tested
   with Kanidm), a role per project, API tokens and a journal that shows later
-  changes. See [Accounts, roles and journal](docs/accounts.md).
+  changes. See [Accounts, roles and journal](docs/accounts.md). The administration
+  has a page for each.
 - `forbid_own_approval` in the project configuration.
 
 ### Changed

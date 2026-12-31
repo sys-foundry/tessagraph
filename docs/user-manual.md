@@ -178,10 +178,11 @@ project without editing its files:
 | Links | Words shown for each relation; new relations |
 | Documents and PDF | Template of each document, header, footer, paper and draft banner |
 | Projects | New project, deletion. Only with `--projects-dir` |
+| People, Roles, Journal, My access tokens | Only on a server with accounts: see [Accounts, roles and journal](accounts.md#in-the-web-interface) |
 | Server | Version, and what to back up |
 
-The changes are listed in words at the bottom of the page. Nothing is written
-before `Apply`. If somebody else changed the settings since you opened them, they
+The changes of the project are listed in words at the bottom of the page. Nothing
+is written before `Apply`. If somebody else changed the settings since you opened them, they
 are not overwritten: `Cancel` shows theirs.
 
 The settings are written in `.tessagraph/config.yaml`, `schema.yaml` and `docs/`,
@@ -190,8 +191,8 @@ other change. Removing a type or a relation is done
 [in the files](configuration.md).
 
 > [!NOTE]
-> Without authentication, whoever can reach the server can change these settings:
-> see [Exposing the server](#exposing-the-server).
+> With accounts, only the administrators of a project change its settings. Without
+> them, whoever can reach the server can: see [Exposing the server](#exposing-the-server).
 
 ## Serving projects
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, watchEffect } from "vue";
-import { boot, store, inDocument, pendingCount, saveNow, toggleSplit } from "./store";
+import { boot, store, inDocument, openAdmin, pendingCount, saveNow, toggleSplit } from "./store";
 import Topbar from "./components/Topbar.vue";
 import DocBar from "./components/DocBar.vue";
 import HelpPanel from "./components/HelpPanel.vue";
@@ -76,9 +76,11 @@ watchEffect(() => {
           You administer this server. That gives no access to the projects: give yourself a role in one first.
         </p>
         <button class="mt-4 h-9 rounded border border-line bg-surface px-4 text-sm" @click="boot()">Check again</button>
+        <button v-if="session.user?.server_admin" class="openadmin ml-2 mt-4 h-9 rounded bg-accent px-4 text-sm text-white" @click="openAdmin('roles')">Give a role</button>
       </template>
       <p v-else class="text-sm text-ink-soft">{{ store.status || "Loading…" }}</p>
     </main>
+    <ProjectPanels />
   </div>
   <div v-else class="relative flex h-full flex-col">
     <Topbar />

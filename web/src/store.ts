@@ -8,6 +8,7 @@
  * Only what is on screen is loaded: a project can hold a million items.
  */
 import { ref, reactive, computed, toRaw } from "vue";
+import { session } from "./session";
 import { api, routing, HttpError, type PatchConflictDto, type PendingEdit, type ItemDto, type ItemFullDto, type DocView, type BootstrapDto, type LinkDto, type LinkRelDto, type CompareDto, type CompareField, type CompareSegment, type ProjectInfoDto, type ProjectsDto, type Role } from "./api";
 
 /** v0.1.8 — last opened document, restored at boot: an F5 (typical
@@ -120,6 +121,8 @@ interface StoreState {
   helpOpen: boolean;
   /** The administration takes the whole window. */
   adminOpen: boolean;
+  /** Page of the administration on screen. */
+  adminPage: string;
   dataMenuOpen: boolean;
   redlineOpen: boolean;
   importOpen: boolean;
@@ -168,6 +171,7 @@ export const store = reactive<StoreState>({
   searchOpen: false,
   helpOpen: false,
   adminOpen: false,
+  adminPage: "general",
   dataMenuOpen: false,
   redlineOpen: false,
   importOpen: false,
@@ -1231,7 +1235,8 @@ export async function loadProjects(): Promise<ProjectsDto> {
   return prj;
 }
 
-const ROLES: Role[] = ["reader", "author", "reviewer", "admin"];
+/** From the least to the most: each includes the previous ones. */
+export const ROLES: Role[] = ["reader", "author", "reviewer", "admin"];
 
 /** The person has at least this role in the current project. Without accounts,
  * everything is allowed. The server checks it again: this only spares people
@@ -1239,6 +1244,14 @@ const ROLES: Role[] = ["reader", "author", "reviewer", "admin"];
 export function can(role: Role): boolean {
   const mine = store.projects.find((p) => p.id === store.projectId)?.role;
   return mine === undefined || ROLES.indexOf(mine) >= ROLES.indexOf(role);
+}
+
+/** Someone who has something to administer: this project, or the server. */
+export const administers = (): boolean => !!session.user?.server_admin || (store.projectId !== "" && can("admin"));
+
+export function openAdmin(page = "general"): void {
+  store.adminPage = page;
+  store.adminOpen = true;
 }
 
 /** v0.1.11 — synthetic document (e.g. TRC): read-only on the UI side. */
