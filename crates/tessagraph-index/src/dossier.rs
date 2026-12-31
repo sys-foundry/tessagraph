@@ -143,7 +143,7 @@ pub fn build(
     canon.push_str(&format!("audit={}\n", serde_json::to_string(&audit)?));
     let mut hasher = Sha256::new();
     hasher.update(canon.as_bytes());
-    let digest = format!("{:x}", hasher.finalize());
+    let digest = tessagraph_core::seal::hex(&hasher.finalize());
 
     let seal = signing_key.map(|k| tessagraph_core::seal::seal(k, &digest));
     let fingerprint = signing_key.map(tessagraph_core::seal::fingerprint);
