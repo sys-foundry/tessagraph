@@ -32,7 +32,7 @@ fn app() -> App {
     let project = Project::load(&root).unwrap();
     let mut index = Index::open(&root.join(Index::DEFAULT_PATH), &project.root).unwrap();
     index.sync().unwrap();
-    App::new(index, project, 0).unwrap()
+    App::new(index, project, Default::default()).unwrap()
 }
 
 fn send(app: &App, method: Method, path: &str, body: &Value) {
@@ -243,20 +243,19 @@ fn an_update_that_stopped_half_way_is_done_again_in_full() {
     let app = app();
     write_item(&app.root, "REQ-0002", "Lamp", "");
     crate::refresh_app_states(&app).unwrap();
-    // The index of another project, whose table cannot be read, stops the update.
-    let other = app.root.join("other");
-    std::fs::create_dir_all(other.join("tables")).unwrap();
-    std::fs::write(other.join("tables/bad.csv"), "kind,title\nrequirement,No id\n").unwrap();
-    let broken = Index::open_memory(&other).unwrap();
+    // An index that refuses the new item stops the update.
+    let broken = Index::open_memory(&app.root).unwrap();
+    broken.connection().execute_batch("DROP TABLE items").unwrap();
     let index = std::mem::replace(&mut *app.index.lock().unwrap(), broken);
+    write_item(&app.root, "REQ-0003", "Horn", "");
     assert!(crate::refresh_app_states(&app).is_err());
     *app.index.lock().unwrap() = index;
-    // What a half-done update can leave: states of a version that is gone. The
-    // files are those of the last good one.
+    // What a half-done update can leave: states of a version that is gone.
     let mut gone = Project::load(&app.root).unwrap();
     gone.items.clear();
-    *app.trace.lock().unwrap() = crate::trace::TraceState::from_project(&gone);
-    *app.search.lock().unwrap() = crate::search::SearchState::from_project(&gone).unwrap();
+    *app.trace.write().unwrap() = crate::trace::TraceState::from_project(&gone);
+    *app.search.write().unwrap() =
+        std::sync::Arc::new(crate::search::SearchState::from_project(&gone).unwrap());
     cached_project(&app).unwrap();
     assert!(crate::trace::impact(&app, "id=REQ-0002").is_ok());
     let found = crate::search::search_all(&app, "q=Lamp").unwrap();
@@ -360,11 +359,13 @@ fn a_change_behind_a_linked_file_or_during_the_start_is_seen() {
     let source = app.root.join("source.md");
     std::fs::write(&source, md("REQ-0002", "Linked", "")).unwrap();
     std::os::unix::fs::symlink(&source, app.root.join("items/REQ-0002.md")).unwrap();
-    let before = crate::state::tree_stamp(&app.root);
+    crate::refresh_app_states(&app).unwrap();
     std::fs::write(&source, md("REQ-0002", "Linked and changed", "")).unwrap();
-    assert_ne!(before, crate::state::tree_stamp(&app.root));
+    crate::refresh_app_states(&app).unwrap();
+    assert_eq!(item(&app, "REQ-0002")["title"], "Linked and changed");
 
-    // The stamp of a start is that of the files before they were read.
+    // The stamps of a start are those of the files before they were read.
+    let before = crate::state::Files::of(&app.root);
     let project = Project::load(&app.root).unwrap();
     let started = App::new(Index::open_memory(&app.root).unwrap(), project, before).unwrap();
     write_item(&app.root, "REQ-0001", "Changed meanwhile", "");
@@ -382,4 +383,157 @@ fn a_document_type_stays_in_its_folder() {
         assert!(crate::save_doctype(&app, id, r#"{"id":"x","label":"x","template":"spec"}"#).is_err());
     }
     crate::save_doctype(&app, "safety", r#"{"id":"x","label":"x","template":"spec"}"#).unwrap();
+}
+
+/// Every state that follows the edits, compared with the one built from the
+/// files alone.
+fn assert_like_new(app: &App) {
+    let project = Project::load(&app.root).unwrap();
+    let mut index = Index::open_memory(&app.root).unwrap();
+    index.sync().unwrap();
+    let fresh = App::new(index, project, Default::default()).unwrap();
+    assert_eq!(
+        cached_project(app).unwrap().items,
+        cached_project(&fresh).unwrap().items
+    );
+    let sorted = |app: &App| {
+        let mut v: Value = serde_json::from_str(&crate::trace::analysis(app, "").unwrap()).unwrap();
+        v["orphans"]
+            .as_array_mut()
+            .unwrap()
+            .sort_by_key(|id| id.to_string());
+        v
+    };
+    assert_eq!(sorted(app), sorted(&fresh));
+    for ask in [
+        |app: &App| crate::bootstrap(app).unwrap(),
+        |app: &App| crate::list_items(app, "bodies=1").unwrap(),
+        |app: &App| crate::list_items(app, "doc=srs").unwrap(),
+        |app: &App| crate::doc_view_json(app, "SRS").unwrap(),
+        |app: &App| crate::doc_spec_json(app, "SRS").unwrap(),
+        |app: &App| crate::schema_json(app),
+    ] {
+        assert_eq!(ask(app), ask(&fresh));
+    }
+    for word in ["Braking", "Lamp", "Horn", "Row", "must"] {
+        let found = |app: &App| {
+            let v: Value =
+                serde_json::from_str(&crate::search::search_all(app, &format!("q={word}")).unwrap()).unwrap();
+            let mut ids: Vec<String> = v["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r["id"].to_string())
+                .collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(found(app), found(&fresh), "{word}");
+    }
+}
+
+#[test]
+fn following_each_change_gives_the_state_of_a_new_start() {
+    let app = app();
+    let link = "links:\n  - rel: derived_from\n    to: REQ-0001\n";
+    write_item(&app.root, "REQ-0002", "Lamp", link);
+    write_item(
+        &app.root,
+        "REQ-0003",
+        "Horn",
+        "doc: SRS\nattrs:\n  priority: must\n",
+    );
+    crate::refresh_app_states(&app).unwrap();
+    assert_like_new(&app);
+    // Edits: the document, the state, an attribute, the links.
+    for (id, patch) in [
+        (
+            "REQ-0002",
+            json!({"title": "Horn", "attrs": {"priority": "must"}}),
+        ),
+        (
+            "REQ-0003",
+            json!({"status": "in_review", "attrs": {"priority": ""}}),
+        ),
+        (
+            "REQ-0002",
+            json!({"links": [{"rel": "derived_from", "to": "REQ-0003"}]}),
+        ),
+    ] {
+        crate::patch_item(&app, id, &patch).unwrap();
+        assert_like_new(&app);
+    }
+    // The target of a link leaves and returns; a table comes and goes.
+    crate::trash_move(&app, "item", "REQ-0003").unwrap();
+    assert_like_new(&app);
+    crate::item_create(&app, r#"{"kind":"testcase","title":"Lamp","doc":"SRS"}"#).unwrap();
+    assert_like_new(&app);
+    crate::trash_restore(&app, "item", "REQ-0003").unwrap();
+    assert_like_new(&app);
+    std::fs::create_dir_all(app.root.join("tables")).unwrap();
+    let csv = app.root.join("tables/io.csv");
+    for rows in ["REQ-0009,requirement,Row\n", "REQ-0009,requirement,Lamp\n", ""] {
+        std::fs::write(&csv, format!("id,kind,title\n{rows}")).unwrap();
+        crate::refresh_app_states(&app).unwrap();
+        assert_like_new(&app);
+    }
+    std::fs::remove_dir_all(&app.root).unwrap();
+}
+
+#[test]
+fn a_large_project_is_looked_at_in_the_background() {
+    let app = std::sync::Arc::new(app());
+    app.watch();
+    app.pretend_large();
+    write_item(&app.root, "REQ-0002", "Lamp", "");
+    // The reader is served at once, from the state that it finds.
+    assert_eq!(cached_project(&app).unwrap().items.len(), 1);
+    let started = std::time::Instant::now();
+    while cached_project(&app).unwrap().items.len() == 1 {
+        assert!(started.elapsed().as_secs() < 20, "never followed");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    // Its own writes do not wait for a look, and an item created outside is
+    // found by its identifier.
+    app.pretend_large();
+    crate::patch_item(&app, "REQ-0001", &json!({"title": "Horn"})).unwrap();
+    assert_eq!(item(&app, "REQ-0001")["title"], "Horn");
+    write_item(&app.root, "REQ-0003", "Row", "");
+    send(&app, Method::Get, "/api/item/REQ-0003", &json!({}));
+    assert_eq!(item(&app, "REQ-0003")["title"], "Row");
+    std::fs::remove_dir_all(&app.root).unwrap();
+}
+
+#[test]
+fn a_version_that_a_reader_holds_never_changes() {
+    let app = app();
+    let held = cached_project(&app).unwrap();
+    crate::patch_item(&app, "REQ-0001", &json!({"title": "Horn"})).unwrap();
+    assert_eq!(held.items["REQ-0001"].title, "Braking");
+    assert_eq!(cached_project(&app).unwrap().items["REQ-0001"].title, "Horn");
+}
+
+#[test]
+fn a_link_target_is_proposed_by_its_identifier_or_its_words() {
+    let app = app();
+    for n in 100..150 {
+        write_item(&app.root, &format!("REQ-0{n}"), "Lamp", "");
+    }
+    write_item(&app.root, "TC-0001", "Braking distance", "");
+    crate::refresh_app_states(&app).unwrap();
+    let ids = |typed: &str| -> Vec<String> {
+        let v: Value =
+            serde_json::from_str(&crate::search::suggest(&app, &format!("q={typed}")).unwrap()).unwrap();
+        let rows = v["rows"].as_array().unwrap();
+        rows.iter()
+            .map(|r| r["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(ids("req-014")[..2], ["REQ-0140", "REQ-0141"]);
+    assert_eq!(ids("req-").len(), 20);
+    let mut found = ids("braking");
+    found.sort();
+    assert_eq!(found, ["REQ-0001", "TC-0001"]);
+    assert!(ids("%22half").is_empty());
+    assert!(ids("").is_empty());
 }

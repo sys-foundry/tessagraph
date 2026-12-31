@@ -62,7 +62,12 @@ fn corpus_1200() -> PathBuf {
 
 fn app_for(root: &Path) -> crate::App {
     let project = Project::load(root).unwrap();
-    crate::App::new(Index::open_memory(&project.root).unwrap(), project, 0).expect("app state")
+    crate::App::new(
+        Index::open_memory(&project.root).unwrap(),
+        project,
+        Default::default(),
+    )
+    .expect("app state")
 }
 
 fn check(label: &str, d: std::time::Duration) {
@@ -88,7 +93,7 @@ fn charge_1200_objets_sous_deux_secondes_par_operation() {
     // Full petgraph analysis.
     let app = app_for(&root);
     let t = std::time::Instant::now();
-    let ana = trace::analysis(&app).unwrap();
+    let ana = trace::analysis(&app, "").unwrap();
     check("GET /api/trace/analysis", t.elapsed());
     assert!(!ana.is_empty(), "empty analysis");
 

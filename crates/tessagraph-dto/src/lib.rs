@@ -88,6 +88,15 @@ pub struct TraceAnalysisDto {
     pub orphans: Vec<String>,
 }
 
+/// Size of the traceability analysis, without the identifiers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TraceCountsDto {
+    pub nodes: usize,
+    pub edges: usize,
+    pub cycles: usize,
+    pub orphans: usize,
+}
+
 /// An impact line: affected item and its depth from the source.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ImpactRowDto {
@@ -284,6 +293,9 @@ pub struct BulkStatusDto {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GridItemDto {
     pub id: String,
+    /// Composite identifier (`type-context-number`), as in the exported PDF.
+    #[serde(default)]
+    pub uid: String,
     pub kind: String,
     pub title: String,
     pub status: String,
