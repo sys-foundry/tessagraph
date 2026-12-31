@@ -1,0 +1,38 @@
+# Build artifacts
+target/
+out/
+.tessagraph/build/
+web/dist/
+
+# Dependencies
+web/node_modules/
+
+# Generated load corpus (scripts/gen-load-corpus.py itself stays versioned)
+corpora/
+
+# Shipped packages and archives (they live on the Drive, not in the repo)
+*.deb
+*.zip
+
+# Derivable indexes (rebuilt on first boot)
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.db
+
+# Local test evidence and artifacts
+docs/preuve-e2e-*.txt
+web/test-results/
+web/playwright-report/
+
+# OS
+.DS_Store
+dist/
+
+# Frontend bundle is built by CI (build-web.sh), not committed.
+crates/tessagraph-server/assets/web/*
+!crates/tessagraph-server/assets/web/.gitkeep
+
+# Python bytecode (embeds local paths)
+__pycache__/
+*.pyc

@@ -1,0 +1,8 @@
+target/
+out/
+.tessagraph/build/
+.tessagraph/baselines/
+.tessagraph/index.sqlite
+.tessagraph/index.sqlite-shm
+.tessagraph/index.sqlite-wal
+.tessagraph/doctree.json

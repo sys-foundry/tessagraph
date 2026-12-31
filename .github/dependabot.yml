@@ -1,0 +1,20 @@
+# Dependency updates: cargo (workspace), npm (web/), GitHub actions.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+    # typescript >=7 (the native rewrite) removes `typescript/lib/tsc`, which
+    # vue-tsc needs. Remove this when vue-tsc supports it.
+    ignore:
+      - dependency-name: typescript
+        versions: [">=7"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

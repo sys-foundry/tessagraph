@@ -1,0 +1,239 @@
+<script setup lang="ts">
+import { watch, reactive, computed, ref, type Ref } from "vue";
+import { store, selectedItem, pastState, editField, pushAttr, removeLink, pushLinks } from "../store";
+import { api, type HistoryDto, type CommentsDto } from "../api";
+
+/** Right panel with tabs — v0.1.5: Properties / Review / History,
+ * actually fed (outgoing links, comments, history). */
+const tab = ref<"props" | "review" | "hist">("props");
+
+const form = reactive({ title: "", status: "", context: "", owner: "", section: "" });
+
+const fields = ["title", "status", "context", "owner", "section"] as const;
+
+// The form follows the item: another selection, another project, or a value
+// changed in another view or by a save.
+watch(
+  () => [store.projectId, ...fields.map((f) => selectedItem.value?.[f] ?? "")],
+  () => {
+    for (const f of fields) form[f] = selectedItem.value?.[f] ?? "";
+  },
+  { immediate: true },
+);
+
+function edit(field: keyof typeof form): void {
+  const it = selectedItem.value;
+  if (it && !frozen.value) editField(it.id, field, form[field]);
+}
+
+/** Nothing to edit: a table row, or the past state that the document shows. */
+const frozen = computed(() => !!selectedItem.value?.readonly || pastState.value);
+
+/** Last question asked for each list. */
+const asked = new WeakMap<object, number>();
+
+/** Loads something about the selected item. The answer is dropped if the
+ * selection, or the project, has changed in the meantime, or if it was asked
+ * again since. */
+async function forSelection<T>(target: Ref<T | null>, load: (id: string) => Promise<T>): Promise<void> {
+  const id = store.selectedId;
+  const project = store.projectId;
+  const run = (asked.get(target) ?? 0) + 1;
+  asked.set(target, run);
+  target.value = null;
+  if (!selectedItem.value || !id) return;
+  const answer = await load(id).catch(() => null);
+  if (run === asked.get(target) && id === store.selectedId && project === store.projectId) target.value = answer;
+}
+
+// ---- Review: decisions + comments ---------------------------------------
+const comments = ref<CommentsDto | null>(null);
+/** What is being written, for each item: a comment never moves to another. */
+const drafts = reactive<Record<string, string>>({});
+const draftKey = computed(() => `${store.projectId}\n${store.selectedId ?? ""}`);
+const newComment = computed({
+  get: () => drafts[draftKey.value] ?? "",
+  set: (text: string) => {
+    drafts[draftKey.value] = text;
+  },
+});
+
+const loadComments = (): Promise<void> => forSelection(comments, api.comments);
+
+function decide(decision: "reviewed" | "approved" | "rejected"): void {
+  const it = selectedItem.value;
+  if (it && !frozen.value && pushAttr(it.id, { review: decision })) store.status = `Decision "${decision}" queued`;
+}
+
+async function sendComment(): Promise<void> {
+  const it = selectedItem.value;
+  const draft = newComment.value;
+  const body = draft.trim();
+  const key = draftKey.value;
+  if (!it || !body) return;
+  try {
+    await api.addComment({ item: it.id, actor: "local", body });
+    // What was written since it was sent stays.
+    if (drafts[key] === draft) delete drafts[key];
+    store.status = "Comment added";
+    await loadComments();
+  } catch (err) {
+    store.status = `Comment rejected: ${err instanceof Error ? err.message : String(err)}`;
+  }
+}
+
+// ---- History ------------------------------------------------------------
+const history = ref<HistoryDto | null>(null);
+
+const loadHistory = (): Promise<void> => forSelection(history, api.history);
+
+watch(
+  () => [store.projectId, store.selectedId, selectedItem.value?.revision, tab.value],
+  () => {
+    if (tab.value === "review") void loadComments();
+    if (tab.value === "hist") void loadHistory();
+  },
+);
+
+const links = computed(() => selectedItem.value?.links ?? []);
+const attrs = computed(() => Object.entries(selectedItem.value?.attrs ?? {}));
+/** v0.1.20 — creation / edit of outgoing links (traceability):
+ * rel from the typed vocabulary (store.linkRels), target picked among
+ * items (datalist). Same PENDING queue as the other edits. */
+const newRel = ref(store.linkRels[0]?.rel ?? "derived_from");
+const newTo = ref("");
+const editing = ref("");
+const editRel = ref("");
+const editTo = ref("");
+
+// An open link edit belongs to the item it was opened on.
+watch(
+  () => [store.projectId, store.selectedId, frozen.value],
+  () => {
+    editing.value = "";
+  },
+);
+
+function addLink(): void {
+  const item = selectedItem.value;
+  const to = newTo.value.trim();
+  if (frozen.value) return;
+  if (!item || !to) {
+    store.status = "Link: enter the target id";
+    return;
+  }
+  pushLinks(item.id, newRel.value, to);
+  newTo.value = "";
+}
+
+function startEditLink(rel: string, to: string): void {
+  editing.value = rel + "|" + to;
+  editRel.value = rel;
+  editTo.value = to;
+}
+
+function applyEditLink(id: string, oldRel: string, oldTo: string): void {
+  const to = editTo.value.trim();
+  const rel = editRel.value;
+  editing.value = "";
+  if (frozen.value || !to || (rel === oldRel && to === oldTo)) return;
+  removeLink(id, oldRel, oldTo);
+  pushLinks(id, rel, to);
+}
+</script>
+
+<template>
+  <aside class="flex w-72 shrink-0 flex-col border-l border-line bg-surface text-sm">
+    <div class="flex shrink-0 border-b border-line text-xs">
+      <button class="rtab flex-1 py-2" :class="{ 'border-b-2 border-accent font-semibold text-accent': tab === 'props' }" @click="tab = 'props'">Properties</button>
+      <button class="rtab flex-1 py-2" :class="{ 'border-b-2 border-accent font-semibold text-accent': tab === 'review' }" @click="tab = 'review'">Review</button>
+      <button class="rtab flex-1 py-2" :class="{ 'border-b-2 border-accent font-semibold text-accent': tab === 'hist' }" @click="tab = 'hist'">History</button>
+    </div>
+
+    <div class="min-h-0 flex-1 overflow-auto px-3 py-3 text-xs">
+      <template v-if="selectedItem">
+        <!-- Properties -->
+        <template v-if="tab === 'props'">
+          <h2 class="flex items-center gap-2 text-sm font-semibold">
+            {{ selectedItem.id }}
+            <span v-if="selectedItem.readonly" class="rounded bg-warn/10 px-1.5 py-0.5 text-[10px] text-warn">CSV — read-only</span>
+          </h2>
+          <label for="prop-title" class="mt-2 block text-ink-soft">Title</label>
+          <input id="prop-title" class="propin mt-0.5" :readonly="frozen" v-model="form.title" @input="edit('title')" />
+          <label for="prop-status" class="mt-2 block text-ink-soft">Status</label>
+          <select id="prop-status" class="propin mt-0.5" :disabled="frozen" v-model="form.status" @change="edit('status')">
+            <option v-for="s in store.boot?.statuses ?? []" :key="s" :value="s">{{ s }}</option>
+          </select>
+          <label for="prop-context" class="mt-2 block text-ink-soft">Context</label>
+          <input id="prop-context" class="propin mt-0.5" :readonly="frozen" v-model="form.context" @input="edit('context')" />
+          <label for="prop-owner" class="mt-2 block text-ink-soft">Owner</label>
+          <input id="prop-owner" class="propin mt-0.5" :readonly="frozen" v-model="form.owner" @input="edit('owner')" />
+          <label for="prop-section" class="mt-2 block text-ink-soft">Section</label>
+          <input id="prop-section" class="propin mt-0.5" :readonly="frozen" v-model="form.section" @input="edit('section')" />
+          <h3 class="mt-3 text-xs font-semibold uppercase tracking-wide text-ink-soft">Attributes</h3>
+          <p v-for="[k, v] in attrs" :key="k" class="mt-0.5 break-all text-ink-soft"><b class="text-ink">{{ k }}</b>: {{ v }}</p>
+          <h3 class="mt-3 text-xs font-semibold uppercase tracking-wide text-ink-soft">Outgoing links</h3>
+          <div v-for="l in links" :key="l.rel + l.to" class="mt-0.5 flex items-center gap-1">
+            <template v-if="!frozen && editing === l.rel + '|' + l.to">
+              <select v-model="editRel" class="linkeditrel h-5 rounded border border-line bg-surface text-[11px]" :aria-label="'Edited relation of ' + selectedItem.id">
+                <option v-for="r in store.linkRels" :key="r.rel" :value="r.rel">{{ r.rel }}</option>
+              </select>
+              <input v-model="editTo" list="tessagraph-item-ids" class="linkeditto h-5 min-w-0 flex-1 rounded border border-line bg-surface px-1 text-[11px]" :aria-label="'New target (was: ' + l.to + ')'" @keydown.enter="applyEditLink(selectedItem!.id, l.rel, l.to)" @keydown.escape="editing = ''" />
+              <button class="h-5 w-5 rounded text-accent hover:bg-accent-soft" title="Apply edited link" @click="applyEditLink(selectedItem!.id, l.rel, l.to)">✓</button>
+            </template>
+            <template v-else>
+              <button class="linkgo flex-1 truncate rounded px-1 text-left text-accent hover:bg-accent-soft" :title="'Open ' + l.to" @click="store.selectedId = l.to">{{ l.rel }} → {{ l.to }}</button>
+              <button v-if="!frozen" class="h-5 w-5 rounded text-ink-soft hover:bg-accent-soft" :title="'Edit ' + l.rel + ' → ' + l.to" @click="startEditLink(l.rel, l.to)">✎</button>
+              <button v-if="!frozen" class="h-5 w-5 rounded text-ink-soft hover:bg-accent-soft" :title="'Remove ' + l.rel" @click="removeLink(selectedItem!.id, l.rel, l.to)">×</button>
+            </template>
+          </div>
+          <p v-if="links.length === 0" class="text-ink-soft">no links</p>
+          <div v-if="!frozen" class="mt-1 flex items-center gap-1">
+            <select v-model="newRel" class="linknewrel h-5 rounded border border-line bg-surface text-[11px]" aria-label="New link relation">
+              <option v-for="r in store.linkRels" :key="r.rel" :value="r.rel">{{ r.rel }}</option>
+            </select>
+            <input v-model="newTo" list="tessagraph-item-ids" placeholder="Target id" class="linknewto h-5 min-w-0 flex-1 rounded border border-line bg-surface px-1 text-[11px]" aria-label="New link target" @keydown.enter="addLink" />
+            <button class="subbtn text-accent" data-testid="link-add" title="Add the link" @click="addLink">+ Link</button>
+          </div>
+          <datalist id="tessagraph-item-ids">
+            <option v-for="i in store.items" :key="i.id" :value="i.id" />
+          </datalist>
+          <div v-if="!frozen && store.split.open" class="mt-2">
+            <button class="subbtn text-accent" @click="store.split.selectedId && pushLinks(selectedItem!.id, store.linkRels[0]?.rel ?? 'derived_from', store.split.selectedId)">+ Link to selection B</button>
+          </div>
+        </template>
+
+        <!-- Review -->
+        <template v-else-if="tab === 'review'">
+          <h2 class="text-sm font-semibold">{{ selectedItem.id }}</h2>
+          <div class="mt-2 flex gap-1">
+            <button class="dec-relu subbtn flex-1" :disabled="frozen" @click="decide('reviewed')">Reviewed</button>
+            <button class="dec-approve subbtn flex-1 text-accent" :disabled="frozen" @click="decide('approved')">Approve</button>
+            <button class="dec-refuse subbtn flex-1 text-warn" :disabled="frozen" @click="decide('rejected')">Reject</button>
+          </div>
+          <h3 class="mt-3 text-xs font-semibold uppercase tracking-wide text-ink-soft">Comments</h3>
+          <div v-for="t in comments?.threads ?? []" :key="String(t.uid ?? t.body)" class="cmt mt-1 rounded border border-line bg-canvas px-2 py-1">
+            <span class="font-medium">{{ t.author ?? "?" }}</span>
+            <span class="ml-1 text-ink-soft">{{ t.body }}</span>
+          </div>
+          <p v-if="(comments?.threads ?? []).length === 0" class="text-ink-soft">no comments</p>
+          <textarea v-model="newComment" aria-label="New comment" class="newcmt mt-2 min-h-[2.4rem] w-full rounded border border-line bg-canvas px-2 py-1 outline-none focus:border-accent" placeholder="New comment…" />
+          <button class="cmtsubmit mt-1 w-full rounded bg-accent px-2 py-1 text-white" @click="sendComment">Post</button>
+        </template>
+
+        <!-- History -->
+        <template v-else>
+          <h2 class="text-sm font-semibold">{{ selectedItem.id }}</h2>
+          <div v-for="(r, k) in history?.revisions ?? []" :key="k" class="histrow mt-1 rounded border border-line bg-canvas px-2 py-1">
+            <span class="font-medium">r{{ r.revision ?? k }}</span>
+            <span v-if="r.actor" class="ml-1">{{ r.actor }}</span>
+            <span v-if="r.at" class="ml-1 text-ink-soft">{{ r.at }}</span>
+          </div>
+          <p v-if="(history?.revisions ?? []).length === 0" class="hist-empty mt-1 text-ink-soft">no revision recorded</p>
+        </template>
+      </template>
+
+      <p v-else class="text-ink-soft">Select an item to see its properties.</p>
+    </div>
+  </aside>
+</template>

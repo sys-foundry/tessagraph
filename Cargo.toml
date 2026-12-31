@@ -1,0 +1,45 @@
+[workspace]
+exclude = ["crates/tiny_http"]
+resolver = "2"
+members = ["crates/tessagraph-core", "crates/tessagraph-index", "crates/tessagraph-dto", "crates/tessagraph-typst", "crates/tessagraph-layout", "crates/tessagraph-server", "crates/tessagraph-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/sys-foundry/tessagraph"
+
+# Lints applied to every crate (ANSSI Rust, language-guarantees section).
+# `unsafe_code` is forbidden: no unsafe extension is justified here.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+# Clippy lints aligned with the guide: no implicit panic, no
+# unchecked indexing — v0.1.2: unwrap/expect/panic/indexing move to
+# DENY (only tests keep the right to unwrap/expect, via
+# `cfg_attr(test, allow(...))` at the top of each crate); risky casts
+# are flagged (warn) and fixed one by one (`TryFrom`, `saturating_*`).
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "warn"
+cast_possible_truncation = "warn"
+cast_sign_loss = "warn"
+cast_possible_wrap = "warn"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
+# ANSSI (integers chapter): without this option, an overflow is silently
+# truncated in release. A panic is better than a wrong value in a
+# requirements repository.
+overflow-checks = true
+# The dev/test profiles are untouched: debug-assertions and overflow-checks
+# are on by default there, and the guide forbids disabling them.
+
+[patch.crates-io]
+tiny_http = { path = "crates/tiny_http" }

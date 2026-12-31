@@ -1,0 +1,1 @@
+| a | b |\n|---|---|\n| 1 | 2 |\n\n: Caption (tab: T1)\n

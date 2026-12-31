@@ -1,0 +1,23 @@
+# Link check of the documentation (.github/workflows/docs.yml).
+# Local run: lychee --config lychee.toml .
+
+include_fragments = "anchor-only"
+# Published files only: no dependency, build result or test input.
+exclude_path = [
+    "node_modules",
+    "target",
+    "corpora",
+    "fuzz/corpus",
+    "crates/tiny_http",
+    # Pages embedded in the program: their paths are routes of the server.
+    "crates/tessagraph-server/assets/(static|ui|web)",
+    "web/index.html",
+]
+exclude = [
+    # Addresses of the user's own machine.
+    "^https?://(localhost|127\\.0\\.0\\.1)",
+    # The form asks for a GitHub login.
+    "^https://github\\.com/sys-foundry/tessagraph/security/advisories/new$",
+]
+max_retries = 3
+timeout = 20

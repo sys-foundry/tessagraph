@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security flaw
+    url: https://github.com/sys-foundry/tessagraph/security/advisories/new
+    about: Report it in private
+  - name: Documentation
+    url: https://github.com/sys-foundry/tessagraph/blob/main/docs/README.md
+    about: Guides and reference

@@ -1,0 +1,31 @@
+# CodeRabbit manual trigger (repos < 10 stars get no auto re-review on push).
+# Run this workflow (Actions -> "Trigger CodeRabbit review" -> Run) to post
+# @coderabbitai review on every open PR; CodeRabbit picks the comment up and
+# analyzes the latest changes. Use "@coderabbitai full review" in the input
+# for a full-review pass instead.
+name: Trigger CodeRabbit review
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: 'CodeRabbit command to post (without the @ handle is implicit)'
+        required: false
+        default: 'review'
+        type: string
+permissions:
+  pull-requests: write
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Post @coderabbitai comment on every open PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          CMD: ${{ inputs.command || 'review' }}
+        run: |
+          prs="$(gh pr list --state open --json number -q '.[].number')"
+          for pr in $prs; do
+            echo "Triggering on #$pr"
+            gh pr comment "$pr" --body "@coderabbitai $CMD" || echo "failed on #$pr"
+          done

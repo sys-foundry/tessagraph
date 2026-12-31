@@ -1,0 +1,495 @@
+/**
+ * Typed API layer — DTOs mirroring `crates/tessagraph-dto` (the shared
+ * serde contract), consumed by the store. No business logic here: just
+ * types and fetch calls.
+ */
+
+export interface BootstrapDto {
+  project: { name: string; key: string };
+  kinds: { kind: string; label: string; prefix: string }[];
+  statuses: string[];
+  workflow: Record<string, string[]>;
+  docs: { id: string; title: string; kinds?: string[]; synthetic?: boolean }[];
+  attr_keys: string[];
+  total: number;
+  kind_counts: Record<string, number>;
+  by_status: Record<string, number>;
+  trace?: { cycles: number; orphans: number };
+  baselines?: { name: string; at?: string }[];
+}
+
+export interface LinkDto {
+  rel: string;
+  to: string;
+}
+
+export interface LinkRelDto {
+  rel: string;
+  from: string;
+  to: string;
+}
+
+export interface LinkRelsDto {
+  rows: LinkRelDto[];
+  total: number;
+}
+
+export interface ItemDto {
+  id: string;
+  uid: string;
+  kind: string;
+  title: string;
+  status: string;
+  revision: number;
+  owner: string;
+  doc: string;
+  section: string;
+  context: string;
+  /** Statement: always in a document, on request in the grid. */
+  body_md?: string;
+  readonly?: boolean;
+  links?: LinkDto[];
+  attrs?: Record<string, string>;
+}
+
+export interface ItemFullDto extends ItemDto {
+  body_md: string;
+}
+
+export interface DocSection {
+  name: string;
+  items: ItemDto[];
+}
+
+export interface DocView {
+  id: string;
+  title: string;
+  sections: DocSection[];
+}
+
+export interface GridItemsDto {
+  items: ItemDto[];
+  /** v0.1.15 — server total (all pages), returned by /items. */
+  total?: number;
+}
+
+export interface SearchHit {
+  id: string;
+  title: string;
+  snippet?: string;
+}
+
+export interface TraceAnalysis {
+  cycles: string[][];
+  orphans: string[];
+}
+
+export interface BaselineRowDto {
+  name: string;
+  created?: string;
+  scope?: string;
+  items?: number;
+  docs?: number;
+  vcs?: string;
+}
+
+export interface BaselinesDto {
+  rows: BaselineRowDto[];
+  total: number;
+}
+
+/** v0.1.7 — JSON redline (Oxynote-style inline diff). */
+export interface CompareItem { id: string; kind: string; title: string; section?: string; }
+export interface CompareField { field: string; label: string; from: string; to: string; }
+export interface CompareSegment { op: "equal" | "insert" | "delete"; text: string; }
+export interface CompareChanged {
+  id: string; kind: string; title: string;
+  moved?: { from: string; to: string } | null;
+  fields: CompareField[];
+  segments: CompareSegment[];
+}
+export interface CompareDto {
+  doc_id: string; from: string; to: string;
+  counts: { added: number; removed: number; changed: number };
+  added: CompareItem[]; removed: CompareItem[]; changed: CompareChanged[];
+}
+
+export interface ImportResultDto {
+  imported: number;
+  table: string;
+}
+
+/** A field that the server did not take, and why. */
+export interface PatchConflictDto {
+  field: string;
+  reason?: string;
+  changed_at_revision?: number;
+  current?: unknown;
+}
+
+/** A save can be accepted in part: `applied` and `conflicts` name fields. */
+export interface PatchOutcomeDto {
+  ok: boolean;
+  id: string;
+  revision: number;
+  applied: string[];
+  conflicts: PatchConflictDto[];
+  status?: string;
+  note?: string;
+}
+
+export interface CreateItemResultDto {
+  id?: string;
+}
+
+export interface CommentThreadDto {
+  uid?: number;
+  item?: string;
+  author?: string;
+  body?: string;
+  resolved?: boolean;
+  [k: string]: unknown;
+}
+
+export interface CommentsDto {
+  id?: string;
+  threads: CommentThreadDto[];
+  approvals?: unknown[];
+}
+
+export interface HistoryDto {
+  id: string;
+  fields: Record<string, unknown>;
+  revisions: { revision?: number; at?: string; actor?: string; fields?: Record<string, unknown>; [k: string]: unknown }[];
+}
+
+/** Edited field, stacked in the PENDING queue (deduped by id+field). */
+export interface PendingEdit {
+  id: string;
+  field: string;
+  value: string;
+  /** Revision that the author of the edit had in front of them. */
+  baseRevision: number;
+  /** Why the server did not take it, once a save was tried. */
+  refused?: string;
+}
+
+export interface PatchBody {
+  actor: string;
+  base_revision: number;
+  title?: string;
+  status?: string;
+  context?: string;
+  owner?: string;
+  section?: string;
+  body_md?: string;
+  links?: LinkDto[];
+  attrs?: Record<string, string>;
+}
+
+/** v0.1.11 — multi-project routing: `projectId` set by the store at boot
+ * and on every switch; all business requests go under
+ * `/api/p/<projectId>/...`. Empty -> `/api` (default project). */
+export const routing = { projectId: "" };
+const base = (): string => (routing.projectId ? `/api/p/${routing.projectId}` : "/api");
+/** Business fetch: automatic per-project prefix. */
+/** v0.1.11 — concurrency limiter: the boot fires ~30 requests in
+ * a burst (bootstrap, doc, 23 item bodies, items, linkrels, doctree...).
+ * Beyond 6 connections/host, Chromium queues the following ones
+ * and a wedged keep-alive socket can leave them there forever (observed
+ * in the probe: `boot()` hangs, blank page, no `[acc]` server-side).
+ * We cap at 4 simultaneous fetches — each response frees its slot. */
+const MAX_INFLIGHT = 4;
+let inflight = 0;
+const waiters: (() => void)[] = [];
+async function withSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (inflight >= MAX_INFLIGHT) {
+    await new Promise<void>((resolve) => waiters.push(resolve));
+  }
+  inflight++;
+  try {
+    return await fn();
+  } finally {
+    inflight--;
+    waiters.shift()?.();
+  }
+}
+
+/** v0.1.11 — guarded fetch: timeout (abort), then ONE replay on a healthy
+ * socket. Only reads are replayed: a write whose answer is late may well
+ * have been done, and sending it again would do it twice. */
+async function fetchGuarded(url: string, init?: RequestInit, timeoutMs?: number): Promise<Response> {
+  const reads = (init?.method ?? "GET") === "GET";
+  const retries = reads ? 1 : 0;
+  timeoutMs ??= reads ? 4_000 : 60_000;
+  return withSlot(async () => {
+    for (let attempt = 0; ; attempt++) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      try {
+        return await fetch(url, { ...init, signal: ctrl.signal });
+      } catch (err) {
+        const aborted = err instanceof DOMException && err.name === "AbortError";
+        if (aborted && attempt < retries) continue;
+        throw err;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  });
+}
+
+/** `from`: the project that the request belongs to, the current one unless a
+ * suite of requests started in another. */
+const jfetch = (path: string, init?: RequestInit, from = base()): Promise<Response> =>
+  fetchGuarded(`${from}${path.startsWith("/") ? "" : "/"}${path}`, init);
+
+async function json<T>(resp: Response): Promise<T> {
+  if (!resp.ok) throw new HttpError(resp.status, await resp.text());
+  return (await resp.json()) as T;
+}
+
+/** An answer of the server that is not a success. */
+export class HttpError extends Error {
+  readonly status: number;
+  /** Fields that the server refused, when it says so. */
+  readonly conflicts: PatchConflictDto[];
+
+  constructor(status: number, body: string) {
+    let detail = body;
+    let conflicts: PatchConflictDto[] = [];
+    try {
+      const parsed = JSON.parse(body) as {
+        error?: string;
+        message?: string;
+        current?: { conflicts?: PatchConflictDto[] };
+      };
+      detail = parsed.message ?? parsed.error ?? body;
+      conflicts = parsed.current?.conflicts ?? [];
+    } catch {
+      /* not JSON: the text is the message */
+    }
+    super(`HTTP ${status}: ${detail}`);
+    this.status = status;
+    this.conflicts = conflicts;
+  }
+}
+
+export interface ProjectInfoDto {
+  id: string;
+  name: string;
+  default?: boolean;
+}
+
+export interface ProjectsDto {
+  multi_project_mode: boolean;
+  default_id: string;
+  projects: ProjectInfoDto[];
+}
+
+export const api = {
+  /** v0.1.11 — projects: registry level, NEVER scoped. Goes through the
+   * guarded fetch: it is the FIRST request of every boot — without a
+   * timeout, a wedged socket left `boot()` hanging in `status:""` forever. */
+  projects: () => fetchGuarded("/api/projects").then((r) => json<ProjectsDto>(r)),
+  createProject: (id: string, name: string) =>
+    fetchGuarded("/api/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, name }),
+    }).then((r) => json<ProjectInfoDto>(r)),
+
+  bootstrap: () => jfetch("/bootstrap").then((r) => json<BootstrapDto>(r)),
+  docView: (id: string) =>
+    // v0.1.9 — the server serializes the typed DocViewDto { doc: { id, title },
+    // sections, count }; the adapter normalizes to the flat DocView
+    // expected by the store (bug: doc.title undefined -> empty h1.doctitle,
+    // zero height, E2E stuck on the title click).
+    jfetch(`doc/${encodeURIComponent(id)}`)
+      .then((r) => json<Partial<DocView> & { doc?: { id: string; title: string } }>(r))
+      .then((d): DocView => ({
+        id: d.id ?? d.doc?.id ?? id,
+        title: d.title ?? d.doc?.title ?? "",
+        sections: d.sections ?? [],
+      })),
+  items: () =>
+    jfetch("/items").then((r) => json<GridItemsDto>(r)),
+  /** v0.1.15 — exhaustive grid: the server paginates /items (default 200,
+   * max 2,000 per call); we loop `offset` until `total` is exhausted so
+   * the Grid View shows ALL items (RevoGrid virtualizes the
+   * rows). The 2,000/call bound is respected (never bypassed). The
+   * statements come only with `bodies`. */
+  itemsAll: async (bodies = false): Promise<GridItemsDto> => {
+    const PAGE = 2_000;
+    const query = `limit=${PAGE}${bodies ? "&bodies=1" : ""}`;
+    const first = await jfetch(`/items?${query}`).then((r) => json<GridItemsDto>(r));
+    const out = [...first.items];
+    const total = first.total ?? out.length;
+    while (out.length < total) {
+      const page = await jfetch(`/items?${query}&offset=${out.length}`).then((r) => json<GridItemsDto>(r));
+      if (!page.items.length) break;
+      out.push(...page.items);
+    }
+    return { items: out, total };
+  },
+  item: (id: string, from = base()) =>
+    jfetch(`item/${encodeURIComponent(id)}`, undefined, from).then((r) =>
+      json<ItemFullDto>(r),
+    ),
+  search: (q: string) =>
+    jfetch(`search?q=${encodeURIComponent(q)}`).then((r) =>
+      json<{ rows: SearchHit[] }>(r),
+    ),
+  trace: () =>
+    jfetch("/trace/analysis").then((r) => json<TraceAnalysis>(r)),
+  linkrels: () =>
+    jfetch("/linkrels").then((r) => json<LinkRelsDto>(r)),
+  baselines: () =>
+    jfetch("/baselines").then((r) => json<BaselinesDto>(r)),
+  createBaseline: (name: string) =>
+    jfetch("/baselines", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    }).then((r) => json<Record<string, unknown>>(r)),
+  /** v0.1.6 — composite UIDs (id -> `type-context-number`, like the PDF). */
+  uidmap: () =>
+    jfetch("/uidmap").then((r) => json<Record<string, string>>(r)),
+  /** v0.1.8 — nested workspaces (recursive tree; the server normalizes
+   * the legacy `folders` format on read). */
+  doctree: () => jfetch("/doctree").then((r) => json<{ nodes?: unknown[] }>(r)),
+  putDoctree: (tree: { nodes: unknown[] }) =>
+    jfetch("/doctree", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(tree),
+    }).then((r) => json<Record<string, unknown>>(r)),
+  history: (id: string) =>
+    jfetch(`history?id=${encodeURIComponent(id)}`).then((r) => json<HistoryDto>(r)),
+  comments: (id: string) =>
+    jfetch(`comments?id=${encodeURIComponent(id)}`).then((r) => json<CommentsDto>(r)),
+  addComment: (payload: Record<string, unknown>) =>
+    jfetch("/comments", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then((r) => json<Record<string, unknown>>(r)),
+  docspec: (id: string) =>
+    jfetch(`docspec/${encodeURIComponent(id)}`).then((r) => json<Record<string, unknown>>(r)),
+  putDocspec: (id: string, spec: Record<string, unknown>) =>
+    jfetch(`docspec/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(spec),
+    }).then((r) => json<Record<string, unknown>>(r)),
+
+  /** Item creation (`POST /api/item`) — returns the new item's id. */
+  createItem: async (payload: { kind: string; title: string; doc?: string; attrs?: Record<string, string> }, from = base()): Promise<string> => {
+    const resp = await jfetch("/item", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }, from);
+    const text = await resp.text();
+    if (!resp.ok) throw new HttpError(resp.status, text);
+    let id = "";
+    try {
+      id = (JSON.parse(text) as CreateItemResultDto).id ?? "";
+    } catch {
+      /* non-JSON response: regex extraction below */
+    }
+    if (!id) {
+      // Linear scan (alphanumeric tokens) + anchored test: avoids the
+      // super-linear backtracking of /[A-Za-z]+-\d+/g (ReDoS).
+      const tokens = text.match(/[A-Za-z0-9-]+/g)?.filter((t) => /^[A-Za-z]+-[0-9]+$/.test(t));
+      id = tokens ? (tokens[tokens.length - 1] ?? "") : "";
+    }
+    if (!id) throw new Error(`id not found in: ${text.slice(0, 120)}`);
+    return id;
+  },
+
+  traceImpactUrl: (id: string) => `${base()}/trace/impact?id=${encodeURIComponent(id)}`,
+  diagramSvgUrl: (id: string, folio = 1) => `${base()}/doc/${encodeURIComponent(id)}/diagram.svg?folio=${folio}`,
+  /** Number of folios of a diagram: the server writes it on the drawing. */
+  diagramFolios: (id: string, folio = 1) =>
+    jfetch(`doc/${encodeURIComponent(id)}/diagram.svg?folio=${folio}`)
+      .then((r) => (r.ok ? r.text() : ""))
+      .then((svg) => Number(/data-folios="(\d+)"/.exec(svg)?.[1] ?? 1)),
+  diagramPdfUrl: (id: string, format: "a3" | "a4") =>
+    `${base()}/doc/${encodeURIComponent(id)}/diagram.pdf?format=${format}`,
+  docPdfUrl: (id: string) => `${base()}/doc/${encodeURIComponent(id)}/export.pdf`,
+  docXlsxUrl: (id: string) => `${base()}/doc/${encodeURIComponent(id)}/export.xlsx`,
+  redlineUrl: (id: string, from: string, to: string) =>
+    `${base()}/doc/${encodeURIComponent(id)}/redline.pdf?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+
+  /** v0.1.7 — JSON redline (Oxynote-style inline diff in the Document View).
+   * v0.1.15 — guard widened to 120 s: on a large document (167 items and
+   * more) the server computation exceeds the default 4 s timeout, and the
+   * modal/baseline click let the compare die silently. */
+  redlineJson: (id: string, from: string, to: string) =>
+    fetchGuarded(`${base()}/doc/${encodeURIComponent(id)}/redline?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, undefined, 120_000).then((r) => json<CompareDto>(r)),
+
+  /** PATCH of an item (PENDING queue drained by the store, never on blur). */
+  patch: (id: string, body: PatchBody, from = base()) =>
+    jfetch(`item/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }, from).then((r) => json<PatchOutcomeDto>(r)),
+
+  /**
+   * Excel import (Import modal) — raw bytes, name sanitized
+   * server-side; a 200 response = reingestion complete.
+   */
+  importXlsx: (name: string, bytes: ArrayBuffer) =>
+    jfetch(`import/xlsx?name=${encodeURIComponent(name)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: bytes,
+    }).then((r) => json<ImportResultDto>(r)),
+
+  /** v0.1.20 — generic trash (kind: item | doc | collection | table). */
+  trashMove: (kind: "item" | "doc" | "collection" | "table", id: string) =>
+    jfetch("/trash", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind, id }),
+    }).then((r) => json<Record<string, unknown>>(r)),
+  trashList: () =>
+    jfetch("/trash").then((r) =>
+      json<{ items: { kind: string; id: string; title: string; label: string }[] }>(r),
+    ),
+  trashRestore: (kind: "item" | "doc" | "collection" | "table", id: string) =>
+    jfetch("/trash/restore", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind, id }),
+    }).then((r) => json<Record<string, unknown>>(r)),
+  /** New section: it exists through its first item. Both requests go to the
+   * project where it was asked, even if another one is opened meanwhile. */
+  createSection: async (name: string, kind: string, doc: string): Promise<string> => {
+    const from = base();
+    const id = await api.createItem({ kind, title: `Section ${name}`, doc }, from);
+    await api.patch(id, { actor: "local", base_revision: 1, section: name }, from);
+    return id;
+  },
+  /** Duplication (paste): new id, same document/type/title/attrs + body, in
+   * the project of the original. */
+  duplicateItem: async (id: string): Promise<string> => {
+    const from = base();
+    const it = await api.item(id, from);
+    const nid = await api.createItem({
+      kind: it.kind ?? "requirement",
+      title: `${it.title ?? id} (copy)`,
+      doc: it.doc,
+      attrs: it.attrs ?? {},
+    }, from);
+    if (it.body_md) await api.patch(nid, { actor: "paste", base_revision: 1, body_md: it.body_md }, from);
+    return nid;
+  },
+  deleteProject: (id: string) =>
+    fetchGuarded(`/api/projects?id=${encodeURIComponent(id)}`, { method: "DELETE" }).then((r) =>
+      json<Record<string, unknown>>(r),
+    ),
+};
+

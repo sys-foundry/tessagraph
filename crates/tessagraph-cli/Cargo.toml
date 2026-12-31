@@ -1,0 +1,50 @@
+[package]
+name = "tessagraph-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "tessagraph command line interface"
+
+[[bin]]
+name = "tessagraph"
+path = "src/main.rs"
+
+[dependencies]
+unicode-normalization = "0.1.26"
+craft-jsonrpc = { git = "https://github.com/storytold/craft-libs", rev = "8625c2b5c9f94f10e4b44aaaf2b3e37fcb473e30", version = "0.1.0" }
+tessagraph-core = { path = "../tessagraph-core", version = "0.1.0" }
+tessagraph-index = { path = "../tessagraph-index", version = "0.1.0" }
+tessagraph-server = { path = "../tessagraph-server", version = "0.1.0" }
+tessagraph-typst = { path = "../tessagraph-typst", version = "0.1.0" }
+tessagraph-layout = { path = "../tessagraph-layout", version = "0.1.0" }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+serde_json = "1.0.157"
+
+[package.metadata.deb]
+revision = ""
+name = "tessagraph"
+maintainer = "arbrefleur <22933447+arbrefleur@users.noreply.github.com>"
+copyright = "2026, Sys Foundry"
+license-file = ["../../LICENSE", "0"]
+section = "devel"
+priority = "optional"
+depends = "$auto"
+recommends = "git"
+extended-description = """\
+Requirements, architecture, tests, risks and changes kept as text files in
+git, with traceability, baselines and an embedded web interface.
+The Typst binary that renders the PDF documents is included, under the
+Apache-2.0 licence."""
+assets = [
+    ["target/release/tessagraph", "usr/bin/", "755"],
+    ["../../target/deb-typst/typst", "usr/lib/tessagraph/typst", "755"],
+    ["../../target/deb-typst/LICENSE", "usr/share/doc/tessagraph/typst/LICENSE", "644"],
+    ["../../target/deb-typst/NOTICE", "usr/share/doc/tessagraph/typst/NOTICE", "644"],
+    ["../../LICENSE-APACHE", "usr/share/doc/tessagraph/LICENSE-APACHE", "644"],
+    ["../../README.md", "usr/share/doc/tessagraph/README.md", "644"],
+]
+
+[lints]
+workspace = true

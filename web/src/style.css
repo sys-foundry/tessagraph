@@ -1,0 +1,74 @@
+@import "tailwindcss";
+
+/*
+ * Sober Oxynote-style tokens (Apache-2.0): light neutral background, thin
+ * 1 px borders, readable type, zero decoration. All in Tailwind v4 (@theme).
+ */
+@theme {
+  --color-canvas: #fafaf9; /* app background */
+  --color-surface: #ffffff; /* cards / panels */
+  --color-ink: #1c2321; /* primary text */
+  --color-ink-soft: #5c6b66; /* secondary text */
+  --color-line: #e4e7e5; /* thin borders */
+  --color-accent: #2f6f5e; /* sober accent (deep green) */
+  --color-accent-soft: #e7f0ed; /* light accent backgrounds */
+  --color-warn: #b4531f; /* CSV badges / sensitive states */
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+    sans-serif;
+  --font-reading: "Source Serif 4", ui-serif, Georgia, serif;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  @apply bg-canvas text-ink font-sans antialiased;
+}
+
+/* Centered reading width (Document view) — full width elsewhere. */
+.reading-width {
+  @apply mx-auto w-full max-w-[860px];
+}
+
+/* Statements: the blocks that the base reset flattens (paragraph spacing,
+ * list markers, headings, tables, code) get their shape back. */
+.tiptap-body .ProseMirror {
+  @apply outline-none;
+}
+.tiptap-body .ProseMirror > * + * {
+  @apply mt-2;
+}
+.tiptap-body ul {
+  @apply list-disc pl-6;
+}
+.tiptap-body ol {
+  @apply list-decimal pl-6;
+}
+.tiptap-body :is(h1, h2, h3, h4, h5, h6) {
+  @apply font-semibold;
+}
+.tiptap-body h1 {
+  @apply text-lg;
+}
+.tiptap-body blockquote {
+  @apply border-l-2 border-line pl-3 text-ink-soft;
+}
+.tiptap-body code {
+  @apply rounded bg-canvas px-1 font-mono text-[0.9em];
+}
+.tiptap-body pre {
+  @apply overflow-x-auto rounded bg-canvas p-2;
+}
+.tiptap-body table {
+  @apply w-full border-collapse text-sm;
+}
+.tiptap-body :is(th, td) {
+  @apply border border-line px-2 py-1 text-left align-top;
+}
+.tiptap-body th {
+  @apply bg-canvas font-semibold;
+}

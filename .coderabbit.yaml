@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+reviews:
+  # Vendored libraries, generated bundles and lock files are not reviewed.
+  path_filters:
+    - "!crates/tiny_http/**"
+    - "!crates/tessagraph-server/assets/**"
+    - "!fuzz/corpus/**"
+    - "!**/Cargo.lock"
+    - "!**/package-lock.json"
+  auto_review:
+    # Dependabot bumps are checked by CI; skip CodeRabbit reviews on them.
+    ignore_usernames:
+      - "dependabot[bot]"
