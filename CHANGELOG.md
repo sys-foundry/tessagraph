@@ -21,6 +21,8 @@ minor version may change file formats or commands.
 - On a very large project, a change made outside the server shows within about a
   minute instead of a second.
 - A large tree of workspaces starts folded.
+- Diagrams are laid out by `elk-layout`, a Rust port of the Eclipse Layout Kernel
+  (EPL-2.0, see [third-party licences](crates/tessagraph-server/assets/vendor/THIRD-PARTY-LICENSES.md)).
 
 ### Fixed
 

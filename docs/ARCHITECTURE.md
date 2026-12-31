@@ -89,6 +89,11 @@ Diagrams follow another path: `tessagraph-layout` spreads the graph over A3 or A
 sheets and draws the SVG that the browser shows; `tessagraph-typst` adds the
 frame (ISO 5457) and the title block (ISO 7200) for the PDF.
 
+Blocks and links are placed by `elk-layout`, a Rust port of the Eclipse Layout
+Kernel, behind the `LayoutEngine` trait. Blocks keep the order they have in the
+sheet, so a new block does not shuffle the others. This library is under EPL-2.0,
+used unmodified: `deny.toml` accepts that licence for it and its parts only.
+
 ## Security
 
 - The server listens on `127.0.0.1` unless `--host` says otherwise. It has no

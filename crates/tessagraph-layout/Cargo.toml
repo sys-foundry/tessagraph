@@ -4,11 +4,13 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Automatic diagram layout (elkrs), ISO 7200 folios, deterministic SVG"
+description = "Automatic diagram layout (ELK), ISO 7200 folios, deterministic SVG"
 
 [dependencies]
 tessagraph-core = { path = "../tessagraph-core", version = "0.1.0" }
 anyhow = "1"
+elk-layout = "=0.12.7"
+serde_json = "1"
 svg = "0.18"
 
 [lints]
