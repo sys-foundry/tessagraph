@@ -8,6 +8,8 @@ minor version may change file formats or commands.
 
 ### Added
 
+- `Dockerfile`, to build a container image from the package of a release. See
+  [Docker](docs/docker.md).
 - Accounts, with local passwords or an identity provider (OpenID Connect, tested
   with Kanidm), a role per project, API tokens and a journal that shows later
   changes. See [Accounts, roles and journal](docs/accounts.md).

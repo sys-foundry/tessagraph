@@ -1,4 +1,4 @@
-# Dependency updates: cargo (workspace), npm (web/), GitHub actions.
+# Dependency updates: cargo (workspace), npm (web/), GitHub actions, base image.
 version: 2
 updates:
   - package-ecosystem: cargo
@@ -18,3 +18,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    # The package is built for Debian 13: only the digest moves.
+    ignore:
+      - dependency-name: debian
+        update-types: ["version-update:semver-major"]
