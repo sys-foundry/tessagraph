@@ -50,7 +50,7 @@ command line. **No**: absent.
 | Suspect links | **Partly**: command line, based on file dates | 0.2.0 for the rule, 0.5.0 for the interface |
 | Links to another project, to a web address, to OSLC | **No** | 0.5.0, then 0.6.0 |
 | Baselines | **Yes**, for the project, a document or a collection | |
-| Collections of documents | **Partly**: collections of objects, on the command line | 0.5.0 |
+| Collections: documents that go together, each at a chosen revision, open or closed | **Partly**: collections of objects, on the command line. A release does not close them | 0.4.0 |
 
 ## Tests
 

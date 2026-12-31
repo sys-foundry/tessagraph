@@ -30,6 +30,8 @@ open an [issue](https://github.com/sys-foundry/tessagraph/issues).
 - **Administration pages** in the web interface: people and roles, then object
   types, attributes, workflow, document types and templates. The server already
   has the routes for the project settings; the interface does not use them yet.
+- **An icon for each object type**, chosen with a search among the Tabler Icons
+  built into the application, and stored with the project.
 - **A server ready for large projects.** Today the server and the page load every
   object of a project. They must ask the index for what is on screen.
 - **A container image** with each release.
@@ -70,10 +72,22 @@ Three defects of 0.1.0 come first, because reviews and traceability rely on them
 - Electronic signature: the person signs in again to sign a given revision, and
   the meaning of the signature is kept.
 - Notifications by e-mail for the objects and documents that you follow.
+- **Collections of documents.** A baseline says what the project was at one
+  moment. A collection says what goes together for a purpose: the specification,
+  the test plan and the risk file of a release or of an audit, each at the
+  baseline chosen for it. Today a collection only lists objects, on the command
+  line. What is missing:
+  - documents as members, each at a given baseline or in its current state;
+  - pages in the web interface to create, fill, compare and print a collection;
+  - a closed state that holds: today, a released collection can still gain or
+    lose objects, and a new release replaces the former one without a trace;
+  - a check that shows the links leaving the collection, before it is closed;
+  - a review campaign on a whole collection, and a new collection started from
+    a former one for the next release.
 
 ## 0.5.0: trace and reuse
 
-- Coverage matrix, impact analysis, suspect objects and collections in the web
+- Coverage matrix, impact analysis, and the list of suspect objects in the web
   interface. They exist today on the command line or in the API.
 - Saved searches, shared with the project, and filters on any attribute.
 - Dashboards: coverage, progress and open risks, on screen and as PDF.
@@ -105,6 +119,7 @@ Three defects of 0.1.0 come first, because reviews and traceability rely on them
 ## Later
 
 - Product variants, chosen by features.
+- An idea, not decided: icons for the statuses and for the values of a field.
 - Risk analysis tables such as FMEA, with their computed levels.
 - Faster or optional engines for search and storage. The current search engine,
   Tantivy, is a solid base; no change is planned.
