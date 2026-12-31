@@ -11,7 +11,7 @@ serde-saphyr = "3.2"
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 base64 = "0.23"
 csv = "1"
 # Ordered map whose copy is immediate: the server publishes a new version of a
