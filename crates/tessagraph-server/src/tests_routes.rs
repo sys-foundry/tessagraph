@@ -231,6 +231,7 @@ fn resolve_request_urls_scopees_et_erreurs() {
         default_id: "proj-a".to_string(),
         projects: std::sync::RwLock::new(Default::default()),
         allowed_hosts: Vec::new(),
+        access: None,
     };
     // Scoped URL: rewritten into the internal route, app = the right project.
     let (app, rew) =
@@ -816,6 +817,8 @@ fn local() -> crate::Listen {
         host: std::net::Ipv4Addr::LOCALHOST.into(),
         port: 0,
         allowed_hosts: Vec::new(),
+        access: None,
+        open: false,
     }
 }
 

@@ -75,6 +75,7 @@ fn setup_multi(extra: &[&str]) -> (u16, PathBuf) {
         default_id: "proj-a".to_string(),
         projects: std::sync::RwLock::new(Default::default()),
         allowed_hosts: Vec::new(),
+        access: None,
     };
     std::thread::spawn(move || {
         let _ = serve_registry(server, Arc::new(reg));
@@ -174,6 +175,7 @@ fn mono_projet_refuse_creation_et_sert_par_defaut() {
         dir: None,
         default_id: "solo".to_string(),
         allowed_hosts: Vec::new(),
+        access: None,
         projects: std::sync::RwLock::new(
             [(
                 "solo".to_string(),

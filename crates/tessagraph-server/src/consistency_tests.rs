@@ -294,6 +294,8 @@ fn live_events_are_sent_as_they_were_framed() {
     let (_id, rx, _) = hub.subscribe_at("ana".into(), None);
     hub.publish(r#"{"type":"edit"}"#.into());
     let mut stream = crate::SseStream {
+        still_open: None,
+        checked: std::time::Instant::now(),
         rx,
         buf: Vec::new(),
         pos: 0,
