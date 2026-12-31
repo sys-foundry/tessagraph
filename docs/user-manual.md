@@ -178,7 +178,7 @@ project without editing its files:
 | Page | What it changes |
 |---|---|
 | General | Name and main colour of the project |
-| Item types | Names of the types, their fields and which are required; new types |
+| Item types | Names and icons of the types, their fields and which are required; new types |
 | Life cycle | Statuses that may follow each other, for all types or for one |
 | Links | Words shown for each relation; new relations |
 | Documents and PDF | Template of each document, header, footer, paper and draft banner |

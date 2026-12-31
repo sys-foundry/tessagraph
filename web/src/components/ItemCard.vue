@@ -7,6 +7,7 @@ import { Markdown } from "@tiptap/markdown";
 import { TableKit } from "@tiptap/extension-table";
 import { humanise, kindLabel } from "../labels";
 import Icon from "./Icon.vue";
+import TypeIcon from "./TypeIcon.vue";
 import { sameStatement, savedMarkdown } from "../markdown";
 import type { ItemDto } from "../api";
 
@@ -157,7 +158,7 @@ const statusClass = computed(() => {
     <!-- Number, type and status in small; the title is what one reads. -->
     <div class="flex h-6 items-center gap-2 text-xs text-ink-soft">
       <span class="card-uid shrink-0">{{ uidOf(item.id) }}</span>
-      <span class="shrink-0">{{ kindLabel(item.kind) }}</span>
+      <span class="flex shrink-0 items-center gap-1"><TypeIcon :kind="item.kind" :size="15" /> {{ kindLabel(item.kind) }}</span>
       <span class="pill-status shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium" :class="statusClass" :title="'Revision ' + item.revision">{{ humanise(item.status) }}</span>
       <span v-if="item.readonly" class="shrink-0 rounded bg-warn/10 px-1.5 py-0.5 text-[11px] text-warn" title="Comes from a table file: edit the file">Read-only</span>
       <span v-if="!locked && !cmp" class="ordtools ml-auto shrink-0 gap-1">

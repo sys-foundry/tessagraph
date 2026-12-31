@@ -539,6 +539,8 @@ pub struct BootstrapKindDto {
     pub kind: String,
     pub label: String,
     pub prefix: String,
+    /// Name in the icon library; empty when none was chosen.
+    pub icon: String,
     pub count: i64,
 }
 

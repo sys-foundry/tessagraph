@@ -1804,6 +1804,7 @@ fn bootstrap(app: &App) -> Result<String> {
             kind: t.id.clone(),
             label: t.label.clone(),
             prefix: t.prefix.clone(),
+            icon: t.icon.clone(),
             count: 0,
         })
         .collect();
@@ -3251,12 +3252,23 @@ fn check_prefix(prefix: &str) -> Result<()> {
     Ok(())
 }
 
+/// The name of an icon, never a path. An unknown one is accepted: the library of
+/// another version may hold it.
+fn check_icon(icon: &str) -> Result<()> {
+    let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    if !icon.chars().all(plain) {
+        anyhow::bail!("the icon `{icon}` can only hold small letters, digits and `-`");
+    }
+    Ok(())
+}
+
 fn save_schema(app: &App, body: &str) -> Result<String> {
     let mut schema: tessagraph_core::schema::Schema =
         serde_json::from_str(body).context("invalid metamodel payload")?;
     schema.verify().map_err(|e| anyhow::anyhow!("{e}"))?;
     let mut warnings: Vec<String> = Vec::new();
     for t in &schema.types {
+        check_icon(&t.icon).with_context(|| format!("type `{}`", t.id))?;
         tessagraph_core::present::check_card_path(&app.root, &t.card)
             .map_err(|e| anyhow::anyhow!("type `{}`: {e}", t.id))?;
         if let Some(w) = tessagraph_core::present::compile_warning(&app.root, &t.card) {

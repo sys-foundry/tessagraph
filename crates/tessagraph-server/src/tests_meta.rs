@@ -295,6 +295,21 @@ fn a_prefix_never_leads_out_of_the_project() {
 }
 
 #[test]
+fn the_icon_of_a_type_is_a_name() {
+    let app = app_for("icon");
+    for bad in ["../secret", "a/b", "Car", "a b", "<svg>"] {
+        let saved = edited_schema(&app, |s| s["types"][0]["icon"] = json!(bad));
+        assert!(saved.is_err(), "{bad:?}");
+    }
+    // Unknown here, and kept: another version may draw it.
+    edited_schema(&app, |s| s["types"][0]["icon"] = json!("not-drawn-yet")).unwrap();
+    let boot: Value = serde_json::from_str(&crate::bootstrap(&app).unwrap()).unwrap();
+    assert_eq!(boot["kinds"][0]["icon"], "not-drawn-yet");
+    let file = std::fs::read_to_string(app.root.join(".tessagraph/schema.yaml")).unwrap();
+    assert!(file.contains("icon: not-drawn-yet"), "{file}");
+}
+
+#[test]
 fn a_relation_added_to_the_types_can_be_chosen() {
     let app = app_for("rels");
     let rows = |app: &App| -> Vec<Value> {
