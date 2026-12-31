@@ -192,6 +192,7 @@ jobs:
           sha512sum --check --strict SHA512SUMS
           DEB="tessagraph_${TAG#v}_amd64.deb"
           [ -f "$DEB" ] || { echo "the package version does not match the tag $TAG" >&2; exit 1; }
+          FILES=("$DEB" SHA512SUMS) # what a release holds
           # A new tag goes on the commit that was tested. The creation fails if
           # the tag appeared since, or on a second attempt: the check decides.
           COMMIT="$(git rev-parse HEAD)"
@@ -205,7 +206,7 @@ jobs:
             # A published release is final: it is checked, never changed.
             mkdir published
             gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir published
-            for FILE in "$DEB" SHA512SUMS; do
+            for FILE in "${FILES[@]}"; do
               [ -f "published/$FILE" ] || { echo "$TAG is published without $FILE: a new version is needed" >&2; exit 1; }
             done
             (cd published && sha512sum --check --strict SHA512SUMS)
@@ -214,7 +215,7 @@ jobs:
           fi
           if [ "$DRAFT" = "true" ]; then
             # Left by an interrupted run: it gets the files of this one.
-            gh release upload "$TAG" "$DEB" SHA512SUMS --clobber --repo "$GITHUB_REPOSITORY"
+            gh release upload "$TAG" "${FILES[@]}" --clobber --repo "$GITHUB_REPOSITORY"
           else
             # Without notes, those of the version in CHANGELOG.md.
             if [ -n "$NOTES" ]; then
@@ -226,15 +227,14 @@ jobs:
             grep -q '[^[:space:]]' release-notes.md || { echo "no notes for $TAG in CHANGELOG.md" >&2; exit 1; }
             # Without --draft, gh deletes the release when the publication
             # returns an error, and the tag of a deleted release is lost.
-            gh release create "$TAG" "$DEB" SHA512SUMS --draft --verify-tag --title "$TAG" \
+            gh release create "$TAG" "${FILES[@]}" --draft --verify-tag --title "$TAG" \
               --notes-file release-notes.md --repo "$GITHUB_REPOSITORY"
           fi
           # The repository makes published releases immutable: the files are
           # read back from the draft before that.
           mkdir draft
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir draft
-          cmp "$DEB" "draft/$DEB"
-          cmp SHA512SUMS draft/SHA512SUMS
+          for FILE in "${FILES[@]}"; do cmp "$FILE" "draft/$FILE"; done
           gh release edit "$TAG" --draft=false --verify-tag --repo "$GITHUB_REPOSITORY"
 
   # After the release, which decides what the latest version is.
