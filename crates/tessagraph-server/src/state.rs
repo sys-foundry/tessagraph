@@ -50,6 +50,7 @@ pub struct App {
     /// Shared traceability state (petgraph).
     pub trace: RwLock<trace::TraceState>,
     pub analysis: Mutex<trace::Analysis>,
+    pub linked: Mutex<trace::LinkedTables>,
     /// Shared search state (Tantivy in RAM).
     pub search: RwLock<Arc<search::SearchState>>,
     view: RwLock<Arc<View>>,
@@ -176,6 +177,7 @@ impl App {
             schema: Mutex::new(project.schema.clone()),
             trace: RwLock::new(trace::TraceState::from_project(&project)),
             analysis: Mutex::new(None),
+            linked: Mutex::default(),
             search: RwLock::new(Arc::new(search::SearchState::from_project(&project)?)),
             view: RwLock::new(Arc::new(View::new(project))),
             pace: Mutex::new(Pace {
@@ -391,6 +393,7 @@ fn follow(
         let graph = trace::TraceState::from_project(&project);
         *app.trace.write().unwrap_or_else(|e| e.into_inner()) = graph;
         *app.analysis.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *app.linked.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
         return Ok(View::new(project));
     }
     let changed: Vec<&WorkItem> = step

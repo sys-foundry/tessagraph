@@ -4,6 +4,29 @@ This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 version numbers follow [Semantic Versioning](https://semver.org/). Before 1.0, a
 minor version may change file formats or commands.
 
+## [Unreleased]
+
+### Added
+
+- Traceability table by pages (`GET /api/trace/linked`), and link targets
+  proposed while you type (`GET /api/suggest`).
+- Opening a search result scrolls to the object.
+
+### Changed
+
+- The web server answers a hundred people on a million objects: see
+  [Benchmark](docs/benchmark.md#many-people-at-once).
+- The web interface loads and draws what is on screen only. The grid of all
+  objects comes by pages of 2,000, and its filters are applied by the server.
+- On a very large project, a change made outside the server shows within about a
+  minute instead of a second.
+- A large tree of workspaces starts folded.
+
+### Fixed
+
+- A save could fail when the browser reused a connection that the server was
+  closing.
+
 ## [0.1.0] - 2026-12-31
 
 First public release.

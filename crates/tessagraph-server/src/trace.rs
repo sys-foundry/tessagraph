@@ -16,12 +16,16 @@ use petgraph::Direction;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tessagraph_core::model::WorkItem;
-use tessagraph_dto::{ImpactDto, ImpactRowDto, TraceAnalysisDto, TraceCountsDto};
+use tessagraph_dto::{
+    ImpactDto, ImpactRowDto, LinkedDto, LinkedRowDto, TraceAnalysisDto, TraceCountsDto, TraceItemDto,
+};
 
 struct Node {
     id: String,
     /// False for an identifier that is only named by a link.
     present: bool,
+    /// Kind of the item, empty when it is not present.
+    kind: String,
 }
 
 /// Shared traceability graph: nodes = item ids, edges
@@ -52,6 +56,7 @@ impl TraceState {
         let n = self.graph.add_node(Node {
             id: id.to_string(),
             present: false,
+            kind: String::new(),
         });
         self.nodes.insert(id.to_string(), n);
         n
@@ -61,10 +66,43 @@ impl TraceState {
         self.graph.node_weight(n).is_some_and(|node| node.present)
     }
 
-    fn set_present(&mut self, n: NodeIndex, present: bool) {
+    /// Whether the node is an item, and of which kind.
+    fn set_item(&mut self, n: NodeIndex, kind: Option<&str>) {
         if let Some(node) = self.graph.node_weight_mut(n) {
-            node.present = present;
+            node.present = kind.is_some();
+            node.kind = kind.unwrap_or_default().to_string();
         }
+    }
+
+    fn kind(&self, n: NodeIndex) -> &str {
+        self.graph.node_weight(n).map_or("", |node| &node.kind)
+    }
+
+    /// The items at the other end of the links of a node, whoever carries them.
+    fn neighbours(&self, n: NodeIndex) -> impl Iterator<Item = NodeIndex> + '_ {
+        self.graph
+            .neighbors_undirected(n)
+            .filter(move |m| *m != n && self.present(*m))
+    }
+
+    /// Rows of a traceability table, sorted by identifier.
+    fn table(&self, kind: &str, others: &[&str]) -> Table {
+        let mut rows: Vec<NodeIndex> = self
+            .graph
+            .node_indices()
+            .filter(|n| self.present(*n) && self.kind(*n) == kind)
+            .collect();
+        rows.sort_by_key(|n| self.graph.node_weight(*n).map(|node| node.id.as_str()));
+        let gaps = rows
+            .iter()
+            .copied()
+            .filter(|n| {
+                !others
+                    .iter()
+                    .all(|o| self.neighbours(*n).any(|m| self.kind(m) == *o))
+            })
+            .collect();
+        Table { rows, gaps }
     }
 
     fn id(&self, n: NodeIndex) -> String {
@@ -110,11 +148,12 @@ impl TraceState {
             .map(|l| (l.rel.as_str(), l.to.as_str()))
             .collect();
         links.sort_unstable();
-        if self.present(from) && self.links_from(from) == links {
+        let kind = item.kind.as_str();
+        if self.present(from) && self.kind(from) == kind && self.links_from(from) == links {
             return;
         }
         self.version += 1;
-        self.set_present(from, true);
+        self.set_item(from, Some(kind));
         self.detach_links(from);
         for l in &item.links {
             let to = self.node(&l.to);
@@ -126,7 +165,7 @@ impl TraceState {
     pub fn remove_item(&mut self, id: &str) {
         if let Some(&n) = self.nodes.get(id) {
             self.version += 1;
-            self.set_present(n, false);
+            self.set_item(n, None);
             self.detach_links(n);
         }
     }
@@ -187,6 +226,88 @@ pub fn analysis(app: &App, raw_query: &str) -> Result<String> {
         })?);
     }
     Ok(serde_json::to_string(&*dto)?)
+}
+
+/// Items of a traceability table. A node keeps its index for good.
+struct Table {
+    rows: Vec<NodeIndex>,
+    /// Those that lack a neighbour of one of the kinds.
+    gaps: Vec<NodeIndex>,
+}
+
+/// Last tables, by what was asked, with the version of the graph they describe.
+#[derive(Default)]
+pub struct LinkedTables(HashMap<String, (u64, Arc<Table>)>);
+
+/// Tables kept: each holds an index for every item of its kind.
+const TABLES: usize = 16;
+
+/// `kind=`: the rows. `others=a,b`: the kinds of their neighbours. `missing=1`:
+/// only the rows without a neighbour of one of these kinds. `limit`, `offset`.
+pub fn linked(app: &App, raw_query: &str) -> Result<String> {
+    let of = |name: &str| crate::param(raw_query, name).unwrap_or_default();
+    let (kind, others) = (of("kind"), of("others"));
+    if kind.is_empty() {
+        anyhow::bail!("missing `kind` parameter");
+    }
+    let limit = of("limit").parse().unwrap_or(200).min(2000);
+    let offset = of("offset").parse().unwrap_or(0);
+    let kinds: Vec<&str> = others.split(',').filter(|k| !k.is_empty()).collect();
+    let project = crate::cached_project(app)?;
+
+    // Held while it is computed: those who ask meanwhile wait for one result.
+    let mut last = app.linked.lock().unwrap_or_else(|e| e.into_inner());
+    let st = app.trace.read().unwrap_or_else(|e| e.into_inner());
+    let asked = format!("{kind}\n{others}");
+    let table = match last.0.get(&asked) {
+        Some((version, table)) if *version == st.version => table.clone(),
+        _ => {
+            if last.0.len() >= TABLES {
+                last.0.clear();
+            }
+            let table = Arc::new(st.table(&kind, &kinds));
+            last.0.insert(asked, (st.version, table.clone()));
+            table
+        }
+    };
+    drop(last);
+
+    let item = |n: NodeIndex| {
+        project.items.get(&st.id(n)).map(|i| TraceItemDto {
+            id: i.id.clone(),
+            title: i.title.clone(),
+            kind: i.kind.as_str().to_string(),
+            status: i.status.to_string(),
+        })
+    };
+    let rows = if of("missing") == "1" {
+        &table.gaps
+    } else {
+        &table.rows
+    };
+    let items = rows.iter().skip(offset).take(limit);
+    let items = items
+        .filter_map(|n| {
+            // Two items can be linked twice, and in both directions.
+            let mut ends: Vec<NodeIndex> = st
+                .neighbours(*n)
+                .filter(|m| kinds.contains(&st.kind(*m)))
+                .collect();
+            ends.sort_unstable();
+            ends.dedup();
+            let mut linked: Vec<TraceItemDto> = ends.into_iter().filter_map(item).collect();
+            linked.sort_by(|a, b| a.id.cmp(&b.id));
+            Some(LinkedRowDto {
+                item: item(*n)?,
+                linked,
+            })
+        })
+        .collect();
+    Ok(serde_json::to_string(&LinkedDto {
+        total: rows.len(),
+        missing: table.gaps.len(),
+        items,
+    })?)
 }
 
 pub fn impact(app: &App, raw_query: &str) -> Result<String> {

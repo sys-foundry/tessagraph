@@ -97,6 +97,34 @@ pub struct TraceCountsDto {
     pub orphans: usize,
 }
 
+/// An item named in a traceability table.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TraceItemDto {
+    pub id: String,
+    pub title: String,
+    pub kind: String,
+    pub status: String,
+}
+
+/// A row of the traceability table: an item, and those it is linked to, in
+/// either direction.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LinkedRowDto {
+    #[serde(flatten)]
+    pub item: TraceItemDto,
+    pub linked: Vec<TraceItemDto>,
+}
+
+/// A page of the traceability table (`GET /api/trace/linked`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LinkedDto {
+    /// Rows of all pages, for the filter that was asked.
+    pub total: usize,
+    /// Items without a neighbour of one of the kinds, whatever the filter.
+    pub missing: usize,
+    pub items: Vec<LinkedRowDto>,
+}
+
 /// An impact line: affected item and its depth from the source.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ImpactRowDto {

@@ -537,3 +537,51 @@ fn a_link_target_is_proposed_by_its_identifier_or_its_words() {
     assert!(ids("%22half").is_empty());
     assert!(ids("").is_empty());
 }
+
+#[test]
+fn the_traceability_table_shows_both_directions_and_the_gaps() {
+    let app = app();
+    let links =
+        "links:\n- {rel: covers, to: REQ-0100}\n- {rel: checks, to: REQ-0100}\n- {rel: covers, to: GONE-1}\n";
+    write_item(&app.root, "REQ-0100", "Linked", "");
+    write_item(&app.root, "REQ-0101", "Alone", "");
+    let test = |links: &str| {
+        let text = md("TC-0100", "Test", links).replace("kind: requirement", "kind: testcase");
+        std::fs::write(app.root.join("items/TC-0100.md"), text).unwrap();
+    };
+    test(links);
+    crate::refresh_app_states(&app).unwrap();
+    let ask = |q: &str| -> Value { serde_json::from_str(&crate::trace::linked(&app, q).unwrap()).unwrap() };
+    let row = |v: &Value, id: &str| {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == id)
+            .cloned()
+    };
+
+    let all = ask("kind=requirement&others=testcase");
+    let one = row(&all, "REQ-0100").unwrap();
+    assert_eq!(one["title"], "Linked");
+    assert_eq!(one["linked"].as_array().unwrap().len(), 1);
+    assert_eq!(one["linked"][0]["id"], "TC-0100");
+    assert_eq!(row(&all, "REQ-0101").unwrap()["linked"], serde_json::json!([]));
+    assert_eq!(
+        row(&ask("kind=testcase&others=requirement"), "TC-0100").unwrap()["linked"][0]["id"],
+        "REQ-0100"
+    );
+
+    let gaps = ask("kind=requirement&others=testcase&missing=1");
+    assert_eq!(gaps["total"], all["missing"]);
+    assert!(row(&gaps, "REQ-0100").is_none() && row(&gaps, "REQ-0101").is_some());
+    let page = ask("kind=requirement&others=testcase&limit=1&offset=1");
+    assert_eq!(page["total"], all["total"]);
+    assert_eq!(page["items"], serde_json::json!([all["items"][1]]));
+
+    // The link leaves: so does the neighbour.
+    test("");
+    crate::refresh_app_states(&app).unwrap();
+    assert!(row(&ask("kind=requirement&others=testcase&missing=1"), "REQ-0100").is_some());
+    assert!(crate::trace::linked(&app, "others=testcase").is_err());
+}

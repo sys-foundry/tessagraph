@@ -1093,6 +1093,7 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
         (Method::Get, "/api/search") => (200, search::search_all(app, query)?, "application/json"),
         (Method::Get, "/api/suggest") => (200, search::suggest(app, query)?, "application/json"),
         (Method::Get, "/api/trace/analysis") => (200, trace::analysis(app, query)?, "application/json"),
+        (Method::Get, "/api/trace/linked") => (200, trace::linked(app, query)?, "application/json"),
         (Method::Get, "/api/trace/impact") => (200, trace::impact(app, query)?, "application/json"),
         (Method::Get, "/api/linkrels") => {
             // TESSAGRAPH step 7: the project schema's link vocabulary —
