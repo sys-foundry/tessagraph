@@ -1003,7 +1003,7 @@ mod tests {
             root,
             config: default_config("Test", "TST"),
             schema: crate::schema::Schema::default(),
-            items: map,
+            items: map.into_iter().collect(),
         }
     }
 

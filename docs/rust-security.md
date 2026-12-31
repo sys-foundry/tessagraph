@@ -86,6 +86,8 @@ Add a line here in the same pull request as a new dependency.
 | `postgres`, `postgres-native-tls`, `native-tls` | PostgreSQL | Synchronous client. TLS comes from OpenSSL, in C |
 | `tantivy` | Full-text search | Rust library, no separate service |
 | `petgraph` | Link analysis | Proven graph algorithms |
+| `imbl` | Project in memory | Maps whose copy is immediate and shares what did not change. MPL-2.0, used unmodified |
+| `rayon` | Reading the files at the start | Spreads the work over the processors |
 | `similar` | Redlines | Text comparison |
 | `svg` | Diagrams | Produces valid SVG |
 | `calamine`, `rust_xlsxwriter` | Excel | Reading and writing, in Rust |

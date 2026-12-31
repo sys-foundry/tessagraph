@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
-import { docSynthetic, exitCompare, pushSectionRename, refreshDoc, store, type CmpInfo } from "../store";
+import { computed, nextTick, onUnmounted, reactive, ref, watch, type ObjectDirective } from "vue";
+import { docSynthetic, exitCompare, pushSectionRename, refreshDoc, store, uidOf, type CmpInfo } from "../store";
 import { api, type ItemDto, type CompareChanged } from "../api";
 import ItemCard from "../components/ItemCard.vue";
 
@@ -14,16 +14,59 @@ const docId = computed(() => (isSecond.value ? store.split.docId : store.docId))
 
 const sections = computed(() => doc.value?.sections ?? []);
 
-/** Markdown bodies: shared store cache (loaded by refreshDoc via
- * `/api/item/<id>` — Ctrl+S then reloads everything). */
-const cardItems = computed<CardItem[]>(() =>
-  sections.value.flatMap((s) => s.items.map((i) => ({ ...i, body_md: store.bodies[i.id] ?? "" }))),
-);
+/** Cards by section, each with its statement from the shared cache. */
 const grouped = computed(() =>
   sections.value.map((s) => ({
     name: s.name,
-    items: cardItems.value.filter((i) => s.items.some((raw) => raw.id === i.id)),
+    items: s.items.map((i): CardItem => ({ ...i, body_md: store.bodies[i.id] ?? "" })),
   })),
+);
+
+// ---- Large documents -------------------------------------------------
+// A card holds an editor, and hundreds of them take a second to build. Only
+// the cards near the screen are built; the others are plain text, which the
+// search of the browser still finds, and become cards when they come near.
+/** Distance from the screen, in pixels, from which a card is built. */
+const AHEAD = 1_200;
+const near = reactive(new Set<string>());
+let observer: IntersectionObserver | null = null;
+
+function observerOf(el: HTMLElement): IntersectionObserver {
+  observer ??= new IntersectionObserver(
+    (seen) => {
+      for (const e of seen) if (e.isIntersecting) near.add((e.target as HTMLElement).dataset.item ?? "");
+    },
+    // The panel scrolls, not the page.
+    { root: el.closest(".overflow-auto"), rootMargin: `${AHEAD}px 0px` },
+  );
+  return observer;
+}
+
+const vFar: ObjectDirective<HTMLElement> = {
+  mounted: (el) => observerOf(el).observe(el),
+  beforeUnmount: (el) => observer?.unobserve(el),
+};
+/** Without an observer (tests), every card is built. */
+const observing = typeof IntersectionObserver !== "undefined";
+
+watch(() => `${store.projectId}\n${doc.value?.id ?? ""}`, () => near.clear(), { flush: "sync" });
+onUnmounted(() => observer?.disconnect());
+
+const page = ref<HTMLElement | null>(null);
+
+// A search leads to an item, wherever it is in its document.
+watch(
+  () => [store.reveal, doc.value],
+  async () => {
+    const id = store.reveal?.id;
+    if (!id || isSecond.value) return;
+    await nextTick();
+    const card = page.value?.querySelector(`[data-item="${CSS.escape(id)}"]`);
+    if (!card) return;
+    store.reveal = null;
+    card.scrollIntoView({ block: "start" });
+  },
+  { immediate: true },
 );
 
 /** Document title: editable in place (PUT /api/docspec/<id>). */
@@ -125,6 +168,12 @@ function cmpFor(id: string): CmpInfo | undefined {
   if (addedSet.value.has(id)) return { state: "added" };
   return undefined;
 }
+
+/** Text of a card that is not built yet: the one that the card would show. */
+function farText(item: CardItem): string {
+  const segments = cmpFor(item.id)?.segments;
+  return segments?.length ? segments.map((s) => s.text).join("") : (item.body_md ?? "");
+}
 </script>
 
 <template>
@@ -141,7 +190,7 @@ function cmpFor(id: string): CmpInfo | undefined {
     </div>
     <!-- v0.1.6: centered white page (max-width 860px, light shadow,
          document margins) — visual parity with the exported PDF. -->
-    <div class="docpage mx-auto mt-6 w-full max-w-[860px] rounded-lg px-12 py-10 shadow-[0_2px_16px_rgba(15,23,42,0.08)]">
+    <div ref="page" class="docpage mx-auto mt-6 w-full max-w-[860px] rounded-lg px-12 py-10 shadow-[0_2px_16px_rgba(15,23,42,0.08)]">
       <input
         v-if="titleEditing && !isSecond"
         v-model="titleDraft"
@@ -177,7 +226,13 @@ function cmpFor(id: string): CmpInfo | undefined {
         <template v-for="it in sec.items" :key="it.id">
           <!-- In "Baseline state" view, items added since the baseline
                are hidden (they did not exist yet). -->
-          <ItemCard v-if="!compare?.baselineView || !addedSet.has(it.id)" :item="it" :side="props.side" :cmp="cmpFor(it.id)" :locked="locked" />
+          <template v-if="!compare?.baselineView || !addedSet.has(it.id)">
+            <ItemCard v-if="near.has(it.id) || !observing" :data-item="it.id" :item="it" :side="props.side" :cmp="cmpFor(it.id)" :locked="locked" />
+            <div v-else v-far :data-item="it.id" class="farcard my-4 py-2 pb-20 pl-3 pr-1">
+              <p class="font-semibold">{{ uidOf(it.id) }} {{ it.title }}</p>
+              <p class="whitespace-pre-line text-sm">{{ farText(it) }}</p>
+            </div>
+          </template>
         </template>
       </section>
 
@@ -187,7 +242,7 @@ function cmpFor(id: string): CmpInfo | undefined {
         <ItemCard v-for="r in removedRows" :key="r.id" :item="r" :side="props.side" :cmp="{ state: 'removed' }" />
       </section>
 
-      <p v-if="cardItems.length === 0" class="pt-10 text-sm text-ink-soft">No items in this document.</p>
+      <p v-if="grouped.length === 0" class="pt-10 text-sm text-ink-soft">No items in this document.</p>
     </div>
   </div>
 </template>

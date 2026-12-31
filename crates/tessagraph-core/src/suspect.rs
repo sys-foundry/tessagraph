@@ -361,7 +361,7 @@ mod tests {
             schema: crate::schema::Schema::default(),
             root: std::env::temp_dir().join("tsg-suspect-tests"),
             config: default_config("Test", "TST"),
-            items: map,
+            items: map.into_iter().collect(),
         }
     }
 

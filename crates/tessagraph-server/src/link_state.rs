@@ -3,11 +3,14 @@
 
 use anyhow::{bail, Context as _, Result};
 use serde_json::json;
+use std::sync::Arc;
 use tessagraph_core::model::Accepted;
 use tessagraph_core::suspect::{self, LinkState};
 use tessagraph_dto::{AcceptLinkDto, LinkStateDto, LinkStatesDto};
 
-use crate::{cached_project, invalidate_project, App, ACTOR_DEFAULT};
+use crate::state::{project_to_write, settle};
+use crate::{cached_project, App, ACTOR_DEFAULT};
+use tessagraph_core::store::Project;
 
 /// `GET /api/links/state?id=`
 pub(crate) fn states(app: &App, id: &str) -> Result<String> {
@@ -33,10 +36,20 @@ pub(crate) fn states(app: &App, id: &str) -> Result<String> {
     })?)
 }
 
+/// The project, with these items as their files are now. On a large project the
+/// served state can be a minute late, and a decision is about what is written.
+pub(crate) fn project_with(app: &App, ids: &[&str]) -> Result<Arc<Project>> {
+    let project = project_to_write(app)?;
+    let known = ids.iter().filter_map(|id| project.items.get(*id));
+    let files: Vec<_> = known.filter_map(|item| item.file.clone()).collect();
+    settle(app, &files)?;
+    cached_project(app)
+}
+
 /// `POST /api/links/accept`. The caller holds the write lock.
 pub(crate) fn accept(app: &App, body: &str) -> Result<String> {
     let req: AcceptLinkDto = serde_json::from_str(body).context("invalid acceptance")?;
-    let project = cached_project(app)?;
+    let project = project_with(app, &[&req.item, &req.to])?;
     let before = project.get(&req.item)?;
     if before.table {
         bail!(
@@ -69,17 +82,16 @@ pub(crate) fn accept(app: &App, body: &str) -> Result<String> {
         revision = item.revision;
         project.save(&item)?;
         let path = project.item_path(&item.id);
-        invalidate_project(app);
+        settle(app, &[path])?;
         let actor = if req.actor.is_empty() {
             ACTOR_DEFAULT
         } else {
             &req.actor
         };
-        {
-            let mut index = app.index.lock().unwrap_or_else(|e| e.into_inner());
-            index.reindex_path(&path)?;
-            index.record_change(before, &item, actor)?;
-        }
+        app.index
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .record_change(before, &item, actor)?;
         app.hub.publish(
             json!({"type": "edit", "id": item.id, "actor": actor, "revision": revision, "fields": ["links"]})
                 .to_string(),

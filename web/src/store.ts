@@ -5,9 +5,10 @@
  * v0.1.5 — Split View, links, attributes (rationale/ord/review), kind filter.
  * v0.1.6 — shared cache `bodies` (real grid bodies), `uidmap`
  * (composite UIDs), `doctree` (Oxynote-style tree), section renaming.
+ * Only what is on screen is loaded: a project can hold a million items.
  */
 import { ref, reactive, computed, toRaw } from "vue";
-import { api, routing, HttpError, type PatchConflictDto, type PendingEdit, type ItemDto, type DocView, type BootstrapDto, type LinkDto, type LinkStateDto, type LinkRelDto, type CompareDto, type CompareField, type CompareSegment, type ProjectsDto } from "./api";
+import { api, routing, HttpError, type PatchConflictDto, type PendingEdit, type ItemDto, type ItemFullDto, type DocView, type BootstrapDto, type LinkDto, type LinkStateDto, type LinkRelDto, type CompareDto, type CompareField, type CompareSegment, type ProjectsDto } from "./api";
 
 /** v0.1.8 — last opened document, restored at boot: an F5 (typical
  * after filing a document) no longer switches the current document. */
@@ -83,7 +84,13 @@ interface StoreState {
   multiProjectMode: boolean;
   projectGuard: { target: string } | null;
   projectModalOpen: boolean;
-  items: ItemDto[]; // grid mirror (same items as the document)
+  /** Rows that are loaded: those of the open documents, those that the grid of
+   * all items has read so far, and the selected items. Never the project. */
+  items: ItemDto[];
+  /** Grid of all items: rows that match its filters, and how many were read. */
+  listed: { total: number; loaded: number };
+  /** Item to bring into view, once its document is on screen. */
+  reveal: { id: string } | null;
   bodies: Record<string, string>; // v0.1.6: real bodies (grid statement + cards)
   bodyRevs: Record<string, number>; // revision that each statement was read at
   uidmap: Record<string, string>; // v0.1.6: id -> composite UID (type-context-number)
@@ -119,6 +126,8 @@ export const store = reactive<StoreState>({
   boot: null,
   doc: null,
   items: [],
+  listed: { total: 0, loaded: 0 },
+  reveal: null,
   projectId: "",
   projects: [],
   multiProjectMode: false,
@@ -165,7 +174,7 @@ export const splitItem = computed<ItemDto | null>(
 );
 
 /** Composite UID (`type-context-number`, same as the exported PDF) — falls
- * back to `id` when the item has no entry in /api/uidmap. */
+ * back to `id` when the item is not loaded. */
 export function uidOf(id: string): string {
   return store.uidmap[id] || id;
 }
@@ -601,6 +610,7 @@ function settle(batch: Batch, revision: number | null, conflicts: PatchConflictD
     store.bodyRevs[id] = revision;
     ahead.set(id, ++saves);
   }
+  if (revision !== null) written++;
   prune();
 }
 
@@ -733,6 +743,8 @@ function forget(id: string): void {
  * of that save, until rows that were asked for later arrive. */
 const ahead = new Map<string, number>();
 let saves = 0;
+/** Edits that the server accepted: what was asked for before one may be older. */
+let written = 0;
 
 /** Statements in the cache that the cards and the grid read. One that is older
  * than the statement on screen is left out, unless its item did go back to that
@@ -762,28 +774,113 @@ export function staleBody(row: ItemDto): boolean {
   return store.bodies[row.id] === undefined || (store.bodyRevs[row.id] ?? row.revision) < row.revision;
 }
 
-/** Whether a statement of the grid is missing, or older than its row. */
-export function staleBodies(): boolean {
-  return store.items.some(staleBody);
+/** Puts rows that were just read among the loaded ones, in place of their
+ * former state. The others stay only if they are still of use. */
+function placeRows(fresh: ItemDto[], stays: (row: ItemDto) => boolean): void {
+  const byId = new Map(fresh.map((i) => [i.id, i]));
+  store.items = [...byId.values(), ...store.items.filter((i) => !byId.has(i.id) && stays(i))];
+  store.uidmap = { ...store.uidmap, ...Object.fromEntries(fresh.filter((i) => i.uid).map((i) => [i.id, i.uid])) };
 }
 
-let bodiesRun = 0;
-
-/** Statements of every item, for the grid that shows them all. They are not
- * part of the start: a large project would wait for them. */
-export async function loadAllBodies(): Promise<void> {
-  const run = ++bodiesRun;
-  const project = routing.projectId;
-  const grid = await api.itemsAll(true);
-  if (run !== bodiesRun || project !== routing.projectId) return;
-  applyPending(new Map(cacheBodies(grid.items).map((i) => [i.id, i])), true);
+/** Whether a row belongs to an open document, or is selected. */
+function inUse(row: ItemDto): boolean {
+  return (
+    row.id === store.selectedId ||
+    row.id === store.split.selectedId ||
+    docHolds(store.docId, row) ||
+    (store.split.open && docHolds(store.split.docId, row))
+  );
 }
 
-/** Composite UIDs (reloaded at boot AND after each Ctrl+S / creation). */
-export async function loadUidmap(): Promise<void> {
+/** Whether a grid of all items is on screen. */
+function listsAll(): boolean {
+  return store.gridScope === "all" && (store.view === "grid" || (store.split.open && store.split.view === "grid"));
+}
+
+let listRun = 0;
+/** The filters of the rows that are listed, and the last of these rows. */
+let listed = { of: "", last: "" };
+
+const listFilters = (): string => JSON.stringify([routing.projectId, store.kindFilter, store.statusFilter]);
+
+function setListed(of: string, items: ItemDto[], loaded: number, total: number): void {
+  store.listed = { total, loaded };
+  listed = { of, last: items[items.length - 1]?.id ?? "" };
+}
+
+/** Rows of the grid of all items from `from` on, `upTo` in all at least. */
+async function readList(from: number, upTo: number): Promise<{ items: ItemDto[]; total: number }> {
+  const filters = { kind: store.kindFilter, status: store.statusFilter, bodies: true };
+  const items: ItemDto[] = [];
+  for (;;) {
+    const page = await api.items({ ...filters, offset: from + items.length });
+    items.push(...page.items);
+    const total = page.total ?? items.length;
+    const read = from + items.length;
+    if (!page.items.length || read >= Math.min(total, upTo)) return { items, total };
+  }
+}
+
+/** Grid of all items: its first rows, or the next ones. The server filters
+ * them, and the rest of the project stays where it is. */
+export async function loadRows(next = false): Promise<void> {
+  const run = ++listRun;
+  const before = written;
+  const of = listFilters();
+  // The rows of other filters have no next ones here.
+  const loaded = next && listed.of === of ? store.listed.loaded : 0;
+  // After a save, the reload that follows it reads these rows again.
+  const current = (): boolean => run === listRun && before === written && of === listFilters();
+  try {
+    // The last row is read again: elsewhere it may have moved, with those that
+    // follow it.
+    let from = Math.max(0, loaded - 1);
+    let { items, total } = await readList(from, loaded + 1);
+    if (from && current() && (total !== store.listed.total || items[0]?.id !== listed.last)) {
+      from = 0;
+      ({ items, total } = await readList(0, loaded + 1));
+    }
+    if (!current()) return;
+    const goesOn = from > 0;
+    setListed(of, items, from + items.length, total);
+    placeRows(items, (row) => goesOn || inUse(row));
+    applyPending(new Map(cacheBodies(items).map((i) => [i.id, i])));
+  } catch (err) {
+    if (current()) throw err;
+  }
+}
+
+/** An item that may not be loaded yet: a link or a search leads anywhere. */
+async function loadItem(id: string): Promise<ItemDto | null> {
+  const loaded = (): ItemDto | null => store.items.find((i) => i.id === id) ?? null;
+  const row = loaded();
+  if (row) return row;
   const project = routing.projectId;
-  const map = await api.uidmap().catch(() => ({}) as Record<string, string>);
-  if (project === routing.projectId) store.uidmap = map;
+  let item: ItemFullDto | null;
+  let before: number;
+  do {
+    before = written;
+    item = await api.item(id).catch((err: unknown) => {
+      store.status = `Cannot open ${id}: ${messageOf(err)}`;
+      return null;
+    });
+    // What was read may be from before a save that ended meanwhile.
+  } while (item && before !== written && project === routing.projectId);
+  if (!item || project !== routing.projectId) return null;
+  if (!loaded()) {
+    placeRows([item], () => true);
+    applyPending(new Map(cacheBodies([item]).map((i) => [i.id, i])));
+  }
+  return loaded();
+}
+
+/** Items that must stay loaded although no open document holds them: the
+ * selected ones, and those whose edits were refused, to edit them again on what
+ * the server now holds. */
+function kept(): Set<string> {
+  const refused = [...store.pending, ...store.pendingLinks, ...store.pendingAttrs].filter((e) => e.refused);
+  const ids = [store.selectedId, store.split.selectedId, ...refused.map((e) => e.id)];
+  return new Set(ids.filter((id): id is string => !!id));
 }
 
 /** v0.1.8 — nested workspaces (GET /api/doctree, recursive `nodes`
@@ -807,9 +904,12 @@ export async function loadDoctree(): Promise<void> {
   store.doctree = { nodes: (t.nodes ?? []).map(normalizeNode) };
 }
 
+/** Documents of a workspace shown at first in the sidebar. */
+export const DOCS_SHOWN = 200;
+
 /** All paths of the tree (the documents' selector):
  * `System`, `System / Tests`, ... */
-export function doctreePaths(): { id: string; label: string }[] {
+export const doctreePaths = computed(() => {
   const out: { id: string; label: string }[] = [];
   const walk = (ns: DoctreeNode[], prefix: string): void => {
     for (const n of ns) {
@@ -820,7 +920,7 @@ export function doctreePaths(): { id: string; label: string }[] {
   };
   walk(store.doctree.nodes, "");
   return out;
-}
+});
 
 /** Documents filed in a node, all levels included. */
 export function allNodeDocs(): Set<string> {
@@ -833,6 +933,14 @@ export function allNodeDocs(): Set<string> {
   };
   walk(store.doctree.nodes);
   return out;
+}
+
+/** Whether the tree is too large to be shown unfolded. */
+export const largeTree = computed(() => allNodeDocs().size > DOCS_SHOWN);
+
+/** Whether a workspace holds a document, all levels included. */
+export function nodeHolds(node: DoctreeNode, docId: string): boolean {
+  return node.docs.includes(docId) || node.children.some((n) => nodeHolds(n, docId));
 }
 
 export function findNode(id: string, ns: DoctreeNode[] = store.doctree.nodes): DoctreeNode | null {
@@ -939,20 +1047,45 @@ export function docHolds(docId: string, item: ItemDto): boolean {
   return store.boot?.docs.find((d) => d.id === docId)?.kinds?.includes(item.kind) ?? false;
 }
 
+let selectRun = 0;
+/** What is open and selected: an item that was asked for gives way to what was
+ * chosen since then, in any panel. */
+const place = (): string => JSON.stringify([routing.projectId, store.docId, store.selectedId]);
+
+/** Selects an item, wherever it is in the project. */
+export async function selectItem(id: string): Promise<void> {
+  const run = ++selectRun;
+  const from = place();
+  if ((await loadItem(id)) && run === selectRun && from === place()) store.selectedId = id;
+}
+
 /** Shows an item in the document that holds it. */
 export async function openItem(id: string): Promise<void> {
-  const item = store.items.find((i) => i.id === id);
-  if (item && !docHolds(store.docId, item)) {
+  const run = ++selectRun;
+  let from = place();
+  const current = (): boolean => run === selectRun && from === place();
+  const item = await loadItem(id);
+  if (!item || !current()) return;
+  if (!docHolds(store.docId, item)) {
     const doc = store.boot?.docs.find((d) => !d.synthetic && docHolds(d.id, item));
-    if (doc) await openDoc(doc.id);
+    if (doc) {
+      const opening = openDoc(doc.id);
+      from = place();
+      await opening;
+    }
+    // Obsolete, or of no document: the document did not bring it.
+    if (!current() || !(await loadItem(id)) || !current()) return;
   }
   store.selectedId = id;
+  store.reveal = { id };
   store.status = `Selection: ${id}`;
 }
 
+const titles = computed(() => new Map(store.boot?.docs.map((d) => [d.id, d.title])));
+
 /** Title of a document (its id when it has none). */
 export function docTitle(id: string): string {
-  return store.boot?.docs.find((d) => d.id === id)?.title ?? id;
+  return titles.value.get(id) ?? id;
 }
 
 /** v0.1.7 — enables the inline compare mode (baseline -> worktree). */
@@ -973,12 +1106,14 @@ export function exitCompare(): void {
 // document and the project on screen.
 let mainRun = 0;
 let splitRun = 0;
+/** Reloads of each panel that were shown: they share their rows, and the other
+ * panel reads again what it had read before. */
+let mainShown = 0;
+let splitShown = 0;
 
-/** Loading / reloading of the main document (after Ctrl+S, nav) —
- * the grid (shared mirror) is reloaded along with it, so the base
- * revisions stay correct from one save to the next. v0.1.6: bodies +
- * uidmap follow (real grid statement, up-to-date UIDs). The waiting edits
- * are shown over what was loaded. */
+/** Loading / reloading of the main document (after Ctrl+S, nav), with the
+ * rows of the grid, so the base revisions stay correct from one save to the
+ * next. The waiting edits are shown over what was loaded. */
 export async function refreshDoc(): Promise<void> {
   const docId = store.docId;
   if (!docId) return;
@@ -991,14 +1126,44 @@ export async function refreshDoc(): Promise<void> {
     /* storage unavailable: fall back to the first document */
   }
   const before = saves;
-  const [doc, grid] = await Promise.all([api.docView(docId), api.itemsAll()]);
-  if (run !== mainRun || docId !== store.docId || project !== routing.projectId) return;
+  const current = (): boolean => run === mainRun && docId === store.docId && project === routing.projectId;
+  const listing = ++listRun;
+  const filters = listFilters();
+  const splitBefore = splitShown;
+  const [doc, own, list] = await Promise.all([
+    api.docView(docId),
+    api.docItems(docId),
+    listsAll() ? readList(0, store.listed.loaded) : null,
+  ]);
+  if (!current()) return;
+  const read = new Set([...(list?.items ?? []), ...own].map((i) => i.id));
+  const missing = [...kept()].filter((id) => !read.has(id));
+  // One that is gone is no longer shown; without an answer, its row stays.
+  const gone = new Set<string>();
+  const found = await Promise.all(
+    missing.map((id) =>
+      api.item(id).catch((err: unknown) => {
+        if (err instanceof HttpError && err.status === 404) gone.add(id);
+        return null;
+      }),
+    ),
+  );
+  if (!current()) return;
+  if (splitBefore !== splitShown) return refreshDoc();
+  mainShown++;
+  const extra = found.filter((i): i is ItemFullDto => i !== null);
+  // A list read meanwhile, for other filters, stays instead.
+  const others = listing === listRun ? list : null;
+  const rows = [...(others?.items ?? []), ...own];
   for (const [id, save] of ahead) if (save <= before) ahead.delete(id);
   store.doc = doc;
-  store.items = grid.items;
-  const cards = cacheBodies(doc.sections.flatMap((s) => s.items));
-  applyPending(new Map([...grid.items.map((i) => ({ ...i })), ...cards].map((i) => [i.id, i])));
-  await loadUidmap();
+  if (others) setListed(filters, others.items, others.items.length, others.total);
+  const chosen = kept();
+  const besides = (row: ItemDto): boolean =>
+    (chosen.has(row.id) && !gone.has(row.id)) || (store.split.open && docHolds(store.split.docId, row));
+  placeRows([...extra, ...rows], (row) => besides(row) || (!others && listsAll() && !docHolds(docId, row)));
+  const cards = doc.sections.flatMap((s) => s.items);
+  applyPending(new Map([...own.map((i) => ({ ...i })), ...cacheBodies([...extra, ...(others?.items ?? []), ...cards])].map((i) => [i.id, i])));
 }
 
 /** Loading / reloading of the secondary panel's document (split). */
@@ -1007,10 +1172,15 @@ export async function refreshSplit(): Promise<void> {
   if (!docId) return;
   const run = ++splitRun;
   const project = routing.projectId;
-  const doc = await api.docView(docId);
+  const mainBefore = mainShown;
+  const [doc, own] = await Promise.all([api.docView(docId), api.docItems(docId)]);
   if (run !== splitRun || docId !== store.split.docId || project !== routing.projectId) return;
+  if (mainBefore !== mainShown) return refreshSplit();
+  splitShown++;
   store.split.doc = doc;
-  applyPending(new Map(cacheBodies(doc.sections.flatMap((s) => s.items)).map((i) => [i.id, i])));
+  placeRows(own, (row) => !docHolds(docId, row));
+  const cards = cacheBodies(doc.sections.flatMap((s) => s.items));
+  applyPending(new Map([...own.map((i) => ({ ...i })), ...cards].map((i) => [i.id, i])));
 }
 
 /** Both panels. */
@@ -1114,7 +1284,7 @@ async function bootInner(run: number, forceProject?: string): Promise<void> {
   })();
   store.docId = store.boot.docs.some((d) => d.id === saved) ? saved : store.boot.docs[0]?.id ?? "";
   store.split.docId = store.boot.docs[1]?.id ?? store.docId;
-  await refreshDoc(); // v0.1.15: doc + exhaustive grid mirror (itemsAll) loaded ONCE here
+  await refreshDoc();
   const rels = (await api.linkrels().catch(() => null))?.rows ?? [];
   await loadDoctree();
   if (run !== bootRun) return;
@@ -1168,6 +1338,8 @@ export async function doSwitchProject(id: string): Promise<void> {
   store.selectedId = null;
   store.doc = null;
   store.items = [];
+  store.listed = { total: 0, loaded: 0 };
+  listRun++;
   store.bodies = {};
   store.bodyRevs = {};
   ahead.clear();
@@ -1230,7 +1402,7 @@ export async function pasteItem(): Promise<void> {
     const nid = await api.duplicateItem(c.id);
     if (project !== routing.projectId) return;
     await refreshAll();
-    store.selectedId = nid;
+    await selectItem(nid);
     store.status = `Pasted from ${c.id} -> ${nid}`;
   } catch (err) {
     store.status = `Cannot paste: ${messageOf(err)}`;

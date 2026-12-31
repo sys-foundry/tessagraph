@@ -25,7 +25,12 @@ fn build_app(tag: &str) -> App {
     let root: PathBuf = std::env::temp_dir().join(format!("tsg-stat-{tag}-{}", nanos_unique()));
     Project::init(&root, "Test", "TST").expect("init");
     let project = Project::load(&root).expect("load");
-    App::new(Index::open_memory(&project.root).expect("index"), project, 0).expect("app state")
+    App::new(
+        Index::open_memory(&project.root).expect("index"),
+        project,
+        Default::default(),
+    )
+    .expect("app state")
 }
 
 fn route(app: &App, req: tiny_http::Request) {

@@ -26,7 +26,7 @@ fn app(tag: &str) -> App {
     let project = Project::load(&root).unwrap();
     let mut index = Index::open_memory(&project.root).unwrap();
     index.sync().unwrap();
-    App::new(index, project, 0).unwrap()
+    App::new(index, project, Default::default()).unwrap()
 }
 
 fn value(text: String) -> Value {
@@ -190,4 +190,50 @@ fn the_routes_answer() {
             .with_body(body);
         crate::handle_inner(&app, request.into(), None).unwrap();
     }
+}
+
+/// The files of a large project are looked at in the background only.
+#[test]
+fn a_decision_on_a_large_project_is_about_what_the_files_hold() {
+    let app = std::sync::Arc::new(app("large"));
+    app.watch();
+    patch(
+        &app,
+        "REQ-0001",
+        json!({"links": [{"rel": "verified_by", "to": "TC-0001"}]}),
+    );
+    let read = state(&app)[0]["current"].as_str().unwrap().to_string();
+    app.pretend_large(false);
+    let edit = |id: &str, from: &str, to: &str| {
+        let file = app.root.join("items").join(format!("{id}.md"));
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, text.replace(from, to)).unwrap();
+    };
+    edit("TC-0001", "Text of", "Longer text of");
+    let body = json!({"item": "REQ-0001", "rel": "verified_by", "to": "TC-0001", "seen": read});
+    let error = link_state::accept(&app, &body.to_string())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("has changed since you read it"), "{error}");
+
+    edit("REQ-0001", "revision: 2", "revision: 12");
+    let decision = json!({"item": "REQ-0001", "meaning": "approved", "revision": 2});
+    let error = add_approval(&app, &decision).unwrap_err().to_string();
+    assert!(error.contains("is at revision 12"), "{error}");
+
+    // The acceptance is served at once, without a look at the files.
+    let body = json!({"item": "REQ-0001", "rel": "verified_by", "to": "TC-0001",
+        "seen": state(&app)[0]["current"]});
+    link_state::accept(&app, &body.to_string()).unwrap();
+    assert_eq!(state(&app)[0]["state"], "accepted");
+    assert_eq!(cached_revision(&app), 13);
+    std::fs::remove_dir_all(&app.root).unwrap();
+}
+
+fn cached_revision(app: &App) -> u32 {
+    crate::cached_project(app)
+        .unwrap()
+        .get("REQ-0001")
+        .unwrap()
+        .revision
 }
