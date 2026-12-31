@@ -12,8 +12,8 @@ minor version may change file formats or commands.
   with Kanidm), a role per project, API tokens and a journal that shows later
   changes. See [Accounts, roles and journal](docs/accounts.md).
 - `forbid_own_approval` in the project configuration.
-- `tessagraph links accept`, and **Accept** next to a link in the web interface:
-  say that a link still holds after its target has changed.
+- `tessagraph links accept`, and **Read** then **Accept** next to a link in the web
+  interface: say that a link still holds after its target has changed.
 - The Review tab lists the decisions taken on the object.
 - A decision keeps the SHA-384 digest of the text it is about, and the review file
   prints it. The decisions of 0.1.0 have none.
@@ -32,7 +32,8 @@ minor version may change file formats or commands.
   that was accepted. For an existing project, run `tessagraph links accept
   --missing` once.
 - `POST /api/approvals` accepts `reviewed`, `approved` and `rejected` only, and
-  needs the current revision of the object.
+  needs in `seen` the `content` that `GET /api/item/<id>` gave with the text that
+  was read. A decision on a text that has changed since is refused.
 - The web server answers a hundred people on a million objects: see
   [Benchmark](docs/benchmark.md#many-people-at-once).
 - The web interface loads and draws what is on screen only. The grid of all

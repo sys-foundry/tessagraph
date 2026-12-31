@@ -57,12 +57,13 @@ pub enum Delta {
         to: String,
         added: bool,
     },
-    /// Somebody vouched for a link after its target changed.
+    /// Somebody vouched for a link after its target changed, or the record of it
+    /// was removed.
     Accepted {
         rel: String,
         to: String,
         from: Option<u32>,
-        revision: u32,
+        revision: Option<u32>,
     },
     Body {
         added: usize,
@@ -101,9 +102,10 @@ impl Delta {
             }
             Delta::Accepted {
                 rel, to, revision, ..
-            } => {
-                format!("{rel} {to}: revision {revision} accepted")
-            }
+            } => match revision {
+                Some(revision) => format!("{rel} {to}: revision {revision} accepted"),
+                None => format!("{rel} {to}: no longer checked"),
+            },
             Delta::Body { added, removed } => format!("corps (+{added} / −{removed})"),
         }
     }
@@ -137,7 +139,7 @@ impl Delta {
             Delta::Attr { to, .. } => to.clone().unwrap_or_default(),
             Delta::Link { added: true, .. } => "present".into(),
             Delta::Link { .. } => String::new(),
-            Delta::Accepted { revision, .. } => format!("r{revision}"),
+            Delta::Accepted { revision, .. } => revision.map(|r| format!("r{r}")).unwrap_or_default(),
             Delta::Body { .. } => String::new(),
         }
     }
@@ -205,12 +207,12 @@ pub fn deltas(before: &WorkItem, after: &WorkItem) -> Vec<Delta> {
             });
             continue;
         };
-        if let Some(new) = link.accepted.filter(|new| old.accepted != Some(*new)) {
+        if link.accepted != old.accepted {
             out.push(Delta::Accepted {
                 rel: link.rel.clone(),
                 to: link.to.clone(),
                 from: old.accepted.map(|a| a.revision),
-                revision: new.revision,
+                revision: link.accepted.map(|a| a.revision),
             });
         }
     }
@@ -499,6 +501,30 @@ fn describe_selection(s: &Selection) -> String {
 mod tests {
     use super::*;
     use crate::model::{Kind, Status};
+
+    #[test]
+    fn the_record_of_a_link_shows_when_it_moves_or_goes() {
+        let target = WorkItem::new("TC-1", crate::model::Kind::Testcase(), "t");
+        let mut without = WorkItem::new("REQ-1", crate::model::Kind::Requirement(), "t");
+        without.add_link("verified_by", "TC-1");
+        let mut with = without.clone();
+        with.link_to("verified_by", &target);
+        let shown = |a: &WorkItem, b: &WorkItem| {
+            let all = deltas(a, b);
+            assert_eq!(all.len(), 1);
+            (all[0].old(), all[0].new(), all[0].label())
+        };
+        let text = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+        assert_eq!(
+            shown(&without, &with),
+            text("", "r1", "verified_by TC-1: revision 1 accepted")
+        );
+        assert_eq!(
+            shown(&with, &without),
+            text("r1", "", "verified_by TC-1: no longer checked")
+        );
+        assert!(deltas(&with, &with).is_empty());
+    }
 
     #[test]
     fn a_context_change_is_recorded() {

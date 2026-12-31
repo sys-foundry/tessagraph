@@ -640,7 +640,8 @@ pub fn render_dossier(p: &Project, data: &Value, out: &Path) -> Result<bool> {
     } else {
         fs::create_dir_all(p.build_dir())?;
         let built_in = p.build_dir().join("dossier.typ");
-        fs::write(&built_in, crate::store::TPL_DOSSIER)?;
+        fs::write(&built_in, crate::store::TPL_DOSSIER)
+            .with_context(|| format!("cannot write {}", built_in.display()))?;
         built_in
     };
     compile_json(p, &tpl, "dossier", data, out)?;

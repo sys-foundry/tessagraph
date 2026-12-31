@@ -54,6 +54,9 @@ export interface ItemDto {
 
 export interface ItemFullDto extends ItemDto {
   body_md: string;
+  /** Revision and digest of what this answer holds: sent back with a decision or
+   * an acceptance, it says what was read. */
+  content: string;
 }
 
 export interface DocSection {
@@ -452,7 +455,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }).then((r) => json<Record<string, unknown>>(r)),
-  addApproval: (payload: { item: string; actor: string; meaning: string; revision: number }) =>
+  addApproval: (payload: { item: string; actor: string; meaning: string; seen: string }) =>
     jfetch("/approvals", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

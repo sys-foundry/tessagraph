@@ -2115,6 +2115,7 @@ fn item_json(app: &App, id: &str, with_body: bool) -> Result<String> {
         readonly: item.table,
         body_md: item.body.clone(),
         body_html,
+        content: tessagraph_core::model::Accepted::of(item).to_string(),
     })?)
 }
 
@@ -2702,6 +2703,7 @@ fn add_comment(app: &App, payload: &Value) -> Result<String> {
 fn add_approval(app: &App, payload: &Value) -> Result<String> {
     // MIGRATION-TESSAGRAPH: typed input by the shared contract — item and
     // meaning required, empty actor -> ACTOR_DEFAULT.
+    use tessagraph_core::model::Accepted;
     let req: tessagraph_dto::ApprovalRequestDto =
         serde_json::from_value(payload.clone()).context("invalid approval")?;
     let item = req.item;
@@ -2714,15 +2716,11 @@ fn add_approval(app: &App, payload: &Value) -> Result<String> {
     } else {
         req.actor
     };
-    // A decision is worth something only on a revision that its author has seen.
-    let revision = req.revision;
-    let seen = tessagraph_core::model::Accepted::of(access::as_written(app, &[&item])?.get(&item)?);
-    let current = seen.revision;
-    if revision != current {
-        bail!(
-            "`{item}` is at revision {current}, and the decision is about revision {revision}: \
-             read it again before you decide"
-        );
+    // A decision is worth something only on a content that its author has seen,
+    // and an edit made outside Tessagraph does not always raise the revision.
+    let seen: Accepted = req.seen.parse()?;
+    if seen != Accepted::of(access::as_written(app, &[&item])?.get(&item)?) {
+        bail!("`{item}` has changed since you read it: read it again before you decide");
     }
     {
         let index = app.index.lock().unwrap_or_else(|e| e.into_inner());

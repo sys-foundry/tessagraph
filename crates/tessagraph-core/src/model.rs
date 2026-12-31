@@ -504,7 +504,24 @@ impl WorkItem {
         self.title = self.title.trim().to_string();
         self.links
             .sort_by(|a, b| (a.rel.as_str(), a.to.as_str()).cmp(&(b.rel.as_str(), b.to.as_str())));
-        self.links.dedup_by(|a, b| a.is(&b.rel, &b.to));
+        let same = |a: &Link, b: &Link| a.is(&b.rel, &b.to);
+        if self.links.is_sorted_by(|a, b| !same(a, b)) {
+            return;
+        }
+        // A link written twice, by hand or by a merge, keeps what was accepted.
+        // Two different records are no proof of anything: it is to be checked.
+        self.links = self
+            .links
+            .chunk_by(same)
+            .filter_map(|copies| {
+                let mut records = copies.iter().filter_map(|l| l.accepted);
+                let first = records.next();
+                Some(Link {
+                    accepted: first.filter(|first| records.all(|other| other == *first)),
+                    ..copies.first()?.clone()
+                })
+            })
+            .collect();
     }
 
     pub fn targets(&self, rel: &str) -> Vec<&str> {
@@ -719,6 +736,35 @@ mod tests {
         assert_eq!(it.short_title(4), "a l…");
         assert_eq!(it.attr("inconnu"), None);
         assert!(it.targets("verified_by").is_empty());
+    }
+
+    /// Two branches can each write the same link.
+    #[test]
+    fn a_link_written_twice_keeps_what_was_accepted() {
+        let record = |revision: u32| {
+            Some(Accepted {
+                revision,
+                digest: [revision as u8; 48],
+            })
+        };
+        let merged = |records: &[Option<Accepted>]| {
+            let mut item = WorkItem::new("REQ-1", Kind::Requirement(), "t");
+            item.links = records
+                .iter()
+                .map(|r| Link {
+                    accepted: *r,
+                    ..Link::new("verified_by", "TC-1")
+                })
+                .collect();
+            item.normalize();
+            assert_eq!(item.links.len(), 1);
+            item.links[0].accepted
+        };
+        assert_eq!(merged(&[None, record(1)]), record(1));
+        assert_eq!(merged(&[record(1), None, record(1)]), record(1));
+        assert_eq!(merged(&[record(1), record(2)]), None);
+        assert_eq!(merged(&[record(1), record(2), record(1)]), None);
+        assert_eq!(merged(&[None, None]), None);
     }
 
     #[test]

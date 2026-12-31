@@ -152,7 +152,10 @@ fn hash_collection(c: &Collection) -> Result<String> {
 }
 
 fn doc_unchanged(p: &Project, b: &Baseline, doc: &Document, entry: &Entry) -> Result<bool> {
-    if matches(&doc_text(doc, None)?, &entry.hash) {
+    // As it is, too: 0.1 counted the release that the file had already.
+    if matches(&doc_text(doc, None)?, &entry.hash)
+        || matches(&doc_text(doc, doc.release.clone())?, &entry.hash)
+    {
         return Ok(true);
     }
     let path = Document::path(&p.root, &doc.id);
@@ -163,7 +166,9 @@ fn doc_unchanged(p: &Project, b: &Baseline, doc: &Document, entry: &Entry) -> Re
 }
 
 fn collection_unchanged(p: &Project, b: &Baseline, c: &Collection, entry: &Entry) -> Result<bool> {
-    if matches(&collection_text(c, None)?, &entry.hash) {
+    if matches(&collection_text(c, None)?, &entry.hash)
+        || matches(&collection_text(c, c.release.clone())?, &entry.hash)
+    {
         return Ok(true);
     }
     let path = Collection::path(&p.root, &c.id);
@@ -940,6 +945,12 @@ mod tests {
         b.docs.get_mut("SRS").unwrap().hash = sha256(doc_text(&doc, doc.release.clone()).unwrap());
         let c = Collection::load(&root, "C1").unwrap();
         b.collections.get_mut("C1").unwrap().hash = sha256(collection_text(&c, c.release.clone()).unwrap());
+        // No history is needed as long as nothing has changed.
+        let alone = Baseline {
+            vcs: None,
+            ..b.clone()
+        };
+        assert_eq!(verify(&p, &alone).unwrap(), Vec::<String>::new());
         release_all(&root, &b);
         git(&root, &["commit", "-qam", "second release"]);
         assert_eq!(verify(&p, &b).unwrap(), Vec::<String>::new());

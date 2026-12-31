@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { watch, reactive, computed, ref, type Ref } from "vue";
 import { can, store, selectedItem, pastState, editField, removeLink, pushLinks, selectItem, decide, acceptLink } from "../store";
-import { api, type ApprovalDto, type HistoryDto, type CommentsDto, type LinkDto, type LinkStateDto, type SearchHit } from "../api";
+import { api, type ApprovalDto, type HistoryDto, type CommentsDto, type ItemFullDto, type LinkDto, type LinkStateDto, type SearchHit } from "../api";
 
 /** Right panel with tabs — v0.1.5: Properties / Review / History,
  * actually fed (outgoing links, comments, history). */
@@ -111,10 +111,33 @@ function noteOf(l: LinkDto): string {
 const canAccept = (l: LinkDto): boolean =>
   !frozen.value && ["changed", "unrecorded"].includes(stateOf(l)?.state ?? "");
 
+/** The target of a link to check, as it was read: an acceptance is about this
+ * text, whatever the target becomes in the meantime. */
+const target = ref<ItemFullDto | null>(null);
+
+function readTarget(l: LinkDto): void {
+  void forSelection(target, () =>
+    api.item(l.to).catch((err: unknown) => {
+      store.status = `Cannot read ${l.to}: ${err instanceof Error ? err.message : String(err)}`;
+      return null as never;
+    }),
+  );
+}
+
+const readOf = (l: LinkDto): ItemFullDto | null => (canAccept(l) && target.value?.id === l.to ? target.value : null);
+
 function accept(l: LinkDto): void {
   const it = selectedItem.value;
-  const state = stateOf(l);
-  if (it && state && canAccept(l)) void once(() => acceptLink(it, state), loadLinkStates);
+  const read = readOf(l);
+  if (!it || !read) return;
+  void once(
+    () => acceptLink(it, l, read),
+    () => {
+      // Accepted, or refused because it has changed: to be read again.
+      target.value = null;
+      return loadLinkStates();
+    },
+  );
 }
 
 async function sendComment(): Promise<void> {
@@ -142,6 +165,7 @@ const loadHistory = (): Promise<void> => forSelection(history, api.history);
 watch(
   () => [store.projectId, store.selectedId, selectedItem.value?.revision, tab.value],
   () => {
+    target.value = null;
     if (tab.value === "props") void loadLinkStates();
     if (tab.value === "review") void loadComments();
     if (tab.value === "hist") void loadHistory();
@@ -262,8 +286,14 @@ function applyEditLink(id: string, oldRel: string, oldTo: string): void {
               <button v-if="!frozen" class="h-5 w-5 rounded text-ink-soft hover:bg-accent-soft" :title="'Remove ' + l.rel" @click="removeLink(selectedItem!.id, l.rel, l.to)">×</button>
               <p v-if="noteOf(l)" class="linknote flex w-full items-center gap-1 pl-1 text-warn">
                 <span class="flex-1">{{ noteOf(l) }}</span>
-                <button v-if="canAccept(l)" class="linkaccept subbtn" :disabled="busy" :title="'I have read ' + l.to + ' again: the link still holds'" @click="accept(l)">Accept</button>
+                <button v-if="readOf(l)" class="linkaccept subbtn" :disabled="busy" :title="'I have read ' + l.to + ' again: the link still holds'" @click="accept(l)">Accept</button>
+                <button v-else-if="canAccept(l)" class="linkread subbtn" :title="'Show what ' + l.to + ' says now'" @click="readTarget(l)">Read</button>
               </p>
+              <div v-if="readOf(l)" class="linktarget w-full rounded border border-line bg-canvas px-2 py-1">
+                <b>{{ target?.title }}</b>
+                <p class="max-h-60 overflow-auto whitespace-pre-wrap break-words">{{ target?.body_md }}</p>
+                <p v-for="(v, k) in target?.attrs" :key="k" class="break-all text-ink-soft">{{ k }}: {{ v }}</p>
+              </div>
             </template>
           </div>
           <p v-if="links.length === 0" class="text-ink-soft">no links</p>

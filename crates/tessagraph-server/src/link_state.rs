@@ -5,11 +5,21 @@ use anyhow::{bail, Context as _, Result};
 use serde_json::json;
 use tessagraph_core::model::Accepted;
 use tessagraph_core::suspect::{self, LinkState};
-use tessagraph_dto::{AcceptLinkDto, LinkStateDto, LinkStatesDto};
+use tessagraph_dto::{AcceptLinkDto, LinkStateDto, LinkStateKind, LinkStatesDto};
 
 use crate::access::as_written;
 use crate::state::settle;
 use crate::{cached_project, App, ACTOR_DEFAULT};
+
+fn kind(state: LinkState) -> LinkStateKind {
+    match state {
+        LinkState::Accepted => LinkStateKind::Accepted,
+        LinkState::Changed => LinkStateKind::Changed,
+        LinkState::Unrecorded => LinkStateKind::Unrecorded,
+        LinkState::Missing => LinkStateKind::Missing,
+        LinkState::Obsolete => LinkStateKind::Obsolete,
+    }
+}
 
 /// `GET /api/links/state?id=`
 pub(crate) fn states(app: &App, id: &str) -> Result<String> {
@@ -23,7 +33,7 @@ pub(crate) fn states(app: &App, id: &str) -> Result<String> {
             LinkStateDto {
                 rel: l.rel.clone(),
                 to: l.to.clone(),
-                state: suspect::link_state(&project, l).as_str().into(),
+                state: kind(suspect::link_state(&project, l)),
                 accepted_revision: l.accepted.map(|a| a.revision),
                 current: now.map(|a| a.to_string()),
             }

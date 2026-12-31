@@ -371,7 +371,8 @@ fn the_author_is_the_person_who_signed_in() {
     let bulk = json!({ "ids": ["REQ-2"], "status": "draft", "actor": "somebody else" });
     let reply = site.send(&anna, "POST", "/api/p/open/bulk", bulk);
     assert_eq!(reply.json()["applied"], 1, "{}", reply.body);
-    let approval = json!({ "item": "REQ-3", "meaning": "approved", "revision": 1, "actor": "somebody else" });
+    let seen = site.get(&anna, "/api/p/open/item/REQ-3").json()["content"].clone();
+    let approval = json!({ "item": "REQ-3", "meaning": "approved", "seen": seen, "actor": "somebody else" });
     let reply = site.send(&anna, "POST", "/api/p/open/approvals", approval);
     assert_eq!(reply.status, 200, "{}", reply.body);
     for path in ["history?id=REQ-1", "history?id=REQ-2", "review"] {
@@ -473,7 +474,8 @@ fn an_accepted_link_is_signed_and_is_no_change_of_the_text() {
     assert_eq!(history["revisions"][0]["actor"], "rita");
 
     // Rob wrote the object last: Rita may approve it, and Rob may not.
-    let sign = json!({ "item": "REQ-2", "meaning": "approved", "revision": revision });
+    let seen = site.get(&rita, "/api/p/open/item/REQ-2").json()["content"].clone();
+    let sign = json!({ "item": "REQ-2", "meaning": "approved", "seen": seen });
     let approvals = "/api/p/open/approvals";
     assert_eq!(site.send(&rob, "POST", approvals, sign.clone()).status, 403);
     let reply = site.send(&rita, "POST", approvals, sign);
@@ -506,7 +508,7 @@ fn an_approval_is_read_in_one_way_only() {
     let approvals = "/api/p/open/approvals";
     let list = json!(["REQ-2", "approved", "someone else", 1]);
     assert_eq!(site.send(&rita, "POST", approvals, list).status, 400);
-    let odd = br#"{"item":"REQ-2","meaning":"approved","actor":"someone else","revision":1,"x":1e999}"#;
+    let odd = br#"{"item":"REQ-2","meaning":"approved","actor":"someone else","seen":"r1","x":1e999}"#;
     assert_eq!(site.call(&rita, "POST", approvals, odd).status, 400);
     assert!(!site
         .get(&rita, "/api/p/open/review")
@@ -544,7 +546,8 @@ fn an_import_approves_nothing_of_its_sender() {
     let first = import(&rita, "in_review");
     assert_eq!(first.status, 200, "{}", first.body);
     assert_eq!(import(&rita, "approved").status, 403);
-    let sign = json!({ "item": "ROW-1", "meaning": "approved", "revision": 1 });
+    let seen = site.get(&rita, "/api/p/open/item/ROW-1").json()["content"].clone();
+    let sign = json!({ "item": "ROW-1", "meaning": "approved", "seen": seen });
     let approvals = "/api/p/open/approvals";
     assert_eq!(site.send(&rita, "POST", approvals, sign.clone()).status, 403);
     assert_eq!(site.send(&rob, "POST", approvals, sign).status, 200);

@@ -8,7 +8,23 @@ use tiny_http::{Method, TestRequest};
 
 use crate::{add_approval, comments_json, link_state, patch_item, suspects_json, App};
 
-fn app(tag: &str) -> App {
+/// A project on disk, removed with the test that uses it.
+struct Fixture(std::sync::Arc<App>);
+
+impl std::ops::Deref for Fixture {
+    type Target = App;
+    fn deref(&self) -> &App {
+        &self.0
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0.root);
+    }
+}
+
+fn app(tag: &str) -> Fixture {
     let root = std::env::temp_dir().join(format!("tsg-review-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     Project::init(&root, "Test", "TST").unwrap();
@@ -26,7 +42,7 @@ fn app(tag: &str) -> App {
     let project = Project::load(&root).unwrap();
     let mut index = Index::open_memory(&project.root).unwrap();
     index.sync().unwrap();
-    App::new(index, project, Default::default()).unwrap()
+    Fixture(App::new(index, project, Default::default()).unwrap().into())
 }
 
 fn value(text: String) -> Value {
@@ -36,6 +52,11 @@ fn value(text: String) -> Value {
 fn patch(app: &App, id: &str, patch: Value) {
     patch_item(app, id, &patch).unwrap();
     crate::invalidate_project(app);
+}
+
+/// What somebody who opens the object now has read.
+fn read(app: &App, id: &str) -> Value {
+    value(crate::item_json(app, id, true).unwrap())["content"].clone()
 }
 
 fn state(app: &App) -> Value {
@@ -52,7 +73,7 @@ fn suspects(app: &App) -> Value {
 fn a_decision_keeps_the_digest_of_the_text_it_is_about() {
     use tessagraph_core::model::Accepted;
     let app = app("content");
-    let decision = json!({"item": "REQ-0001", "meaning": "approved", "revision": 1});
+    let decision = json!({"item": "REQ-0001", "meaning": "approved", "seen": read(&app, "REQ-0001")});
     add_approval(&app, &decision).unwrap();
     let decided = || -> Accepted {
         let seen = value(comments_json(&app, "REQ-0001").unwrap());
@@ -73,31 +94,34 @@ fn a_decision_keeps_the_digest_of_the_text_it_is_about() {
 #[test]
 fn a_decision_reaches_the_approvals_and_the_sealed_file() {
     let app = app("decision");
-    let decide = |meaning: &str, revision: u32| {
+    let decide = |meaning: &str, seen: &Value| {
         add_approval(
             &app,
-            &json!({"item": "REQ-0001", "actor": "zoe", "meaning": meaning, "revision": revision}),
+            &json!({"item": "REQ-0001", "actor": "zoe", "meaning": meaning, "seen": seen}),
         )
         .map_err(|e| e.to_string())
     };
-    decide("Approved", 1).unwrap();
+    let first = read(&app, "REQ-0001");
+    decide("Approved", &first).unwrap();
     let seen = value(comments_json(&app, "REQ-0001").unwrap());
     assert_eq!(seen["approvals"][0]["meaning"], "approved");
     let sealed = value(crate::dossier_json(&app).unwrap());
     assert_eq!(sealed["counts"]["decided"], 1);
 
-    assert!(decide("maybe", 1).unwrap_err().contains("unknown decision"));
+    assert!(decide("maybe", &first).unwrap_err().contains("unknown decision"));
+    assert!(decide("approved", &json!("r1")).is_err());
+    let old = "has changed since you read it";
     patch(&app, "REQ-0001", json!({"title": "Other", "base_revision": 1}));
-    for stale in [0, 1, 3] {
-        assert!(
-            decide("approved", stale)
-                .unwrap_err()
-                .contains("is at revision 2"),
-            "{stale}"
-        );
-    }
-    decide("rejected", 2).unwrap();
-    let unknown = json!({"item": "REQ-9999", "meaning": "approved", "revision": 1});
+    assert!(decide("approved", &first).unwrap_err().contains(old));
+    let second = read(&app, "REQ-0001");
+    // By hand, without a new revision.
+    let file = app.root.join("items/REQ-0001.md");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text.replace("Text of", "Longer text of")).unwrap();
+    assert!(decide("approved", &second).unwrap_err().contains(old));
+    crate::invalidate_project(&app);
+    decide("rejected", &read(&app, "REQ-0001")).unwrap();
+    let unknown = json!({"item": "REQ-9999", "meaning": "approved", "seen": first});
     assert!(add_approval(&app, &unknown).is_err());
 }
 
@@ -195,14 +219,15 @@ fn the_routes_answer() {
 /// The files of a large project are looked at in the background only.
 #[test]
 fn a_decision_on_a_large_project_is_about_what_the_files_hold() {
-    let app = std::sync::Arc::new(app("large"));
-    app.watch();
+    let app = app("large");
+    app.0.watch();
     patch(
         &app,
         "REQ-0001",
         json!({"links": [{"rel": "verified_by", "to": "TC-0001"}]}),
     );
-    let read = state(&app)[0]["current"].as_str().unwrap().to_string();
+    let target = state(&app)[0]["current"].clone();
+    let source = read(&app, "REQ-0001");
     app.pretend_large(false);
     let edit = |id: &str, from: &str, to: &str| {
         let file = app.root.join("items").join(format!("{id}.md"));
@@ -210,16 +235,16 @@ fn a_decision_on_a_large_project_is_about_what_the_files_hold() {
         std::fs::write(&file, text.replace(from, to)).unwrap();
     };
     edit("TC-0001", "Text of", "Longer text of");
-    let body = json!({"item": "REQ-0001", "rel": "verified_by", "to": "TC-0001", "seen": read});
+    let body = json!({"item": "REQ-0001", "rel": "verified_by", "to": "TC-0001", "seen": target});
     let error = link_state::accept(&app, &body.to_string())
         .unwrap_err()
         .to_string();
     assert!(error.contains("has changed since you read it"), "{error}");
 
     edit("REQ-0001", "revision: 2", "revision: 12");
-    let decision = json!({"item": "REQ-0001", "meaning": "approved", "revision": 2});
+    let decision = json!({"item": "REQ-0001", "meaning": "approved", "seen": source});
     let error = add_approval(&app, &decision).unwrap_err().to_string();
-    assert!(error.contains("is at revision 12"), "{error}");
+    assert!(error.contains("has changed since you read it"), "{error}");
 
     // The acceptance is served at once, without a look at the files.
     let body = json!({"item": "REQ-0001", "rel": "verified_by", "to": "TC-0001",
@@ -227,7 +252,6 @@ fn a_decision_on_a_large_project_is_about_what_the_files_hold() {
     link_state::accept(&app, &body.to_string()).unwrap();
     assert_eq!(state(&app)[0]["state"], "accepted");
     assert_eq!(cached_revision(&app), 13);
-    std::fs::remove_dir_all(&app.root).unwrap();
 }
 
 fn cached_revision(app: &App) -> u32 {

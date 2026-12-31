@@ -8,7 +8,7 @@
  * Only what is on screen is loaded: a project can hold a million items.
  */
 import { ref, reactive, computed, toRaw } from "vue";
-import { api, routing, HttpError, type PatchConflictDto, type PendingEdit, type ItemDto, type ItemFullDto, type DocView, type BootstrapDto, type LinkDto, type LinkStateDto, type LinkRelDto, type CompareDto, type CompareField, type CompareSegment, type ProjectInfoDto, type ProjectsDto, type Role } from "./api";
+import { api, routing, HttpError, type PatchConflictDto, type PendingEdit, type ItemDto, type ItemFullDto, type DocView, type BootstrapDto, type LinkDto, type LinkRelDto, type CompareDto, type CompareField, type CompareSegment, type ProjectInfoDto, type ProjectsDto, type Role } from "./api";
 
 /** v0.1.8 — last opened document, restored at boot: an F5 (typical
  * after filing a document) no longer switches the current document. */
@@ -379,40 +379,73 @@ function unsaved(id: string): boolean {
   return [...store.pending, ...store.pendingLinks, ...store.pendingAttrs].some((e) => e.id === id);
 }
 
-/** Records a decision on the revision that is on screen. It goes to the server
- * at once: a decision that waits with the edits could be lost with them. */
+/** Whether what is on screen is what the server just gave: the type, the title,
+ * the statement and the attributes, which are what a decision is about. */
+function onScreen(shown: ItemDto, read: ItemFullDto): boolean {
+  const attrs = (i: ItemDto): string => JSON.stringify(Object.entries(i.attrs ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)));
+  return (
+    shown.kind === read.kind &&
+    shown.title === read.title &&
+    store.bodies[shown.id] === read.body_md &&
+    attrs(shown) === attrs(read)
+  );
+}
+
+/** Shows an item as the server just gave it, in every view. */
+function show(read: ItemFullDto): void {
+  for (const copy of copies(read.id)) Object.assign(copy, read);
+  store.bodies[read.id] = read.body_md;
+  store.bodyRevs[read.id] = read.revision;
+}
+
+/** Records a decision on what is on screen. It goes to the server at once: a
+ * decision that waits with the edits could be lost with them. */
 export async function decide(item: ItemDto, meaning: "reviewed" | "approved" | "rejected"): Promise<boolean> {
-  if (unsaved(item.id)) {
-    store.status = `Save your edits of ${item.id} before you decide`;
-    return false;
-  }
+  const { id } = item;
+  const project = store.projectId;
+  const waits = (): boolean => {
+    if (unsaved(id)) store.status = `Save your edits of ${id} before you decide`;
+    return unsaved(id);
+  };
+  if (waits()) return false;
   try {
-    await api.addApproval({ item: item.id, actor: "local", meaning, revision: item.revision });
+    const read = await api.item(id);
+    if (project !== store.projectId || waits()) return false;
+    const same = onScreen(copies(id)[0] ?? item, read);
+    show(read);
+    if (!same) {
+      store.status = `${id} has changed since it was shown: read it again before you decide`;
+      return false;
+    }
+    await api.addApproval({ item: id, actor: "local", meaning, seen: read.content });
+    store.status = `${id} r${read.revision}: ${meaning}`;
+    return true;
   } catch (err) {
     store.status = `Decision not recorded: ${messageOf(err)}`;
     return false;
   }
-  store.status = `${item.id} r${item.revision}: ${meaning}`;
-  return true;
 }
 
-/** Says that a link still holds, now that its target has been read again. */
-export async function acceptLink(item: ItemDto, link: LinkStateDto): Promise<boolean> {
+/** Says that a link still holds, now that its target has been read again.
+ * `target` is what was shown to the reader. */
+export async function acceptLink(item: ItemDto, link: LinkDto, target: ItemFullDto): Promise<boolean> {
   if (unsaved(item.id)) {
     store.status = `Save your edits of ${item.id} before you accept its links`;
     return false;
   }
-  const { rel, to, current } = link;
-  if (!current) return false;
+  const { rel, to } = link;
   const project = store.projectId;
   try {
-    const { revision } = await api.acceptLink({ item: item.id, actor: "local", rel, to, seen: current });
-    if (project === store.projectId) for (const copy of copies(item.id)) copy.revision = Math.max(copy.revision, revision);
+    await api.acceptLink({ item: item.id, actor: "local", rel, to, seen: target.content });
   } catch (err) {
     store.status = `Link not accepted: ${messageOf(err)}`;
     return false;
   }
   store.status = `${item.id}: ${rel} ${to} accepted`;
+  // The new revision comes with the content it has. Without an answer the former
+  // one stays, and the server refuses what is based on it.
+  const read = await api.item(item.id).catch(() => null);
+  if (read && project === store.projectId && !unsaved(item.id)) show(read);
   return true;
 }
 

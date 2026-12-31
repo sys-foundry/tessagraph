@@ -249,8 +249,9 @@ The digest covers the type, the title, the text and the attributes of the target
 Its status, its owner, its place and its links can change without a warning. Dates
 play no part, so the answer is the same after a `git clone`.
 
-Only an acceptance clears the warning. Read the target again, then use **Accept**
-next to the link in the web interface, or:
+Only an acceptance clears the warning. In the web interface, **Read** next to the
+link shows what the target says now, and **Accept** says that the link still holds.
+If the target changes in between, the acceptance is refused. Or:
 
 ```bash
 tessagraph suspects

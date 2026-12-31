@@ -72,8 +72,9 @@ pub struct ReviewRow {
 }
 
 /// Order of the decisions, the last one first. Somebody who comes back to an
-/// earlier decision takes it again: its date moves, not its number.
-pub(crate) const NEWEST_DECISION: &str = "CAST(at AS INTEGER) DESC, uid DESC";
+/// earlier decision takes it again, under a new number. Dates are not enough:
+/// two decisions can share one, and a clock can be set back.
+pub(crate) const NEWEST_DECISION: &str = "uid DESC";
 
 impl Index {
     pub fn add_comment(&self, item: &str, author: &str, body: &str, parent: Option<i64>) -> Result<i64> {
@@ -167,10 +168,8 @@ impl Index {
     /// link does; the digest says whether the text is still the one decided on.
     pub fn approve(&self, item: &str, actor: &str, meaning: &str, seen: &Accepted) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO approvals(item_id, actor, meaning, revision, at, content)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT(item_id, actor, revision, meaning)
-             DO UPDATE SET at = excluded.at, content = excluded.content",
+            "INSERT OR REPLACE INTO approvals(item_id, actor, meaning, revision, at, content)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![item, actor, meaning, seen.revision, now_ms(), seen.to_string()],
         )?;
         self.conn.execute(
@@ -390,7 +389,7 @@ mod tests {
     fn approbation_unique_par_item_acteur_revision_sens() {
         let idx = index_vide("unicite");
         idx.approve("REQ-0001", "alice", "approved", &seen(3)).unwrap();
-        // exact duplicate: ON CONFLICT DO NOTHING, no second row
+        // The same decision again takes the place of the first: one row.
         idx.approve("REQ-0001", "alice", "approved", &seen(3)).unwrap();
         let app = idx.approvals_for("REQ-0001").unwrap();
         assert_eq!(app.len(), 1);
@@ -407,6 +406,18 @@ mod tests {
         // order is uid DESC: last decision first
         let app = idx.approvals_for("REQ-0001").unwrap();
         assert_eq!(app[0].actor, "bob");
+
+        // Taken again within the same millisecond, or after the clock was set
+        // back, a decision is still the last one.
+        idx.conn
+            .execute("UPDATE approvals SET at = '99999999999999'", [])
+            .unwrap();
+        idx.approve("REQ-0001", "alice", "approved", &seen(3)).unwrap();
+        let app = idx.approvals_for("REQ-0001").unwrap();
+        assert_eq!(
+            (app.len(), app[0].actor.as_str(), app[0].meaning.as_str()),
+            (3, "alice", "approved")
+        );
 
         // another requirement is not polluted
         idx.approve("REQ-0002", "alice", "approved", &seen(1)).unwrap();

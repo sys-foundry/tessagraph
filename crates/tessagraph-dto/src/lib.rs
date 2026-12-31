@@ -183,15 +183,24 @@ pub struct LinkStatesDto {
     pub rows: Vec<LinkStateDto>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LinkStateKind {
+    Accepted,
+    Changed,
+    Unrecorded,
+    Missing,
+    Obsolete,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LinkStateDto {
     pub rel: String,
     pub to: String,
-    /// `accepted`, `changed`, `unrecorded`, `missing` or `obsolete`.
-    pub state: String,
+    pub state: LinkStateKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accepted_revision: Option<u32>,
-    /// Revision and digest of the target now, to send back as `seen`.
+    /// Revision and digest of the target now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current: Option<String>,
 }
@@ -203,22 +212,22 @@ pub struct AcceptLinkDto {
     pub item: String,
     pub rel: String,
     pub to: String,
-    /// `current` of `LinkStateDto`, as it was read.
+    /// `content` of the target (`ItemFullDto`), as it was read.
     pub seen: String,
     #[serde(default)]
     pub actor: String,
 }
 
-/// A decision on a revision of an item (`POST /api/approvals`).
+/// A decision on an item as it was read (`POST /api/approvals`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ApprovalRequestDto {
     pub item: String,
     pub meaning: String,
     #[serde(default)]
     pub actor: String,
-    /// The revision that was read. Refused when it is not the present one.
-    #[serde(default)]
-    pub revision: u32,
+    /// `content` of the item (`ItemFullDto`), as it was read. Refused when it is
+    /// not the present one.
+    pub seen: String,
 }
 
 /// Baseline list row (`GET /api/baselines`).
@@ -410,6 +419,10 @@ pub struct ItemFullDto {
     pub readonly: bool,
     pub body_md: String,
     pub body_html: String,
+    /// Revision and digest of this content, to send back as `seen` with a
+    /// decision or the acceptance of a link.
+    #[serde(default)]
+    pub content: String,
 }
 
 /// Response to `POST /api/comments` (adding a comment).
