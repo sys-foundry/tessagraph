@@ -46,6 +46,9 @@ pub struct Snapshot {
     checked: Instant,
     /// False after a write of the server: the next read loads the project again.
     fresh: bool,
+    /// True when an update of the derived states stopped half-way: they match
+    /// no version of the project, and the next update builds them all again.
+    torn: bool,
 }
 
 impl App {
@@ -67,6 +70,7 @@ impl App {
                 project: Arc::new(project),
                 checked: Instant::now(),
                 fresh: true,
+                torn: false,
             }),
         })
     }
@@ -112,33 +116,39 @@ pub fn cached_project(app: &App) -> Result<Arc<Project>> {
         }
         Err(e) => return Err(e),
     };
-    follow(app, &cache.project, &project)?;
+    let from = (!cache.torn).then_some(&*cache.project);
+    if let Err(e) = follow(app, from, &project) {
+        (cache.fresh, cache.torn) = (false, true);
+        return Err(e);
+    }
     *cache = Snapshot {
         project: project.clone(),
         stamp,
         checked: Instant::now(),
         fresh: true,
+        torn: false,
     };
     Ok(project)
 }
 
-/// Bring the derived states from one version of the project to the next.
-fn follow(app: &App, old: &Project, new: &Project) -> Result<()> {
+/// Bring the derived states from one version of the project to the next, or
+/// build them all from it when they match no known version.
+fn follow(app: &App, old: Option<&Project>, new: &Project) -> Result<()> {
     app.index.lock().unwrap_or_else(|e| e.into_inner()).sync()?;
     *app.schema.lock().unwrap_or_else(|e| e.into_inner()) = new.schema.clone();
     let changed: Vec<_> = new
         .items
         .values()
-        .filter(|item| old.items.get(&item.id) != Some(*item))
+        .filter(|item| old.and_then(|o| o.items.get(&item.id)) != Some(*item))
         .collect();
-    let removed = old.items.keys().any(|id| !new.items.contains_key(id));
-    if changed.is_empty() && !removed {
+    let rebuild = old.is_none_or(|o| o.items.keys().any(|id| !new.items.contains_key(id)));
+    if changed.is_empty() && !rebuild {
         return Ok(());
     }
     // A new or removed item also moves the links of the items that name it.
     let graph = trace::TraceState::from_project(new);
     *app.trace.lock().unwrap_or_else(|e| e.into_inner()) = graph;
-    if removed || changed.len() > 100 {
+    if rebuild || changed.len() > 100 {
         let state = search::SearchState::from_project(new)?;
         *app.search.lock().unwrap_or_else(|e| e.into_inner()) = state;
     } else {

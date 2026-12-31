@@ -239,6 +239,32 @@ fn a_refused_import_leaves_the_former_table() {
 }
 
 #[test]
+fn an_update_that_stopped_half_way_is_done_again_in_full() {
+    let app = app();
+    write_item(&app.root, "REQ-0002", "Lamp", "");
+    crate::refresh_app_states(&app).unwrap();
+    // The index of another project, whose table cannot be read, stops the update.
+    let other = app.root.join("other");
+    std::fs::create_dir_all(other.join("tables")).unwrap();
+    std::fs::write(other.join("tables/bad.csv"), "kind,title\nrequirement,No id\n").unwrap();
+    let broken = Index::open_memory(&other).unwrap();
+    let index = std::mem::replace(&mut *app.index.lock().unwrap(), broken);
+    assert!(crate::refresh_app_states(&app).is_err());
+    *app.index.lock().unwrap() = index;
+    // What a half-done update can leave: states of a version that is gone. The
+    // files are those of the last good one.
+    let mut gone = Project::load(&app.root).unwrap();
+    gone.items.clear();
+    *app.trace.lock().unwrap() = crate::trace::TraceState::from_project(&gone);
+    *app.search.lock().unwrap() = crate::search::SearchState::from_project(&gone).unwrap();
+    cached_project(&app).unwrap();
+    assert!(crate::trace::impact(&app, "id=REQ-0002").is_ok());
+    let found = crate::search::search_all(&app, "q=Lamp").unwrap();
+    assert!(found.contains("REQ-0002"), "{found}");
+    std::fs::remove_dir_all(&app.root).unwrap();
+}
+
+#[test]
 fn totals_and_bodies_match_the_document_view() {
     let app = app();
     std::fs::create_dir_all(app.root.join("tables")).unwrap();
