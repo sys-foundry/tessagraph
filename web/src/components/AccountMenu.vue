@@ -71,7 +71,7 @@ onUnmounted(() => document.removeEventListener("click", onClick));
         <input id="pw-current" v-model="current" type="password" autocomplete="current-password" required class="mt-1 h-8 w-full rounded border border-line bg-canvas px-2" />
         <label for="pw-next" class="mt-2 block text-xs text-ink-soft">New password, 12 characters or more</label>
         <input id="pw-next" v-model="next" type="password" autocomplete="new-password" minlength="12" required class="mt-1 h-8 w-full rounded border border-line bg-canvas px-2" />
-        <button class="mt-3 h-8 w-full rounded bg-accent text-xs text-white">Change password</button>
+        <button type="submit" class="mt-3 h-8 w-full rounded bg-accent text-xs text-white">Change password</button>
       </form>
       <div v-else class="mt-2 border-t border-line pt-1">
         <button v-if="!session.user.external" class="menulink w-full rounded text-left" @click="changing = true">Change password…</button>

@@ -82,6 +82,7 @@ onUnmounted(() => window.removeEventListener("focus", onFocus));
 
       <p v-if="session.error" class="signin-error mt-3 text-sm text-warn" role="alert">{{ session.error }}</p>
       <button
+        type="submit"
         class="signin-submit mt-5 h-10 w-full rounded text-sm font-medium disabled:opacity-50"
         :class="session.provider && !invited ? 'border border-line' : 'bg-accent text-white'"
         :disabled="busy"
