@@ -75,7 +75,7 @@ function drop<T>(list: T[], one: T): void {
             <label>New field <input v-model="field.label" class="fieldlabel field mt-1 w-48" /></label>
             <label>Kind <select v-model="field.type" class="fieldtype field mt-1 w-40"><option v-for="k in KINDS" :key="k.id" :value="k.id">{{ k.label }}</option></select></label>
             <label v-if="field.type === 'enum'">Choices <input v-model="field.options" class="fieldoptions field mt-1 w-56" placeholder="low, medium, high" /></label>
-            <button class="addfield btn"><Icon name="plus" :size="16" /> Add</button>
+            <button type="submit" class="addfield btn"><Icon name="plus" :size="16" /> Add</button>
             <p v-if="field.why" class="w-full text-warn" role="alert">{{ field.why }}</p>
           </form>
           <button v-if="isNew(t)" class="subbtn self-start text-warn" @click="drop(types, t)">Remove this new type</button>
@@ -85,7 +85,7 @@ function drop<T>(list: T[], one: T): void {
     <form class="flex flex-wrap items-end gap-2 text-sm" @submit.prevent="addType">
       <label>New type <input v-model="type.label" class="newtypelabel field mt-1 w-56" placeholder="Safety goal" /></label>
       <label>Prefix of its numbers <input v-model="type.prefix" class="newtypeprefix field mt-1 w-40 uppercase" placeholder="SG" /></label>
-      <button class="addtype btn"><Icon name="plus" :size="16" /> Add the type</button>
+      <button type="submit" class="addtype btn"><Icon name="plus" :size="16" /> Add the type</button>
       <p v-if="type.why" class="w-full text-warn" role="alert">{{ type.why }}</p>
     </form>
   </div>

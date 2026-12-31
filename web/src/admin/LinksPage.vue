@@ -41,7 +41,7 @@ function drop(l: LinkType): void {
       <label>From <select v-model="link.from" class="newlinkfrom field mt-1 w-44"><option v-for="t in types" :key="t.id" :value="t.id">{{ t.label }}</option></select></label>
       <label>New link <input v-model="link.label" class="newlinklabel field mt-1 w-48" placeholder="Refined by" /></label>
       <label>To <select v-model="link.to" class="newlinkto field mt-1 w-44"><option v-for="t in types" :key="t.id" :value="t.id">{{ t.label }}</option></select></label>
-      <button class="addlinktype btn"><Icon name="plus" :size="16" /> Add the link</button>
+      <button type="submit" class="addlinktype btn"><Icon name="plus" :size="16" /> Add the link</button>
       <p v-if="link.why" class="w-full text-warn" role="alert">{{ link.why }}</p>
     </form>
   </div>
