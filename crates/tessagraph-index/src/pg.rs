@@ -22,7 +22,7 @@
 //! tables, with the same query surface as the SQLite index.
 
 use anyhow::{Context, Result};
-use openssl::ssl::{SslConnector, SslConnectorBuilder, SslMethod, SslVerifyMode};
+use openssl::ssl::{SslConnector, SslConnectorBuilder, SslMethod, SslVerifyMode, SslVersion};
 use postgres::config::SslMode;
 use postgres::tls::{MakeTlsConnect, TlsConnect};
 use postgres::{Client, Config, NoTls, Socket};
@@ -169,10 +169,13 @@ const GROUPS: &str = "SecP384r1MLKEM1024:X25519MLKEM768:P-384:P-521:X25519:P-256
 /// The same for OpenSSL before 3.5, which has no ML-KEM and refuses its names.
 const CLASSICAL_GROUPS: &str = "P-384:P-521:X25519:P-256";
 
-/// The defaults of OpenSSL (TLS 1.2 or later, certificate and host name
-/// verified), with our order for the key exchange.
+/// The defaults of OpenSSL (certificate and host name verified), TLS 1.2 or
+/// later, with our order for the key exchange.
 fn tls_builder() -> Result<SslConnectorBuilder> {
     let mut builder = SslConnector::builder(SslMethod::tls_client()).context("cannot prepare TLS")?;
+    builder
+        .set_min_proto_version(Some(SslVersion::TLS1_2))
+        .context("cannot require TLS 1.2")?;
     builder
         .set_groups_list(GROUPS)
         .or_else(|_| builder.set_groups_list(CLASSICAL_GROUPS))
@@ -635,7 +638,7 @@ mod tests {
     use openssl::hash::MessageDigest;
     use openssl::nid::Nid;
     use openssl::pkey::PKey;
-    use openssl::ssl::{SslAcceptor, SslVersion};
+    use openssl::ssl::SslAcceptor;
     use openssl::x509::X509;
 
     /// One handshake with a server that accepts the key exchanges `groups` only.
@@ -664,6 +667,14 @@ mod tests {
         let stream = std::net::TcpStream::connect(address).unwrap();
         let connected = client.build().connect("localhost", stream).is_ok();
         Some(accepted.join().unwrap() && connected)
+    }
+
+    #[test]
+    fn versions_before_tls_1_2_are_refused() {
+        assert_eq!(
+            tls_builder().unwrap().min_proto_version(),
+            Some(SslVersion::TLS1_2)
+        );
     }
 
     #[test]

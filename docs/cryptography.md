@@ -73,8 +73,10 @@ ssl_groups = 'SecP384r1MLKEM1024:X25519MLKEM768:secp384r1'
 ```
 
 To refuse everything but the CNSA 2.0 parameters, keep `SecP384r1MLKEM1024` alone:
-Tessagraph connects, and older clients no longer do. Before version 18, the setting
-is `ssl_ecdh_curve` and takes one name.
+Tessagraph connects, and older clients no longer do.
+
+PostgreSQL 17 and earlier have no hybrid exchange: their setting, `ssl_ecdh_curve`,
+takes one classical curve. Use `ssl_ecdh_curve = 'secp384r1'`.
 
 ## Web server
 
@@ -99,6 +101,8 @@ server {
 
     location / {
         proxy_pass http://127.0.0.1:7801;
+        # The largest request Tessagraph accepts; nginx stops at 1 MB by default.
+        client_max_body_size 32m;
         proxy_set_header Host $http_host;
         proxy_http_version 1.1;
         # Live updates of the page.
@@ -128,10 +132,14 @@ encrypted: use a private network or an encrypted tunnel.
 ## Data on disk
 
 Objects, index, accounts and keys are ordinary files, protected by the permissions of the
-system. Encrypt the disk with AES-256, for example with LUKS:
+system. Encrypt the disk with AES-256, for example with LUKS.
+
+**This command erases access to everything already on the device.** Use an empty
+device, or back up its data first:
 
 ```bash
 cryptsetup luksFormat --cipher aes-xts-plain64 --key-size 512 /dev/<disk>
 ```
 
-XTS uses two keys, so 512 bits here means AES-256.
+XTS uses two keys, so 512 bits here means AES-256. Then open the device with
+`cryptsetup open` and create a file system in it.
