@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { sessionApi } from "../api";
+import { HttpError, sessionApi } from "../api";
 import { message, session, welcome } from "../session";
 import { pendingCount, store } from "../store";
 
@@ -29,8 +29,11 @@ async function signOut(): Promise<void> {
   try {
     await sessionApi.signOut();
   } catch (err) {
-    error.value = message(err);
-    return;
+    // A session that ended already is what was asked for.
+    if (!(err instanceof HttpError && err.status === 401)) {
+      error.value = message(err);
+      return;
+    }
   }
   location.reload();
 }

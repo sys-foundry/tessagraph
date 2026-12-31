@@ -213,6 +213,11 @@ fn an_answer_that_is_not_ours_is_refused() {
     assert!(problem(&finish(&site, &browser, "other")).contains("expired"));
     let cancelled = site.get(&browser, "/api/auth/oidc/callback?error=access_denied");
     assert!(problem(&cancelled).contains("did not let you in"));
+    let refused = site.journal();
+    assert_eq!(refused.len(), 3);
+    assert!(refused
+        .iter()
+        .all(|e| e.outcome == "refused" && e.target == "identity provider"));
 
     type Change = fn(&mut Says);
     let wrong: [(&str, Change); 3] = [

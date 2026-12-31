@@ -9,17 +9,21 @@ import SignIn from "../components/SignIn.vue";
 
 const anna = { login: "anna", name: "Anna A.", server_admin: false, external: false };
 let answers: Record<string, [number, unknown]>;
-const calls: { url: string; body: unknown }[] = [];
+const calls: { url: string; body: unknown; user: string | null }[] = [];
 
 beforeEach(() => {
   answers = {};
   calls.length = 0;
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-    calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    calls.push({
+      url,
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+      user: new Headers(init?.headers).get("X-Tessagraph-User"),
+    });
     const [status, body] = answers[url] ?? [404, { error: "not found" }];
     return new Response(JSON.stringify(body), { status });
   });
-  Object.assign(session, { accounts: false, provider: false, user: null, expired: false, invitation: "", error: "" });
+  Object.assign(session, { accounts: false, provider: false, user: null, expired: false, unreachable: false, invitation: "", error: "" });
   store.projects = [];
   store.projectId = "";
   history.replaceState(null, "", "/");
@@ -58,6 +62,15 @@ describe("start", () => {
     expect(signInNeeded()).toBe(false);
   });
 
+  it("does not take a server that is down for one without accounts", async () => {
+    answers["/api/auth/me"] = [500, {}];
+    history.replaceState(null, "", "/#invite=s3cret");
+    expect(await startSession()).toBe(false);
+    expect(session.unreachable).toBe(true);
+    // The next try still finds the invitation.
+    expect(location.hash).toBe("#invite=s3cret");
+  });
+
   it("says why the identity provider let nobody in", async () => {
     answers["/api/auth/me"] = [200, { accounts: true, provider: true, user: null }];
     history.replaceState(null, "", "/#sign-in-error=this%20account%20is%20blocked");
@@ -82,6 +95,23 @@ describe("a session that ends", () => {
 
     session.expired = true;
     expect(welcome({ ...anna, login: "bob" })).toBe("restart");
+  });
+
+  it("does not give the edits to someone signed in from another tab", async () => {
+    Object.assign(session, { accounts: true, user: anna, expired: true });
+    store.pending = [{ id: "R-1", field: "title", value: "x", baseRevision: 1 }];
+    const form = mount(SignIn);
+    answers["/api/auth/me"] = [200, { accounts: true, user: { ...anna, login: "bob" } }];
+    window.dispatchEvent(new Event("focus"));
+    await flushPromises();
+    expect(form.find(".signin-error").text()).toContain("Sign in as anna");
+    expect(store.pending).toHaveLength(1);
+    answers["/api/auth/me"] = [200, { accounts: true, user: anna }];
+    window.dispatchEvent(new Event("focus"));
+    await flushPromises();
+    expect(session.expired).toBe(false);
+    store.pending = [];
+    form.unmount();
   });
 
   it("shows a refusal of the server as it is written", async () => {
@@ -132,7 +162,7 @@ describe("saving after the session ended", () => {
     answers["/api/p/p/item/R-1"] = [401, { error: "sign in first" }];
     expect(await saveNow()).toBe(false);
     expect(store.pending.map((e) => [e.id, e.refused])).toEqual([["R-1", undefined], ["R-2", undefined]]);
-    expect(calls.map((c) => c.url)).toEqual(["/api/p/p/item/R-1"]);
+    expect(calls.map((c) => [c.url, c.user])).toEqual([["/api/p/p/item/R-1", "anna"]]);
     expect(session.expired).toBe(true);
   });
 });

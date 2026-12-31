@@ -263,7 +263,16 @@ fn oidc_callback(access: &Access, request: &Request, query: &str) -> Result<Answ
                 "Set-Cookie",
                 access.session_cookie(&session.secret, session.max_age),
             )),
-        Err(e) => Ok(back_with(access, &e)),
+        Err(e) => {
+            access.accounts.record_cheap_refusal(&journal::Event {
+                actor: "?",
+                action: "sign-in",
+                target: "identity provider",
+                outcome: "refused",
+                ..Default::default()
+            })?;
+            Ok(back_with(access, &e))
+        }
     }
 }
 

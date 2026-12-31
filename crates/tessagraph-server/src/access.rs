@@ -9,12 +9,15 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use tessagraph_auth::journal::Event;
 use tessagraph_auth::oidc::Provider;
 use tessagraph_auth::{Accounts, Identity, Role};
+use tessagraph_core::docspec::DocSpec;
+use tessagraph_core::history::deltas;
 use tessagraph_core::model::Status;
 use tessagraph_core::store::Project;
+use tessagraph_index::gov::Written;
 use tiny_http::{Method, Request};
 
 use crate::state::{project_to_write, settle};
@@ -31,7 +34,14 @@ pub struct Access {
 /// Open the accounts file. A project folder is shared through git, so the file
 /// is refused inside one.
 pub fn open_accounts(path: &Path) -> Result<Accounts> {
-    let dir = match path.parent() {
+    // Where it really is: a link could lead inside a project.
+    let file = if path.symlink_metadata().is_ok() {
+        path.canonicalize()
+            .with_context(|| format!("{} leads nowhere", path.display()))?
+    } else {
+        path.to_path_buf()
+    };
+    let dir = match file.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir,
         _ => Path::new("."),
     };
@@ -44,7 +54,7 @@ pub fn open_accounts(path: &Path) -> Result<Accounts> {
             project.display()
         );
     }
-    Accounts::open(path)
+    Accounts::open(&file)
 }
 
 /// The page, its scripts and its styles: no project data in them.
@@ -91,6 +101,12 @@ pub(crate) fn cookie(request: &Request, name: &str) -> Option<String> {
         .filter_map(|pair| pair.trim().split_once('='))
         .find(|(key, _)| *key == name)
         .map(|(_, value)| value.to_string())
+}
+
+/// A page left open names the person it was made for. If someone else signed in
+/// from another tab since then, its edits must not be saved under their name.
+pub(crate) fn is_expected(request: &Request, who: &Identity) -> bool {
+    header(request, "X-Tessagraph-User").is_none_or(|expected| expected == who.login())
 }
 
 /// What a request carries to prove who makes it.
@@ -205,8 +221,27 @@ impl Entry<'_> {
         }
     }
 
+    /// Remember who brought the content of the rows that an import changed.
+    pub(crate) fn sign_import(&self, app: &App, before: &Project) -> Result<()> {
+        let after = cached_project(app)?;
+        let written: Vec<Written> = after
+            .items
+            .values()
+            .filter(|item| item.table)
+            .filter(|item| {
+                before
+                    .items
+                    .get(&item.id)
+                    .is_none_or(|old| deltas(old, item).iter().any(|d| is_content(&d.field())))
+            })
+            .map(|item| Written::Row(item.id.clone()))
+            .collect();
+        let mut index = app.index.lock().unwrap_or_else(|e| e.into_inner());
+        index.record_writer(&written, self.who.login())
+    }
+
     /// Look at a change before it is made. The author it names is replaced by the
-    /// person who signed in. `Some` is the reason of a refusal.
+    /// person who signed in. `Some` is a refusal: its HTTP status and its reason.
     ///
     /// The caller holds the write lock: what is checked here is still true when
     /// the change is made.
@@ -216,13 +251,17 @@ impl Entry<'_> {
         method: &Method,
         path: &str,
         bytes: &mut Vec<u8>,
-    ) -> Result<Option<String>> {
+    ) -> Result<Option<(u16, String)>> {
         if path == "/api/import/xlsx" {
-            return self.inspect_import(app, bytes);
+            return Ok(self.inspect_import(app, bytes)?.map(forbidden));
         }
-        // What is not a JSON object is left to the handler, which refuses it.
+        if path.starts_with("/api/baselines/") && path.ends_with("/verify") {
+            return Ok(None); // It has no body.
+        }
+        // Nothing else reaches a handler: it could read a list as the fields of a
+        // request, or a number that this reading refuses, and skip these checks.
         let Ok(Value::Object(mut body)) = serde_json::from_slice::<Value>(bytes) else {
-            return Ok(None);
+            return Ok(Some((400, "the request must be a JSON object".into())));
         };
         body.insert("actor".into(), json!(self.who.login()));
         *bytes = serde_json::to_vec(&body)?;
@@ -243,11 +282,18 @@ impl Entry<'_> {
             (Method::Put, _) if path.starts_with("/api/docspec/") => {
                 let id = path.trim_start_matches("/api/docspec/");
                 let spec = body.get("spec").and_then(Value::as_object).unwrap_or(&body);
-                let status = spec.get("status").and_then(Value::as_str).unwrap_or("");
-                return self.inspect_document(app, id, status);
+                return Ok(self.inspect_document(app, id, spec)?.map(forbidden));
             }
             _ => return Ok(None),
         };
+        // An approval is of what the others can read, not of what comes with it.
+        let brings_content = *method == Method::Patch
+            && body.keys().any(|k| {
+                !matches!(
+                    k.as_str(),
+                    "actor" | "status" | "base_revision" | "expected_revision"
+                )
+            });
         let project = as_written(app, &to_approve)?;
         for id in to_approve {
             // Sent again with other fields: nothing is being approved.
@@ -260,48 +306,71 @@ impl Entry<'_> {
                 continue;
             }
             if self.role < Role::Reviewer {
-                return Ok(Some("only a reviewer may approve".into()));
+                return Ok(Some(forbidden("only a reviewer may approve".into())));
             }
-            if project.config.forbid_own_approval && self.wrote_last(app, id) {
-                return Ok(Some(format!(
-                    "`{id}`: this project does not let you approve your own change"
-                )));
+            if project.config.forbid_own_approval && (brings_content || self.wrote_last(app, id)?) {
+                return Ok(Some(forbidden(own_change(id))));
             }
         }
         Ok(None)
     }
 
-    fn wrote_last(&self, app: &App, id: &str) -> bool {
+    /// Whether this person made the last change of the content of an object.
+    fn wrote_last(&self, app: &App, id: &str) -> Result<bool> {
         let index = app.index.lock().unwrap_or_else(|e| e.into_inner());
-        index
-            .revisions(id)
-            .ok()
-            .and_then(|all| all.into_iter().next())
-            .is_some_and(|(_, _, actor, _)| actor == self.who.login())
+        if index.writer(&Written::Row(id.into()))?.as_deref() == Some(self.who.login()) {
+            return Ok(true);
+        }
+        // An object that the index does not know is refused by the handler.
+        let fields = index.field_revisions(id).unwrap_or_default();
+        let last = fields
+            .iter()
+            .filter(|(f, _)| is_content(f))
+            .map(|(_, r)| *r)
+            .max();
+        Ok(last.is_some_and(|last| {
+            let all = index.revisions(id).unwrap_or_default();
+            all.iter()
+                .any(|(revision, _, actor, _)| *revision == last && actor == self.who.login())
+        }))
     }
 
-    fn inspect_document(&self, app: &App, id: &str, status: &str) -> Result<Option<String>> {
-        let settled = |s: &str| {
-            let s = s.trim();
-            s.eq_ignore_ascii_case("approved") || s.eq_ignore_ascii_case("released")
-        };
-        if self.role >= Role::Reviewer || !settled(status) {
+    fn inspect_document(&self, app: &App, id: &str, sent: &Map<String, Value>) -> Result<Option<String>> {
+        let status = sent.get("status").and_then(Value::as_str).unwrap_or("").trim();
+        if !["approved", "released"]
+            .iter()
+            .any(|s| status.eq_ignore_ascii_case(s))
+        {
             return Ok(None);
         }
         let project = project_to_write(app)?;
-        let current = project
-            .config
-            .doc(id)
-            .map(|doc| tessagraph_core::docspec::DocSpec::load_or_default(&project.root, doc).status);
-        if current.is_some_and(|c| c.trim().eq_ignore_ascii_case(status.trim())) {
+        let current = match project.config.doc(id) {
+            Some(doc) => serde_json::to_value(DocSpec::load_or_default(&project.root, doc))?,
+            None => Value::Null,
+        };
+        let now = current.get("status").and_then(Value::as_str).unwrap_or("");
+        if now.trim().eq_ignore_ascii_case(status) {
             return Ok(None);
         }
-        Ok(Some("only a reviewer may approve or release a document".into()))
+        if self.role < Role::Reviewer {
+            return Ok(Some("only a reviewer may approve or release a document".into()));
+        }
+        if !project.config.forbid_own_approval {
+            return Ok(None);
+        }
+        let brings_content = sent
+            .iter()
+            .filter(|(key, _)| !matches!(key.as_str(), "status" | "id" | "actor"))
+            .any(|(key, value)| current.get(key) != Some(value));
+        let index = app.index.lock().unwrap_or_else(|e| e.into_inner());
+        let mine = index.writer(&Written::Document(id.into()))?.as_deref() == Some(self.who.login());
+        Ok((brings_content || mine).then(|| own_change(id)))
     }
 
     /// A workbook can carry statuses: it must not approve what its sender cannot.
     fn inspect_import(&self, app: &App, bytes: &[u8]) -> Result<Option<String>> {
-        if self.role >= Role::Reviewer {
+        let own_refused = project_to_write(app)?.config.forbid_own_approval;
+        if self.role >= Role::Reviewer && !own_refused {
             return Ok(None);
         }
         // A workbook that cannot be read is left to the handler, which says why.
@@ -316,12 +385,31 @@ impl Entry<'_> {
             .iter()
             .find(|i| project.items.get(&i.id).is_none_or(|old| !settled(old.status)));
         Ok(new.map(|i| {
+            if own_refused {
+                return format!(
+                    "`{}` arrives already approved: in this project, someone else approves it after the import",
+                    i.id
+                );
+            }
             format!(
                 "`{}` arrives already approved: only a reviewer may import it",
                 i.id
             )
         }))
     }
+}
+
+fn forbidden(reason: String) -> (u16, String) {
+    (403, reason)
+}
+
+fn own_change(id: &str) -> String {
+    format!("`{id}`: this project does not let you approve your own change")
+}
+
+/// A decision about an object is not a change of what it says.
+fn is_content(field: &str) -> bool {
+    !matches!(field, "status" | "attr:review")
 }
 
 /// The project with the rules of now, and these objects as their files hold them.

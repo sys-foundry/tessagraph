@@ -44,14 +44,24 @@ async function submit(): Promise<void> {
 async function onFocus(): Promise<void> {
   if (!session.expired || busy.value) return;
   const user = await checkAgain().catch(() => null);
-  if (user && session.expired) done(user);
+  if (!user || !session.expired) return;
+  if (user.login !== session.user?.login && pendingCount.value > 0) {
+    session.error = `${user.login} is signed in here now. Sign in as ${session.user?.login} to keep what is not saved.`;
+    return;
+  }
+  done(user);
 }
-onMounted(() => window.addEventListener("focus", onFocus));
+const root = ref<HTMLElement | null>(null);
+onMounted(() => {
+  window.addEventListener("focus", onFocus);
+  // The keyboard may still be in the document behind.
+  root.value?.querySelector<HTMLElement>("a, input")?.focus();
+});
 onUnmounted(() => window.removeEventListener("focus", onFocus));
 </script>
 
 <template>
-  <div class="signin fixed inset-0 z-[60] flex items-center justify-center bg-canvas/95 p-4" role="dialog" aria-modal="true" aria-labelledby="signin-title">
+  <div ref="root" class="signin fixed inset-0 z-[60] flex items-center justify-center bg-canvas/95 p-4" role="dialog" aria-modal="true" aria-labelledby="signin-title">
     <form class="w-full max-w-sm rounded-lg border border-line bg-surface p-6 shadow-lg" @submit.prevent="submit">
       <h1 id="signin-title" class="text-lg font-semibold tracking-tight">
         {{ invited ? "Choose your password" : session.expired ? "Your session has ended" : "Sign in to Tessagraph" }}
@@ -71,7 +81,7 @@ onUnmounted(() => window.removeEventListener("focus", onFocus));
 
       <template v-if="!invited">
         <label for="signin-login" class="mt-3 block text-sm">Login</label>
-        <input id="signin-login" v-model="login" class="signin-field" autocomplete="username" autocapitalize="none" spellcheck="false" required :autofocus="!session.provider" />
+        <input id="signin-login" v-model="login" class="signin-field" autocomplete="username" autocapitalize="none" spellcheck="false" required />
       </template>
       <label for="signin-password" class="mt-3 block text-sm">Password</label>
       <input id="signin-password" v-model="password" class="signin-field" type="password" :autocomplete="invited ? 'new-password' : 'current-password'" :minlength="invited ? MIN_LENGTH : undefined" required />

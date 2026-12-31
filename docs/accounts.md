@@ -14,15 +14,17 @@ tessagraph account --accounts /srv/tessagraph/accounts.sqlite add alice --admin 
   --url https://alm.example.org
 ```
 
-The command prints a link. The person opens it and chooses a password; the link
-works once, for 72 hours. Then give a role in a project, named by its folder, and
-start the server:
+The command prints a link, for later. Give a role in a project, named by its
+folder, and start the server:
 
 ```bash
 tessagraph account --accounts /srv/tessagraph/accounts.sqlite grant alice brakes admin
 tessagraph serve --projects-dir /srv/tessagraph/projects \
   --accounts /srv/tessagraph/accounts.sqlite --allow-host alm.example.org
 ```
+
+Now the person opens the link and chooses a password. The link works once, for 72
+hours.
 
 The server speaks HTTP: put a reverse proxy that provides HTTPS in front of it.
 The first `--allow-host` is the public address; with `https://`, browsers send the
@@ -56,6 +58,10 @@ To refuse that people approve their own changes, add this to
 ```yaml
 forbid_own_approval: true
 ```
+
+The last person who changed the content of an object, or the structure of a
+document, then cannot approve it, and nobody can change and approve in one step.
+An Excel import cannot bring objects that are already approved.
 
 ## Sign in with your organisation account
 
@@ -134,7 +140,9 @@ curl -H "Authorization: Bearer $TOKEN" https://alm.example.org/api/p/brakes/item
 
 The journal records sign-ins, failed sign-ins, changes to accounts and roles, each
 change in a project and each refusal: who, what, when, with which result. It does
-not record what people read.
+not record what people read. While a login has to wait after too many failures,
+and for sign-ins that the identity provider refuses, it records at most 60
+refusals a minute: otherwise a stranger could fill the disk.
 
 ```bash
 tessagraph account --accounts accounts.sqlite journal            # the last 50 entries

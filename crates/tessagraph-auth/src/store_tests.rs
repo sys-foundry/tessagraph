@@ -106,6 +106,47 @@ fn every_failed_sign_in_gives_the_same_answer() {
             "{login}"
         );
     }
+    // Nor does the wait tell which ones exist.
+    for login in ["anna", "nobody", "invited", "blocked"] {
+        for _ in 1..FREE_FAILURES {
+            assert!(refusal(a.sign_in(login, "guess")).starts_with("wrong"), "{login}");
+        }
+        assert!(
+            refusal(a.sign_in(login, "guess")).starts_with("too many"),
+            "{login}"
+        );
+    }
+}
+
+#[test]
+fn cheap_refusals_are_recorded_up_to_a_limit() {
+    let a = accounts();
+    let count = || a.verify_journal().unwrap().entries;
+    for _ in 0..FREE_FAILURES {
+        a.sign_in("anna", "guess").unwrap_err();
+    }
+    let before = count();
+    for _ in 0..REFUSALS_A_MINUTE * 2 {
+        a.sign_in("anna", "guess").unwrap_err();
+    }
+    // The minute may turn during the test.
+    let written = count() - before;
+    assert!(written >= i64::from(REFUSALS_A_MINUTE), "{written}");
+    let before = count();
+    wait(&a, MINUTE);
+    a.sign_in("nobody", "guess").unwrap_err();
+    assert_eq!(count(), before + 1);
+}
+
+#[test]
+fn a_password_changed_meanwhile_opens_nothing() {
+    let a = accounts();
+    let (who, _) = sign_in(&a, "anna");
+    let checked = a.check_password("anna", PASSWORD).unwrap();
+    a.change_password(&who, PASSWORD, "a brand new password").unwrap();
+    let conn = a.conn();
+    let (id, _) = known_user(&conn, "anna").unwrap();
+    assert_eq!(refusal(still_current(&conn, id, &checked)), WRONG.0);
 }
 
 #[test]
@@ -327,6 +368,11 @@ fn the_file_is_private_and_two_processes_share_it() {
         std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o600
     );
+    // A copy that others can read is closed again.
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    drop(Accounts::open(&path).unwrap());
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
     std::thread::scope(|s| {
         for (store, name) in [(&a, "a"), (&b, "b")] {
             s.spawn(move || {

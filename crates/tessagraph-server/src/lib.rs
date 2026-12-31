@@ -46,6 +46,7 @@ static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new
 fn el() -> u128 {
     START.get().map(|t| t.elapsed().as_millis()).unwrap_or(0)
 }
+use tessagraph_index::gov::Written;
 use tessagraph_index::{Index, Query};
 
 mod access;
@@ -959,6 +960,9 @@ fn route(reg: &Registry, request: Request, url: &str) -> Result<()> {
     let Some(who) = access.identify(&request)? else {
         return respond_error(request, 401, "sign in first");
     };
+    if !access::is_expected(&request, &who) {
+        return respond_error(request, 401, "another account is signed in now");
+    }
     if path.starts_with("/api/admin/") {
         return access_routes::admin(access, &who, request, url);
     }
@@ -1137,9 +1141,9 @@ fn handle_as(
     }
     let writing = writes.then(|| app.write_lock.lock().unwrap_or_else(|e| e.into_inner()));
     if let (Some(entry), true) = (entry, writes) {
-        if let Some(reason) = entry.inspect(app, &method, &path, &mut bytes)? {
+        if let Some((status, reason)) = entry.inspect(app, &method, &path, &mut bytes)? {
             entry.access.refused(entry.who, entry.project, &method, &path)?;
-            return respond_error(request, 403, &reason);
+            return respond_error(request, status, &reason);
         }
     }
 
@@ -1252,8 +1256,14 @@ fn handle_as(
         }
         (Method::Post, "/api/import/xlsx") => {
             // v0.1.1 — Excel import (menu "Data ▾ → Import Excel (.xlsx)…").
+            let before = app.view();
             match import_xlsx_route(app, query, &bytes) {
-                Ok(v) => (200, v, "application/json"),
+                Ok(v) => {
+                    if let Some(entry) = entry {
+                        entry.sign_import(app, &before.project)?;
+                    }
+                    (200, v, "application/json")
+                }
                 Err(e) => (400, error_json(&format!("{e:#}")), "application/json"),
             }
         }
@@ -3286,8 +3296,26 @@ fn doc_spec_json(app: &App, id: &str) -> Result<String> {
     })?)
 }
 
+/// Whether something else than its status changes in a document.
+fn spec_changed(before: &Value, after: &Value) -> bool {
+    let content = |spec: &Value| {
+        let mut spec = spec.clone();
+        if let Some(fields) = spec.as_object_mut() {
+            fields.remove("status");
+            fields.remove("id");
+        }
+        spec
+    };
+    content(before) != content(after)
+}
+
 fn save_doc_spec(app: &App, id: &str, body: &str) -> Result<String> {
     let raw: Value = serde_json::from_str(body).context("invalid document structure payload")?;
+    let actor = raw
+        .get("actor")
+        .and_then(Value::as_str)
+        .unwrap_or(ACTOR_DEFAULT)
+        .to_string();
     let inner = raw.get("spec").cloned().unwrap_or(raw);
     // The title editor sends the title alone: what a request leaves out keeps
     // its stored value.
@@ -3299,6 +3327,7 @@ fn save_doc_spec(app: &App, id: &str, body: &str) -> Result<String> {
         ))?,
         None => json!({}),
     };
+    let before = merged.clone();
     let sent = inner.as_object().context("invalid document structure payload")?;
     if let Some(fields) = merged.as_object_mut() {
         for (key, value) in sent {
@@ -3319,6 +3348,10 @@ fn save_doc_spec(app: &App, id: &str, body: &str) -> Result<String> {
         }
     }
     let path = spec.save(&app.root)?;
+    if spec_changed(&before, &serde_json::to_value(&spec)?) {
+        let mut index = app.index.lock().unwrap_or_else(|e| e.into_inner());
+        index.record_writer(&[Written::Document(id.to_string())], &actor)?;
+    }
     app.hub.publish(json!({"type": "docspec", "id": id}).to_string());
     // MIGRATION-TESSAGRAPH: typed response by the shared contract.
     Ok(serde_json::to_string(&tessagraph_dto::SaveDocSpecDto {

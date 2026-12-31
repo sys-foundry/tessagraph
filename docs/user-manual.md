@@ -180,7 +180,7 @@ alone stands for `https://` on the usual port; give the full address when it
 differs:
 
 ```bash
-tessagraph serve --accounts accounts.sqlite --allow-host https://alm.example.org:8443
+tessagraph serve --accounts /srv/tessagraph/accounts.sqlite --allow-host https://alm.example.org:8443
 ```
 
 ## Printed documents

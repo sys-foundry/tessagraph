@@ -25,10 +25,7 @@ loaderApi.defineCustomElements?.();
 import { store, loadCompare } from "./store";
 (window as unknown as { __tg: { store: typeof store; loadCompare: typeof loadCompare } }).__tg = { store, loadCompare };
 
-// A server that does not answer about accounts is handled by `boot`, which says
-// what is wrong.
 void startSession()
-  .catch(() => true)
   .then((open) => (open ? boot() : undefined))
   .finally(() => {
     createApp(App).mount("#app");

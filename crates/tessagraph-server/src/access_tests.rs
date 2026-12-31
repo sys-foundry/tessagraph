@@ -101,7 +101,7 @@ impl Site {
         &self.reg.access.as_ref().unwrap().accounts
     }
 
-    fn journal(&self) -> Vec<tessagraph_auth::journal::Entry> {
+    pub fn journal(&self) -> Vec<tessagraph_auth::journal::Entry> {
         let all = tessagraph_auth::journal::Filter {
             limit: 100,
             ..Default::default()
@@ -438,6 +438,99 @@ fn a_project_may_refuse_own_approvals() {
     assert_eq!(site.send(&rob, "PATCH", path, approve).status, 200);
 }
 
+/// `forbid_own_approval` in the project `open`, with two reviewers.
+fn four_eyes() -> (Site, String, String) {
+    let site = site();
+    let config = site.dir.join("open/.tessagraph/config.yaml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, format!("{text}\nforbid_own_approval: true\n")).unwrap();
+    let rita = site.person("rita", Some(Role::Reviewer));
+    let rob = site.person("rob", Some(Role::Reviewer));
+    (site, rita, rob)
+}
+
+#[test]
+fn an_own_change_stays_so_by_every_way() {
+    let (site, rita, rob) = four_eyes();
+    let path = "/api/p/open/item/REQ-2";
+    // Written and approved at once.
+    let both = json!({ "title": "Mine", "status": "approved" });
+    assert_eq!(site.send(&rita, "PATCH", path, both).status, 403);
+    // A status set by someone else does not make the text theirs.
+    let one = "/api/p/open/item/REQ-1";
+    assert_eq!(
+        site.send(&rita, "PATCH", one, json!({ "title": "Mine" })).status,
+        200
+    );
+    let ready = json!({ "status": "in_review" });
+    assert_eq!(site.send(&rob, "PATCH", one, ready).status, 200);
+    let approve = json!({ "status": "approved" });
+    assert_eq!(site.send(&rita, "PATCH", one, approve.clone()).status, 403);
+    assert_eq!(site.send(&rob, "PATCH", one, approve).status, 200);
+}
+
+#[test]
+fn an_approval_is_read_in_one_way_only() {
+    let (site, rita, _) = four_eyes();
+    let approvals = "/api/p/open/approvals";
+    let list = json!(["REQ-2", "approved", "someone else", 1]);
+    assert_eq!(site.send(&rita, "POST", approvals, list).status, 400);
+    let odd = br#"{"item":"REQ-2","meaning":"approved","actor":"someone else","revision":1,"x":1e999}"#;
+    assert_eq!(site.call(&rita, "POST", approvals, odd).status, 400);
+    assert!(!site
+        .get(&rita, "/api/p/open/review")
+        .body
+        .contains("someone else"));
+}
+
+#[test]
+fn an_own_document_is_approved_by_someone_else() {
+    let (site, rita, rob) = four_eyes();
+    let path = "/api/p/open/docspec/SRS";
+    let put = |who: &str, spec: Value| site.send(who, "PUT", path, json!({ "spec": spec })).status;
+    assert_eq!(put(&rita, json!({ "title": "Mine", "status": "approved" })), 403);
+    assert_eq!(put(&rita, json!({ "title": "Mine" })), 200);
+    assert_eq!(put(&rita, json!({ "status": "approved" })), 403);
+    // Approving is not writing: Rob may also release it.
+    assert_eq!(put(&rob, json!({ "title": "Mine", "status": "approved" })), 200);
+    assert_eq!(put(&rob, json!({ "status": "released" })), 200);
+}
+
+#[test]
+fn an_import_approves_nothing_of_its_sender() {
+    let (site, rita, rob) = four_eyes();
+    let book = |status: &str| {
+        let text =
+            format!("---\nid: ROW-1\ntitle: \"Row\"\nkind: requirement\nstatus: {status}\nrevision: 1\n---\n\nBody.\n");
+        let item = tessagraph_core::model::WorkItem::parse(&text).unwrap();
+        let row = tessagraph_core::xlsx::XlsxRow::of(&item, String::new());
+        tessagraph_core::xlsx::export_rows(&[row], "Rows").unwrap()
+    };
+    let import = |who: &str, status: &str| {
+        let path = "/api/p/open/import/xlsx?name=rows";
+        site.call(who, "POST", path, &book(status))
+    };
+    let first = import(&rita, "in_review");
+    assert_eq!(first.status, 200, "{}", first.body);
+    assert_eq!(import(&rita, "approved").status, 403);
+    let sign = json!({ "item": "ROW-1", "meaning": "approved", "revision": 1 });
+    let approvals = "/api/p/open/approvals";
+    assert_eq!(site.send(&rita, "POST", approvals, sign.clone()).status, 403);
+    assert_eq!(site.send(&rob, "POST", approvals, sign).status, 200);
+}
+
+#[test]
+fn a_page_of_someone_else_saves_nothing() {
+    let site = site();
+    let bob = site.person("bob", Some(Role::Author));
+    let path = "/api/p/open/item/REQ-1";
+    let change = json!({ "title": "Of Anna" });
+    let stale = format!("{bob}\r\nX-Tessagraph-User: anna");
+    assert_eq!(site.send(&stale, "PATCH", path, change.clone()).status, 401);
+    let own = format!("{bob}\r\nX-Tessagraph-User: bob");
+    assert_eq!(site.send(&own, "PATCH", path, change).status, 200);
+}
+
 #[test]
 fn a_large_project_is_judged_on_its_files() {
     let site = site();
@@ -576,4 +669,14 @@ fn the_accounts_file_stays_out_of_the_projects() {
     let site = site();
     assert!(crate::open_accounts(&site.dir.join("open/items/accounts.sqlite")).is_err());
     assert!(crate::open_accounts(&site.dir.join("accounts.sqlite")).is_ok());
+    #[cfg(unix)]
+    {
+        let inside = site.dir.join("open/items/real.sqlite");
+        std::fs::write(&inside, b"").unwrap();
+        let link = site.dir.join("link.sqlite");
+        std::os::unix::fs::symlink(&inside, &link).unwrap();
+        assert!(crate::open_accounts(&link).is_err());
+        std::fs::remove_file(&inside).unwrap();
+        assert!(crate::open_accounts(&link).is_err());
+    }
 }

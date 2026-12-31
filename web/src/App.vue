@@ -33,13 +33,18 @@ function onKeydown(e: KeyboardEvent): void {
     toggleSplit();
   }
 }
+const reload = (): void => location.reload();
 onMounted(() => window.addEventListener("keydown", onKeydown));
 onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 </script>
 
 <template>
+  <main v-if="session.unreachable" class="unreachable m-auto max-w-md p-6 text-center">
+    <h1 class="text-lg font-semibold">The server does not answer</h1>
+    <button type="button" class="mt-4 h-9 rounded border border-line bg-surface px-4 text-sm" @click="reload">Try again</button>
+  </main>
   <SignIn v-if="signInNeeded()" @ready="boot()" />
-  <div v-if="waiting" />
+  <div v-if="waiting || session.unreachable" />
   <div v-else-if="noProject" class="noproject flex h-full flex-col">
     <header class="flex h-11 items-center justify-between border-b border-line bg-surface px-3">
       <span class="text-sm font-semibold tracking-tight">Tessagraph</span><AccountMenu />
@@ -53,12 +58,13 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
         <p v-if="session.user?.server_admin" class="mt-2 text-sm text-ink-soft">
           You administer this server. That gives no access to the projects: give yourself a role in one first.
         </p>
-        <button class="mt-4 h-9 rounded border border-line bg-surface px-4 text-sm" @click="boot()">Check again</button>
       </template>
       <p v-else class="text-sm text-ink-soft">{{ store.status || "Loading…" }}</p>
+      <button v-if="store.status" type="button" class="mt-4 h-9 rounded border border-line bg-surface px-4 text-sm" @click="boot()">Check again</button>
     </main>
   </div>
-  <div v-else class="relative flex h-full flex-col">
+  <!-- Under the sign-in form, the keyboard must not reach the document. -->
+  <div v-else class="workspace relative flex h-full flex-col" :inert="signInNeeded()">
     <Topbar />
     <div class="flex min-h-0 flex-1">
       <SidebarLeft v-if="store.leftOpen" />
