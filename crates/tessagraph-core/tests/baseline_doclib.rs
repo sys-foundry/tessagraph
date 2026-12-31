@@ -73,6 +73,7 @@ fn the_example_project_is_consistent() {
     let findings = tessagraph_core::doclib::check(&p).expect("check");
     assert!(findings.is_empty(), "{findings:?}");
     for doc in tessagraph_core::doclib::list_documents(&root).expect("documents") {
+        assert_eq!(doc.unplaced(&p), Vec::<String>::new(), "{}", doc.id);
         assert_eq!(doc.release, None, "{}: the example has no baseline", doc.id);
     }
     for c in tessagraph_core::doclib::list_collections(&root).expect("collections") {

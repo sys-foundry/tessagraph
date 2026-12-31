@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use crate::model::{Kind, Status};
 use crate::store::Project;
+use crate::validate::{Finding, Severity};
 
 // Documents live beside the rest of the project configuration, under
 // `.tessagraph/`, so a repository root stays readable.
@@ -379,53 +380,76 @@ pub fn list_collections(root: &Path) -> Result<Vec<Collection>> {
     Ok(out)
 }
 
-/// Document-level findings, folded into `tessagraph check`.
-pub fn check(p: &Project) -> Result<Vec<(String, String)>> {
+/// Findings on documents and collections, part of `tessagraph check`.
+///
+/// Objects routed to a document but without a block in it are not reported:
+/// `new --doc` creates them that way, and `doc show` lists them.
+pub fn check(p: &Project) -> Result<Vec<Finding>> {
     let mut findings = Vec::new();
+    let mut push = |code, severity, item: &str, message| {
+        findings.push(Finding {
+            code,
+            severity,
+            item: item.to_string(),
+            message,
+        });
+    };
     for doc in list_documents(&p.root)? {
-        let mut seen: BTreeSet<String> = BTreeSet::new();
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
         for section in &doc.sections {
             for id in &section.items {
-                if !p.items.contains_key(id) {
-                    findings.push((
-                        format!("E-D002 {}", doc.id),
-                        format!("section `{}` references missing artefact `{id}`", section.title),
-                    ));
-                }
-                if !seen.insert(id.clone()) {
-                    findings.push((
-                        format!("E-D003 {}", doc.id),
-                        format!("artefact `{id}` appears in more than one section"),
-                    ));
+                if !seen.insert(id) {
+                    push(
+                        "E-D003",
+                        Severity::Error,
+                        &doc.id,
+                        format!(
+                            "`{id}` appears more than once in the document — keep one place with `tessagraph doc move {} {id} --section <section>`",
+                            doc.id
+                        ),
+                    );
+                } else if !p.items.contains_key(id) {
+                    push(
+                        "E-D002",
+                        Severity::Error,
+                        &doc.id,
+                        format!(
+                            "section `{}` lists `{id}`, which does not exist — bring its file back, or remove it with `tessagraph doc remove {} {id}`",
+                            section.title, doc.id
+                        ),
+                    );
                 }
             }
         }
-        for id in doc.unplaced(p) {
-            findings.push((
-                format!("W-D004 {}", doc.id),
-                format!("`{id}` is routed to this document but has no block in it"),
-            ));
-        }
         if let Some(release) = &doc.release {
             if release.revision > doc.revision {
-                findings.push((
-                    format!("W-D005 {}", doc.id),
+                push(
+                    "W-D005",
+                    Severity::Warning,
+                    &doc.id,
                     format!(
                         "released at revision {} but the document is at revision {}",
                         release.revision, doc.revision
                     ),
-                ));
+                );
             }
         }
     }
     for collection in list_collections(&p.root)? {
-        for id in collection.members(p)? {
-            if !p.items.contains_key(&id) {
-                findings.push((
-                    format!("E-C001 {}", collection.id),
-                    format!("collection member `{id}` does not exist"),
-                ));
-            }
+        // A query only finds objects that exist.
+        let Selection::Explicit { ids, .. } = &collection.selection else {
+            continue;
+        };
+        for id in ids.iter().filter(|id| !p.items.contains_key(*id)) {
+            push(
+                "E-C001",
+                Severity::Error,
+                &collection.id,
+                format!(
+                    "the collection lists `{id}`, which does not exist — bring its file back, or delete the line in `{COLLECTIONS_DIR}/{}.yaml`",
+                    collection.id
+                ),
+            );
         }
     }
     Ok(findings)
@@ -723,7 +747,7 @@ mod tests {
         let mut req = WorkItem::new("REQ-0001", Kind::Requirement(), "r");
         req.doc = "SRS".into();
         p.items.insert(req.id.clone(), req);
-        // routed to the document but without a block in its structure (W-D004)
+        // routed to the document but without a block in its structure: not reported
         let mut orphelin = WorkItem::new("REQ-0002", Kind::Requirement(), "o");
         orphelin.doc = "SRS".into();
         p.items.insert(orphelin.id.clone(), orphelin);
@@ -740,11 +764,20 @@ mod tests {
         }
         .save(&root)
         .unwrap();
-        let findings = check(&p).unwrap();
-        let codes: Vec<String> = findings.iter().map(|(c, _)| c.clone()).collect();
+        let findings = crate::validate::check(&p);
+        let codes: Vec<String> = findings
+            .iter()
+            .map(|f| format!("{} {}", f.code, f.item))
+            .collect();
         assert!(codes.contains(&"E-D002 SRS".to_string()));
         assert!(codes.contains(&"E-D003 SRS".to_string()));
-        assert!(codes.contains(&"W-D004 SRS".to_string()));
+        assert!(!codes.iter().any(|c| c.starts_with("W-D004")));
+        let message = |code: &str| {
+            let finding = findings.iter().find(|f| f.code == code);
+            finding.map(|f| f.message.as_str()).unwrap_or_default()
+        };
+        assert!(message("E-D002").contains("`tessagraph doc remove SRS GHOST`"));
+        assert!(message("E-C001").contains("`collections/C1.yaml`"));
         assert!(codes.contains(&"W-D005 SRS".to_string()));
         assert!(codes.contains(&"E-C001 C1".to_string()));
     }

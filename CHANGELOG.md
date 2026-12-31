@@ -48,6 +48,10 @@ minor version may change file formats or commands.
   changed.
 - The connection to PostgreSQL prefers a key exchange that resists quantum
   computers (ML-KEM-1024 with P-384), when OpenSSL 3.5 or later is on both sides.
+- `check` reports the documents and collections that list an object which does not
+  exist, and the documents that list one twice. These are errors: **`check` and
+  `gate` can now fail on a project that passed before.** Each message says how to
+  repair it, with `tessagraph doc remove` for a document.
 
 ### Fixed
 
