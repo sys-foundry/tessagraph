@@ -274,6 +274,8 @@ mod tests_tables;
 mod access_tests;
 #[cfg(test)]
 mod multiproject_tests;
+#[cfg(test)]
+mod oidc_tests;
 
 const ACTOR_DEFAULT: &str = "you";
 

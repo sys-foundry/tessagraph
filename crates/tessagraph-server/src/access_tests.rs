@@ -15,7 +15,7 @@ use crate::{serve_registry, Access, Registry};
 
 const PASSWORD: &str = "correct horse battery";
 
-struct Site {
+pub(crate) struct Site {
     port: u16,
     dir: PathBuf,
     reg: Arc<Registry>,
@@ -27,19 +27,19 @@ impl Drop for Site {
     }
 }
 
-struct Reply {
-    status: u16,
-    head: String,
-    body: String,
+pub(crate) struct Reply {
+    pub status: u16,
+    pub head: String,
+    pub body: String,
 }
 
 impl Reply {
-    fn json(&self) -> Value {
+    pub fn json(&self) -> Value {
         serde_json::from_str(&self.body).unwrap_or_else(|_| panic!("not JSON: {}", self.body))
     }
 
     /// `name=value` of the session cookie.
-    fn cookie(&self) -> String {
+    pub fn cookie(&self) -> String {
         let line = self
             .head
             .lines()
@@ -54,6 +54,10 @@ impl Reply {
 
 /// Two projects, `open` and `closed`, and nobody in the accounts.
 fn site() -> Site {
+    site_with(None)
+}
+
+pub(crate) fn site_with(provider: Option<tessagraph_auth::oidc::Provider>) -> Site {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let dir = std::env::temp_dir().join(format!(
         "tg-access-{}-{}",
@@ -83,7 +87,7 @@ fn site() -> Site {
         allowed_hosts: Vec::new(),
         access: Some(Access {
             accounts: Accounts::open_memory().unwrap(),
-            provider: None,
+            provider,
             secure: false,
         }),
     });
@@ -93,7 +97,7 @@ fn site() -> Site {
 }
 
 impl Site {
-    fn accounts(&self) -> &Accounts {
+    pub fn accounts(&self) -> &Accounts {
         &self.reg.access.as_ref().unwrap().accounts
     }
 
@@ -147,7 +151,7 @@ impl Site {
         self.call(who, method, path, body.to_string().as_bytes())
     }
 
-    fn get(&self, who: &str, path: &str) -> Reply {
+    pub fn get(&self, who: &str, path: &str) -> Reply {
         self.call(who, "GET", path, b"")
     }
 
