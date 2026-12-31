@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 import {
+  can,
   store,
   type DoctreeNode,
   doctreePaths,
@@ -84,12 +85,14 @@ async function remove(): Promise<void> {
         <span class="truncate text-[13px] font-medium">{{ node.name }}</span>
       </span>
       <button
+        v-if="can('author')"
         v-show="hover"
         class="wsadd mr-0.5 h-4 w-4 shrink-0 rounded text-[11px] leading-none text-accent hover:bg-accent-soft"
         title="Add a sub-workspace here"
         @click.stop="startCreate"
       >+</button>
       <button
+        v-if="can('author')"
         class="foldx mr-1 h-4 w-4 shrink-0 rounded text-[10px] leading-none text-ink-soft hover:bg-warn/10 hover:text-warn"
         title="Remove — documents and sub-workspaces move up to the parent (never lost)"
         @click.stop="remove"
@@ -103,6 +106,7 @@ async function remove(): Promise<void> {
           @click="openDoc(d)"
         >{{ d }} · {{ docTitle(d) }}</button>
         <select
+          v-if="can('author')"
           aria-label="Move the document"
           class="docmove mr-1 h-5 w-20 shrink-0 rounded border border-line bg-surface text-[10px] text-ink-soft"
           :title="'Move ' + d"

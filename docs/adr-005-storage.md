@@ -1,6 +1,6 @@
 # ADR-005 — Where artifacts live, where governance lives
 
-**Status**: accepted; partly implemented in 0.1 (see [State in 0.1](#state-in-01))
+**Status**: accepted; partly implemented (see [State](#state))
 **Question**: keep git or jj with SQL, or make PostgreSQL the standard store?
 
 ## The problem
@@ -103,13 +103,14 @@ truth in git; a `git-first` project has no content in the database.
 - The target for a team: managed PostgreSQL, one git mirror per project and the
   Tessagraph server.
 
-## State in 0.1
+## State
 
 - The PostgreSQL backend exists as a library, with tests, and through the
   `pg-sync`, `pg-query` and `pg-govern` commands.
 - The web server does not use it. Comments, approvals and history are in the
   local file `.tessagraph/index.sqlite`, which therefore needs a backup.
-- There are no accounts and no access rights in the web server.
+- Accounts, roles and the journal have an SQLite file of their own, chosen with
+  `serve --accounts`: see [Accounts, roles and journal](accounts.md).
 - The "database-only" mode is a design. It is not implemented.
 
 ## What this decision is not

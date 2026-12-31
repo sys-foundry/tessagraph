@@ -1,0 +1,24 @@
+[package]
+name = "tessagraph-auth"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Accounts, roles, sessions and audit journal of the Tessagraph server"
+
+[dependencies]
+anyhow = "1"
+getrandom = "0.4"
+openidconnect = { version = "4.1.1", default-features = false }
+pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-native-certs = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+subtle = "2"
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider"] }
+
+[lints]
+workspace = true

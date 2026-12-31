@@ -12,6 +12,7 @@
     clippy::cast_sign_loss,
     clippy::cast_possible_wrap
 )]
+mod account;
 mod mcp;
 mod spell;
 use anyhow::{bail, Context, Result};
@@ -338,11 +339,11 @@ enum Cmd {
     Serve {
         #[arg(long, default_value_t = 7801)]
         port: u16,
-        /// Address to listen on. The API has no authentication: keep the
-        /// default unless an authenticating proxy protects the server.
+        /// Address to listen on. Another one than this computer needs
+        /// `--accounts`, or `--no-auth`
         #[arg(long, default_value = "127.0.0.1")]
         host: std::net::IpAddr,
-        /// Public address of the authenticating proxy, on top of `localhost`
+        /// Public address of the server, behind its proxy, on top of `localhost`
         /// and plain addresses: `alm.example.org` stands for
         /// `https://alm.example.org`. Give the scheme or the port when they
         /// differ. Repeatable.
@@ -351,6 +352,16 @@ enum Cmd {
         /// Serve every project found in this directory, instead of `--root`
         #[arg(long)]
         projects_dir: Option<PathBuf>,
+        #[command(flatten)]
+        access: account::AccessArgs,
+    },
+    /// Manage the accounts, roles and journal of a server
+    Account {
+        /// The accounts file given to `serve --accounts`
+        #[arg(long, value_name = "FILE")]
+        accounts: PathBuf,
+        #[command(subcommand)]
+        cmd: account::AccountCmd,
     },
     /// Export a document as Excel (.xlsx) — one sheet, frozen header
     ExportXlsx {
@@ -1613,12 +1624,9 @@ fn run(cli: Cli) -> Result<()> {
             host,
             allowed_hosts,
             projects_dir,
+            access,
         } => {
-            let listen = tessagraph_server::Listen {
-                host,
-                port,
-                allowed_hosts,
-            };
+            let listen = access.listen(host, port, allowed_hosts)?;
             if let Some(dir) = projects_dir {
                 let dir = std::env::current_dir()?.join(&dir).canonicalize().unwrap_or(dir);
                 tessagraph_server::serve_projects(dir, listen)
@@ -1630,6 +1638,8 @@ fn run(cli: Cli) -> Result<()> {
                 tessagraph_server::serve(root, listen)
             }
         }
+
+        Cmd::Account { accounts, cmd } => account::run(&accounts, cmd),
 
         Cmd::Ui { doc, out } => {
             let root = std::env::current_dir()?
