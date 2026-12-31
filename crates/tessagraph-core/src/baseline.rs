@@ -111,8 +111,13 @@ impl Diff {
     }
 }
 
+/// What a baseline freezes of an object: written and compared through here only.
+fn item_text(item: &WorkItem) -> Result<String> {
+    item.to_text()
+}
+
 fn hash_item(item: &WorkItem) -> Result<String> {
-    Ok(sha384(&item.to_text()?))
+    Ok(sha384(&item_text(item)?))
 }
 
 fn hash_doc(doc: &Document) -> Result<String> {
@@ -315,7 +320,7 @@ pub fn diff(p: &Project, baseline: &Baseline) -> Result<Diff> {
         match p.items.get(id) {
             None => diff.removed.push(id.clone()),
             Some(item) => {
-                if !matches(&item.to_text()?, &entry.hash) {
+                if !matches(&item_text(item)?, &entry.hash) {
                     let reason = if item.revision != entry.revision {
                         format!("rev {} -> {}", entry.revision, item.revision)
                     } else {
@@ -399,7 +404,7 @@ pub fn verify(p: &Project, baseline: &Baseline) -> Result<Vec<String>> {
         match p.items.get(id) {
             None => problems.push(format!("{id}: missing")),
             Some(item) => {
-                if !matches(&item.to_text()?, &entry.hash) {
+                if !matches(&item_text(item)?, &entry.hash) {
                     problems.push(format!("{id}: content differs from baseline"));
                 }
             }
