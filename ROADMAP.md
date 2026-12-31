@@ -52,8 +52,8 @@ Three defects of 0.1.0 come first, because reviews and traceability rely on them
 The printed sheets are corrected in the same version. Measured on a PDF of 0.1.0,
 their frame and title block do not follow ISO 5457 and ISO 7200 closely enough: the thickness of the lines, the
 place of the centring marks and of the grid, the height of the characters, the
-missing trimming marks, A4 sheets in landscape, and an author and an approver
-always left empty.
+missing trimming marks, an author always left empty, and no field for the person who
+approves.
 
 ## 0.3.0: write as in a word processor
 
