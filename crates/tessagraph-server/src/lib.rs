@@ -1918,6 +1918,7 @@ fn item_json(app: &App, id: &str, with_body: bool) -> Result<String> {
     // MIGRATION-TESSAGRAPH: typed response by the shared contract.
     Ok(serde_json::to_string(&tessagraph_dto::ItemFullDto {
         id: item.id.clone(),
+        uid: Uids::new(&project).of(item),
         kind: item.kind.as_str().to_string(),
         title: item.title.clone(),
         status: item.status.as_str().to_string(),

@@ -8,8 +8,8 @@ import {
   clipboard,
   doSwitchProject,
   editField,
-  loadAllBodies,
   loadCompare,
+  loadRows,
   moveItem,
   openDoc,
   openItem,
@@ -21,7 +21,8 @@ import {
   removeLink,
   saveDoctree,
   saveNow,
-  staleBodies,
+  selectItem,
+  staleBody,
   store,
 } from "../store";
 
@@ -31,6 +32,8 @@ type Patch = Record<string, unknown> & { base_revision: number };
 const db = {
   items: new Map<string, ItemDto & { body_md: string }>(),
   fieldRevs: new Map<string, number>(),
+  /** Most rows of one answer. */
+  page: 2_000,
   patches: [] as { url: string; id: string; body: Patch }[],
   /** Called before each answer: to wait, or to fail. */
   gate: (async () => undefined) as (method: string, url: string) => Promise<Response | undefined>,
@@ -78,11 +81,19 @@ function answer(url: string, init: RequestInit = {}): Response {
   if (path === "/api/projects") return json({ multi_project_mode: true, default_id: "p1", projects: [{ id: "p1", name: "P1" }, { id: "p2", name: "P2" }] });
   if (path === "/api/bootstrap") return json({ project: { name: "P", key: "P" }, statuses: ["draft", "in_review", "approved"], docs: store.boot?.docs ?? [] });
   if (path === "/api/items") {
-    const all = [...db.items.values()].map((i) => ({ ...i, body_md: u.searchParams.get("bodies") ? i.body_md : undefined }));
-    return json({ total: all.length, items: all });
+    const [doc, kind, status, offset] = ["doc", "kind", "status", "offset"].map((name) => u.searchParams.get(name));
+    const kinds = store.boot?.docs.find((d) => d.id === doc)?.kinds ?? [];
+    const all = [...db.items.values()].filter(
+      (i) =>
+        (!doc || (i.doc ? i.doc.toLowerCase() === doc.toLowerCase() : kinds.includes(i.kind))) &&
+        (!kind || i.kind === kind) &&
+        (!status || i.status === status),
+    );
+    const page = all.slice(Number(offset ?? 0)).slice(0, db.page);
+    return json({ total: all.length, items: page.map((i) => ({ ...i, body_md: u.searchParams.get("bodies") ? i.body_md : undefined })) });
   }
   if (path === "/api/item" && init.method === "POST") return json({ id: "NEW-1" });
-  if (path.startsWith("/api/item/")) return json(db.items.get(last));
+  if (path.startsWith("/api/item/")) return db.items.has(last) ? json(db.items.get(last)) : json({ error: "unknown item" }, 404);
   if (path.endsWith("/redline")) return json({ added: [], removed: [], changed: [], counts: {} });
   if (path.startsWith("/api/doc/")) {
     const items = [...db.items.values()].filter((i) => i.doc === last);
@@ -99,6 +110,7 @@ beforeEach(async () => {
   db.items = new Map([item("A1", "SRS"), item("A2", "SRS"), item("T1", "STP")].map((i) => [i.id, i]));
   db.fieldRevs.clear();
   db.patches = [];
+  db.page = 2_000;
   db.gate = async () => undefined;
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
     const early = await db.gate(init.method ?? "GET", url);
@@ -115,6 +127,9 @@ beforeEach(async () => {
   store.split.open = false;
   store.split.doc = null;
   store.gridScope = "doc";
+  store.view = "document";
+  store.kindFilter = "";
+  store.statusFilter = "";
   await openDoc("SRS");
 });
 
@@ -196,7 +211,7 @@ describe("saving", () => {
     const old = json({ total: 1, items: [{ ...db.items.get("A1") }] });
     db.gate = (_m, url) =>
       url.includes("bodies=1") ? new Promise((ok) => (release = () => ok(old))) : Promise.resolve(undefined);
-    const slow = loadAllBodies();
+    const slow = loadRows();
     await new Promise((ok) => setTimeout(ok));
     Object.assign(db.items.get("A1")!, { body_md: "theirs", revision: 2 });
     db.fieldRevs.set("A1 body", 2);
@@ -208,7 +223,7 @@ describe("saving", () => {
     Object.assign(db.items.get("A1")!, { body_md: "theirs again", revision: 3 });
     db.fieldRevs.set("A1 body", 3);
     store.items.find((i) => i.id === "A1")!.revision = 3;
-    expect(staleBodies()).toBe(true);
+    expect(store.items.filter(staleBody).map((i) => i.id)).toEqual(["A1"]);
     editField("A1", "body_md", "mine");
     expect(await saveNow()).toBe(false);
     expect(db.items.get("A1")?.body_md).toBe("theirs again");
@@ -225,7 +240,7 @@ describe("saving", () => {
       else if (patched && url.includes("/doc/")) return new Promise((ok) => (refresh = () => ok(undefined)));
       return Promise.resolve(undefined);
     };
-    const slow = loadAllBodies();
+    const slow = loadRows();
     editField("A1", "body_md", "mine");
     const saving = saveNow();
     await vi.waitFor(() => expect(store.bodyRevs.A1).toBe(2));
@@ -534,18 +549,14 @@ describe("grid", () => {
 
   it("refuses an unknown status and a statement that is not there yet", async () => {
     expect(gridAfterEdit({ val: "nope", prop: "status", rowIndex: 0 })).toBe(false);
-    store.gridScope = "all";
-    const edit = { val: "x", prop: "statement", rowIndex: 0, model: { id: "T1" } };
-    expect(gridAfterEdit(edit)).toBe(false);
-    await loadAllBodies();
-    expect(gridRows().find((r) => r.id === "T1")?.statement).toBe("body T1");
+    const edit = { val: "x", prop: "statement", rowIndex: 0, model: { id: "A1" } };
     // The row moves on, its statement not yet: what is shown is out of date.
-    Object.assign(db.items.get("T1")!, { body_md: "newer T1", revision: 2 });
-    await refreshDoc();
+    store.items.find((i) => i.id === "A1")!.revision = 2;
     expect(gridAfterEdit(edit)).toBe(false);
     expect(store.status).toContain("still loading");
-    await loadAllBodies();
-    expect(gridRows().find((r) => r.id === "T1")?.statement).toBe("newer T1");
+    Object.assign(db.items.get("A1")!, { body_md: "newer A1", revision: 2 });
+    await refreshDoc();
+    expect(gridRows().find((r) => r.id === "A1")?.statement).toBe("newer A1");
     expect(gridAfterEdit(edit)).toBe(true);
   });
 
@@ -554,6 +565,117 @@ describe("grid", () => {
     db.items.set("B2", item("B2", ""));
     await refreshDoc();
     expect(gridRows().map((r) => r.id)).toEqual(["A1", "A2", "B1", "B2"]);
+  });
+});
+
+describe("a project too large to be loaded", () => {
+  /** Shows the grid of all items, as the view does. */
+  const showAll = async (): Promise<void> => {
+    store.view = "grid";
+    store.gridScope = "all";
+    await loadRows();
+  };
+  const ids = (): string[] => gridRows().map((r) => r.id);
+  const loaded = (): string[] => store.items.map((i) => i.id).sort();
+
+  it("a document brings its own rows only", async () => {
+    const urls: string[] = [];
+    db.gate = async (_m, url) => void urls.push(url);
+    await openDoc("STP");
+    expect(loaded()).toEqual(["T1"]);
+    expect(urls.map((u) => u.replace("/api/p/p1", ""))).toEqual(["/doc/STP", "/items?limit=2000&doc=STP"]);
+    // More rows than one answer holds.
+    db.page = 1;
+    await openDoc("SRS");
+    expect(loaded()).toEqual(["A1", "A2"]);
+  });
+
+  it("all items are read page after page, statements included", async () => {
+    db.page = 1;
+    await openDoc("STP");
+    await showAll();
+    expect(store.listed).toEqual({ total: 3, loaded: 1 });
+    expect(ids()).toEqual(["A1", "T1"]);
+    await loadRows(true);
+    expect(ids()).toEqual(["A1", "A2", "T1"]);
+    expect(gridRows().map((r) => r.statement)).toEqual(["body A1", "body A2", "body T1"]);
+    // A save reads again what was read, no more, and keeps it on screen.
+    editField("A2", "title", "edited");
+    expect(await saveNow()).toBe(true);
+    expect(store.listed).toEqual({ total: 3, loaded: 2 });
+    expect(store.items.find((i) => i.id === "A2")).toMatchObject({ title: "edited", revision: 2 });
+  });
+
+  it("the server filters the rows of all items", async () => {
+    db.items.set("TC1", item("TC1", "STP", { kind: "testcase" }));
+    db.page = 1;
+    store.kindFilter = "testcase";
+    await showAll();
+    expect(store.listed).toEqual({ total: 1, loaded: 1 });
+    expect(ids()).toEqual(["TC1"]);
+  });
+
+  it("the answer to a former filter is not shown", async () => {
+    let release = (): void => undefined;
+    db.gate = (_m, url) =>
+      url.includes("status=old") ? new Promise((ok) => (release = () => ok(undefined))) : Promise.resolve(undefined);
+    store.statusFilter = "old";
+    const slow = showAll();
+    store.statusFilter = "";
+    await loadRows();
+    release();
+    await slow;
+    expect(store.listed.total).toBe(3);
+    expect(ids()).toEqual(["A1", "A2", "T1"]);
+  });
+
+  it("rows listed while a document loads stay", async () => {
+    let release = (): void => undefined;
+    db.gate = (_m, url) =>
+      url.endsWith("/doc/STP") ? new Promise((ok) => (release = () => ok(undefined))) : Promise.resolve(undefined);
+    const slow = openDoc("STP");
+    await showAll();
+    release();
+    await slow;
+    expect(ids()).toEqual(["A1", "A2", "T1"]);
+  });
+
+  it("a link or a search leads to an item that is not loaded", async () => {
+    await selectItem("T1");
+    expect([store.docId, store.selectedId]).toEqual(["SRS", "T1"]);
+    editField("T1", "title", "edited");
+    expect(await saveNow()).toBe(true);
+    // Still selected, and on the revision that the save produced.
+    expect(store.items.find((i) => i.id === "T1")).toMatchObject({ title: "edited", revision: 2 });
+    await openItem("T1");
+    expect([store.docId, store.selectedId]).toEqual(["STP", "T1"]);
+    await selectItem("GONE");
+    expect(store.selectedId).toBe("T1");
+    expect(store.status).toContain("Cannot open GONE");
+  });
+
+  it("the last item asked for is the one selected", async () => {
+    let release = (): void => undefined;
+    db.gate = (_m, url) =>
+      url.endsWith("/item/T1") ? new Promise((ok) => (release = () => ok(undefined))) : Promise.resolve(undefined);
+    const slow = openItem("T1");
+    await openItem("A2");
+    release();
+    await slow;
+    expect([store.docId, store.selectedId]).toEqual(["SRS", "A2"]);
+  });
+
+  it("edits of an item that is no longer loaded are saved, or kept with what the server holds", async () => {
+    const link = (to: string): { rel: string; to: string } => ({ rel: "relates_to", to });
+    pushLinks("A1", "relates_to", "A2");
+    await openDoc("STP");
+    patch("", "A1", { base_revision: 1, links: [link("T1")] });
+    expect(await saveNow()).toBe(false);
+    expect(store.status).toContain("A1 links");
+    // Saved again, over what the other person wrote.
+    expect(await saveNow()).toBe(true);
+    expect(db.items.get("A1")?.links).toEqual([link("T1"), link("A2")]);
+    expect(loaded()).toEqual(["T1"]);
   });
 });
 

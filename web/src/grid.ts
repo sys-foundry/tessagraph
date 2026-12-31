@@ -22,6 +22,7 @@ export function gridRows(docId: string = store.docId): GridRow[] {
         (!store.statusFilter || i.status === store.statusFilter) &&
         (!store.kindFilter || i.kind === store.kindFilter),
     )
+    .sort((a, b) => (a.id < b.id ? -1 : 1))
     .map((i) => ({
       ...i,
       readonly: i.readonly ?? false,

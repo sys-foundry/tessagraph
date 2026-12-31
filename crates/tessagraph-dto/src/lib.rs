@@ -328,6 +328,9 @@ pub struct GridItemsDto {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ItemFullDto {
     pub id: String,
+    /// Composite identifier (`type-context-number`), as in the exported PDF.
+    #[serde(default)]
+    pub uid: String,
     pub kind: String,
     pub title: String,
     pub status: String,
