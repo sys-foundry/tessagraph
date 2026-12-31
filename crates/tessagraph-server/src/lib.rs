@@ -38,7 +38,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tiny_http::{Method, Request, Response, Server};
 
-use tessagraph_core::model::{Kind, Link, Status, WorkItem};
+use tessagraph_core::model::{Accepted, Kind, Link, Status, WorkItem};
 use tessagraph_core::store::{write_atomic, Project};
 
 // SPIKE-17: timestamped instrumentation (ms since server start).
@@ -51,6 +51,7 @@ use tessagraph_index::{Index, Query};
 
 mod access;
 mod access_routes;
+mod link_state;
 mod origin;
 mod state;
 pub use access::{open_accounts, Access};
@@ -267,6 +268,8 @@ impl Hub {
 }
 
 #[cfg(test)]
+mod review_tests;
+#[cfg(test)]
 mod tests_routes;
 #[cfg(test)]
 mod tests_tables;
@@ -337,6 +340,23 @@ pub fn valid_slug(id: &str) -> bool {
     }
 }
 
+/// Identifier of the only project of a server, from the name of its folder,
+/// which may hold capitals, spaces or signs that an address does not accept.
+fn single_project_id(root: &Path) -> String {
+    let folder = root.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let mut id = String::new();
+    for c in folder.chars() {
+        if c.is_ascii_alphanumeric() {
+            id.push(c.to_ascii_lowercase());
+        } else if !id.is_empty() && !id.ends_with('-') {
+            id.push('-');
+        }
+    }
+    id.truncate(64);
+    let id = id.trim_end_matches('-');
+    if id.is_empty() { "default" } else { id }.to_string()
+}
+
 /// A directory is a valid project if it carries a canonical config.
 fn project_dir_valid(dir: &Path) -> bool {
     dir.join(".tessagraph/config.yaml").is_file() || dir.join(".almcraft/config.yaml").is_file()
@@ -349,6 +369,14 @@ fn project_display_name(root: &Path) -> String {
             for line in text.lines() {
                 let line = line.trim();
                 if let Some(rest) = line.strip_prefix("project:") {
+                    let parsed = tessagraph_core::yaml::from_str::<Value>(line).ok();
+                    if let Some(name) = parsed
+                        .as_ref()
+                        .and_then(|v| v.get("project"))
+                        .and_then(Value::as_str)
+                    {
+                        return name.to_string();
+                    }
                     return rest.trim().trim_matches('"').trim_matches('\'').to_string();
                 }
             }
@@ -372,7 +400,11 @@ fn scan_projects_dir(dir: &Path) -> Vec<(String, String)> {
             let Some(id) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            if !valid_slug(id) || !project_dir_valid(&path) {
+            if !project_dir_valid(&path) {
+                continue;
+            }
+            if !valid_slug(id) {
+                eprintln!("warning: project folder {id:?} ignored — rename it with a-z, 0-9 and - only");
                 continue;
             }
             out.push((id.to_string(), project_display_name(&path)));
@@ -1022,11 +1054,7 @@ fn listen_addr(listen: &Listen) -> Result<std::net::SocketAddr> {
 
 /// Single-project mode (backward-compatible `--root`): one default project.
 pub fn serve(root: PathBuf, listen: Listen) -> Result<()> {
-    let id = root
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("default")
-        .to_string();
+    let id = single_project_id(&root);
     let app = load_app(root.clone())?;
     let name = project_display_name(&app.root);
     let mut map = std::collections::HashMap::new();
@@ -1499,6 +1527,28 @@ fn handle_as(
                 Err(e) => (400, error_json(&e.to_string()), "application/json"),
             }
         }
+        (Method::Get, "/api/settings") => (200, settings_json(app)?, "application/json"),
+        (Method::Put, "/api/settings") => {
+            let body = text_body(&bytes)?;
+            match save_settings(app, &body) {
+                Ok(v) => (200, v, "application/json"),
+                Err(e) => (400, error_json(&e.to_string()), "application/json"),
+            }
+        }
+        (Method::Get, "/api/links/state") => {
+            let id = param(query, "id").unwrap_or_default();
+            match link_state::states(app, &id) {
+                Ok(v) => (200, v, "application/json"),
+                Err(e) => (400, error_json(&e.to_string()), "application/json"),
+            }
+        }
+        (Method::Post, "/api/links/accept") => {
+            let body = text_body(&bytes)?;
+            match link_state::accept(app, &body) {
+                Ok(v) => (200, v, "application/json"),
+                Err(e) => (400, error_json(&e.to_string()), "application/json"),
+            }
+        }
         (Method::Get, "/api/suspects") => (200, suspects_json(app)?, "application/json"),
         // SPIKE-46: document tree (workspaces) — persisted in
         // .tessagraph/doctree.json; named folders (needs, requirements,
@@ -1745,12 +1795,15 @@ fn bootstrap(app: &App) -> Result<String> {
     let view = current(app)?;
     let project = &view.project;
     let cfg = &project.config;
-    let kinds: Vec<tessagraph_dto::BootstrapKindDto> = Kind::all()
+    // The types of the project, those it added included.
+    let kinds: Vec<tessagraph_dto::BootstrapKindDto> = project
+        .schema
+        .types
         .iter()
-        .map(|k| tessagraph_dto::BootstrapKindDto {
-            kind: k.as_str().to_string(),
-            label: k.label().to_string(),
-            prefix: cfg.prefix(*k).to_string(),
+        .map(|t| tessagraph_dto::BootstrapKindDto {
+            kind: t.id.clone(),
+            label: t.label.clone(),
+            prefix: t.prefix.clone(),
             count: 0,
         })
         .collect();
@@ -1775,6 +1828,7 @@ fn bootstrap(app: &App) -> Result<String> {
         project: tessagraph_dto::ProjectInfoDto {
             name: cfg.project.clone(),
             key: cfg.key.clone(),
+            accent: accent_of(cfg),
         },
         kinds,
         statuses: Status::all()
@@ -2098,6 +2152,7 @@ fn item_json(app: &App, id: &str, with_body: bool) -> Result<String> {
         readonly: item.table,
         body_md: item.body.clone(),
         body_html,
+        content: tessagraph_core::model::Accepted::of(item).to_string(),
     })?)
 }
 
@@ -2416,7 +2471,14 @@ fn patch_item(app: &App, id: &str, patch: &Value) -> Result<String> {
                             continue;
                         }
                         if !next.iter().any(|x| x.rel == rel && x.to == to) {
-                            next.push(Link { rel, to });
+                            // What was accepted stays with a link that stays. A
+                            // new one accepts its target as it is.
+                            let link = item.links.iter().find(|l| l.is(&rel, &to)).cloned();
+                            next.push(link.unwrap_or_else(|| Link {
+                                accepted: project.items.get(&to).map(Accepted::of),
+                                rel,
+                                to,
+                            }));
                         }
                     }
                 }
@@ -2677,21 +2739,29 @@ fn add_comment(app: &App, payload: &Value) -> Result<String> {
 
 fn add_approval(app: &App, payload: &Value) -> Result<String> {
     // MIGRATION-TESSAGRAPH: typed input by the shared contract — item and
-    // meaning required, actor/revision defaulted; historical behaviour
-    // preserved (empty actor -> ACTOR_DEFAULT, missing revision -> 0).
+    // meaning required, empty actor -> ACTOR_DEFAULT.
+    use tessagraph_core::model::Accepted;
     let req: tessagraph_dto::ApprovalRequestDto =
         serde_json::from_value(payload.clone()).context("invalid approval")?;
     let item = req.item;
-    let meaning = req.meaning;
+    let meaning = req.meaning.trim().to_ascii_lowercase();
+    if !["reviewed", "approved", "rejected"].contains(&meaning.as_str()) {
+        bail!("unknown decision `{meaning}`: reviewed, approved or rejected");
+    }
     let actor = if req.actor.is_empty() {
         ACTOR_DEFAULT.to_string()
     } else {
         req.actor
     };
-    let revision = req.revision;
+    // A decision is worth something only on a content that its author has seen,
+    // and an edit made outside Tessagraph does not always raise the revision.
+    let seen: Accepted = req.seen.parse()?;
+    if seen != Accepted::of(access::as_written(app, &[&item])?.get(&item)?) {
+        bail!("`{item}` has changed since you read it: read it again before you decide");
+    }
     {
         let index = app.index.lock().unwrap_or_else(|e| e.into_inner());
-        index.approve(&item, &actor, &meaning, revision)?;
+        index.approve(&item, &actor, &meaning, &seen)?;
     }
     app.hub
         .publish(json!({"type": "approval", "id": item, "meaning": meaning, "actor": actor}).to_string());
@@ -3072,7 +3142,7 @@ fn dossier_pdf(app: &App, request: Request) -> Result<()> {
     };
     let dir = ScratchDir::new(&project)?;
     let out = dir.0.join("review-dossier.pdf");
-    tessagraph_core::render::render_template_json(&project, "dossier", "dossier", &data, &out)?;
+    tessagraph_core::render::render_dossier(&project, &data, &out)?;
     let len = std::fs::metadata(&out)?.len() as usize;
     let file = std::fs::File::open(&out)?;
     let headers = vec![
@@ -3172,8 +3242,17 @@ fn schema_json(app: &App) -> String {
     .to_string()
 }
 
+/// A prefix starts the name of the files of its items: it never leads elsewhere.
+fn check_prefix(prefix: &str) -> Result<()> {
+    let plain = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.');
+    if !prefix.starts_with(char::is_alphanumeric) || !prefix.chars().all(plain) {
+        anyhow::bail!("the prefix `{prefix}` can only hold letters, digits, `-`, `_` and `.`");
+    }
+    Ok(())
+}
+
 fn save_schema(app: &App, body: &str) -> Result<String> {
-    let schema: tessagraph_core::schema::Schema =
+    let mut schema: tessagraph_core::schema::Schema =
         serde_json::from_str(body).context("invalid metamodel payload")?;
     schema.verify().map_err(|e| anyhow::anyhow!("{e}"))?;
     let mut warnings: Vec<String> = Vec::new();
@@ -3183,6 +3262,33 @@ fn save_schema(app: &App, body: &str) -> Result<String> {
         if let Some(w) = tessagraph_core::present::compile_warning(&app.root, &t.card) {
             warnings.push(format!("type `{}`: {w}", t.id));
         }
+    }
+    // The identifiers take their prefix from the configuration: it follows the
+    // types that are new or renumbered, and only those.
+    let stored = project_to_write(app)?;
+    // A relation only seen in the files comes back with the others. It is not
+    // declared unless someone gave it a name or a rule.
+    schema
+        .links
+        .retain(|l| !stored.schema.adopted.contains(&l.id) || stored.schema.link(&l.id) != Some(l));
+    let mut cfg = Project::load_config(&app.root)?;
+    let mut renamed = false;
+    for t in &schema.types {
+        if stored
+            .schema
+            .object_id(&t.id)
+            .is_some_and(|was| was.prefix == t.prefix)
+        {
+            continue;
+        }
+        check_prefix(&t.prefix).with_context(|| format!("type `{}`", t.id))?;
+        if cfg.prefix(t.kind()) != t.prefix {
+            cfg.prefixes.insert(t.id.clone(), t.prefix.clone());
+            renamed = true;
+        }
+    }
+    if renamed {
+        save_config(app, &cfg, &["prefixes"])?;
     }
     let path = schema.save(&app.root)?;
     *app.schema.lock().unwrap_or_else(|e| e.into_inner()) = schema.clone();
@@ -3532,13 +3638,70 @@ fn save_presentation(app: &App, body: &str) -> Result<String> {
 fn suspects_json(app: &App) -> Result<String> {
     let project = cached_project(app)?;
     let rows = tessagraph_core::suspect::suspects(&project);
+    let unrecorded = tessagraph_core::suspect::unrecorded(&project);
     Ok(json!({
         "total": rows.len(),
+        // Links that `rows` says nothing about.
+        "unrecorded": { "files": unrecorded.files, "tables": unrecorded.tables },
         "rows": rows.iter().map(|s| json!({
             "id": s.id, "kind": s.kind, "title": s.title, "reasons": s.reasons,
         })).collect::<Vec<_>>(),
     })
     .to_string())
+}
+
+// ------------------------------------------------------------------- settings
+/// Name of the main colour, the default one when the project chose none.
+fn accent_of(cfg: &tessagraph_core::config::Config) -> String {
+    if cfg.accent.is_empty() {
+        tessagraph_core::config::ACCENTS[0].to_string()
+    } else {
+        cfg.accent.clone()
+    }
+}
+
+fn settings_json(app: &App) -> Result<String> {
+    let project = cached_project(app)?;
+    Ok(json!({
+        "name": project.config.project,
+        "key": project.config.key,
+        "accent": accent_of(&project.config),
+        "accents": tessagraph_core::config::ACCENTS,
+        "version": env!("CARGO_PKG_VERSION"),
+    })
+    .to_string())
+}
+
+/// Body: `{"name": "...", "accent": "..."}`, each one optional.
+fn save_settings(app: &App, body: &str) -> Result<String> {
+    let payload: Value = serde_json::from_str(body).context("invalid settings payload")?;
+    let mut cfg = Project::load_config(&app.root)?;
+    if let Some(name) = payload.get("name") {
+        let name = name.as_str().unwrap_or("").trim();
+        if name.is_empty() || name.chars().any(char::is_control) {
+            bail!("the project needs a name, on one line");
+        }
+        cfg.project = name.to_string();
+    }
+    if let Some(accent) = payload.get("accent") {
+        let accent = accent.as_str().unwrap_or("");
+        if !tessagraph_core::config::ACCENTS.contains(&accent) {
+            bail!("unknown colour `{accent}`");
+        }
+        cfg.accent = accent.to_string();
+    }
+    save_config(app, &cfg, &["project", "accent"])?;
+    app.hub.publish(json!({"type": "settings"}).to_string());
+    Ok(json!({"ok": true}).to_string())
+}
+
+/// Saves some keys of the configuration; the rest of the file does not move.
+fn save_config(app: &App, cfg: &tessagraph_core::config::Config, keys: &[&str]) -> Result<PathBuf> {
+    let path = Project::config_path(&app.root);
+    let text = std::fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
+    let text = tessagraph_core::config::with_keys(&text, cfg, keys)?;
+    write_atomic(&path, text.as_bytes())?;
+    Ok(path)
 }
 
 // ------------------------------------------------------------------ workflows
@@ -3628,25 +3791,41 @@ fn save_workflow(app: &App, body: &str) -> Result<String> {
         cfg.doc_workflow = out;
     }
     cfg.verify()?;
-    let text = tessagraph_core::config::dump_yaml(&cfg)?;
-    write_atomic(&Project::config_path(&app.root), text.as_bytes())?;
+    let path = save_config(app, &cfg, &["workflow", "workflows", "doc_workflow"])?;
     app.hub.publish(json!({"type": "workflow"}).to_string());
-    Ok(json!({"ok": true, "persisted": Project::config_path(&app.root).display().to_string()}).to_string())
+    Ok(json!({"ok": true, "persisted": path.display().to_string()}).to_string())
 }
 
 // ------------------------------------------------------------------ baselines
-/// Link vocabulary of the project schema (`GET /api/linkrels`) — the
-/// `links:` list of `config.yaml` (rel → from/to rule), served typed.
+/// Link vocabulary of the project (`GET /api/linkrels`): the one that the
+/// checks apply, from its metamodel, or from `links:` in `config.yaml` without
+/// one. A relation between several types has a row for each pair; an end open
+/// to any type is empty.
 fn linkrels_json(app: &App) -> Result<String> {
     let project = cached_project(app)?;
     let rows: Vec<tessagraph_dto::LinkRelDto> = project
-        .config
+        .schema
         .links
         .iter()
-        .map(|(rel, rule)| tessagraph_dto::LinkRelDto {
-            rel: rel.clone(),
-            from: rule.from.to_string(),
-            to: rule.to.to_string(),
+        .filter(|l| !project.schema.adopted.contains(&l.id))
+        .flat_map(|l| {
+            let any = [String::new()];
+            let ends = |ids: &[String]| {
+                if ids.is_empty() {
+                    any.to_vec()
+                } else {
+                    ids.to_vec()
+                }
+            };
+            let to = ends(&l.to);
+            ends(&l.from).into_iter().flat_map(move |from| {
+                to.clone().into_iter().map(move |to| tessagraph_dto::LinkRelDto {
+                    rel: l.id.clone(),
+                    label: l.label.clone(),
+                    from: from.clone(),
+                    to,
+                })
+            })
         })
         .collect();
     let total = rows.len();

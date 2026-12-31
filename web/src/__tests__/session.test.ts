@@ -82,8 +82,8 @@ describe("start", () => {
 describe("a session that ends", () => {
   it("keeps the edits for the same person only", async () => {
     Object.assign(session, { accounts: true, user: anna });
-    answers["/api/items?limit=2000"] = [401, { error: "sign in first" }];
-    await api.items().catch(() => null);
+    answers["/api/bootstrap"] = [401, { error: "sign in first" }];
+    await api.bootstrap().catch(() => null);
     expect(session.expired).toBe(true);
     const form = mount(SignIn);
     answers["/api/auth/login"] = [200, { user: anna }];

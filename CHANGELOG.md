@@ -8,18 +8,43 @@ minor version may change file formats or commands.
 
 ### Added
 
-- Accounts, with local passwords or an identity provider (OpenID Connect, tested
-  with Kanidm), a role per project, API tokens and a journal that shows later
-  changes. See [Accounts, roles and journal](docs/accounts.md).
-- `forbid_own_approval` in the project configuration.
+- Administration in the web interface: name and colour of the project, item types
+  and fields, life cycle, links, document templates and PDF layout.
+- Home page, table of all items and traceability page.
+- Outline of the open document in the menu, one search for everything, and a help
+  panel.
+- `accent` setting: main colour of the interface.
+- `Dockerfile`, to build a container image from the package of a release. See
+  [Docker](docs/docker.md).
+- `tessagraph links accept`, and **Read** then **Accept** next to a link in the web
+  interface: say that a link still holds after its target has changed.
+- The Review tab lists the decisions taken on the object.
+- A decision keeps the SHA-384 digest of the text it is about, and the review file
+  prints it. The decisions of 0.1.0 have none.
 - Traceability table by pages (`GET /api/trace/linked`), and link targets
   proposed while you type (`GET /api/suggest`).
 - Opening a search result scrolls to the object.
+- Accounts, with local passwords or an identity provider (OpenID Connect, tested
+  with Kanidm), a role per project, API tokens and a journal that shows later
+  changes. See [Accounts, roles and journal](docs/accounts.md). The administration
+  has a page for each.
+- `forbid_own_approval` in the project configuration.
 
 ### Changed
 
-- `serve --host` beyond this machine and `serve --allow-host` now need `--accounts`,
-  or `--no-auth` when a proxy already authenticates every user.
+- Icons of the interface: [Tabler Icons](https://github.com/tabler/tabler-icons).
+- New navigation and colours. The Document, Grid and Diagrams views are now called
+  Text, Table and Diagram.
+- Creating a project is now in the administration.
+- The review file has a SHA-384 digest and an HMAC-SHA-384 seal. The digests and
+  seals of 0.1.0 can still be verified. The signing key stays the same, but its
+  short name changes, since it is now derived with SHA-384.
+- Item files keep, next to each link, the revision and the digest of the target
+  that was accepted. For an existing project, run `tessagraph links accept
+  --missing` once.
+- `POST /api/approvals` accepts `reviewed`, `approved` and `rejected` only, and
+  needs in `seen` the `content` that `GET /api/item/<id>` gave with the text that
+  was read. A decision on a text that has changed since is refused.
 - The web server answers a hundred people on a million objects: see
   [Benchmark](docs/benchmark.md#many-people-at-once).
 - The web interface loads and draws what is on screen only. The grid of all
@@ -27,11 +52,35 @@ minor version may change file formats or commands.
 - On a very large project, a change made outside the server shows within about a
   minute instead of a second.
 - A large tree of workspaces starts folded.
+- `serve --host` beyond this machine and `serve --allow-host` now need `--accounts`,
+  or `--no-auth` when a proxy already authenticates every user.
+- New baselines hold SHA-384 digests. Those of 0.1, in SHA-256, can still be
+  verified, compared and restored; 0.1 reports every object of a new baseline as
+  changed.
+- The connection to PostgreSQL prefers a key exchange that resists quantum
+  computers (ML-KEM-1024 with P-384), when OpenSSL 3.5 or later is on both sides.
 
 ### Fixed
 
+- Saving the workflow no longer removes the comments and the unknown settings of
+  `config.yaml`.
+- A single project opens in the web interface when its folder name holds capitals,
+  spaces or underscores.
+- Item types added to a project can be chosen when creating an item.
+- A decision taken in the web interface is recorded as an approval, and appears in
+  the review file.
+- The review file holds the replies to comments, every object and the whole audit
+  trail, instead of stopping without a message at 500 objects and 200 entries.
+- An object is suspect when the content of a target has changed, no longer when its
+  file is more recent. The warning survives a `git clone`, and a change made on the
+  same day is seen.
+- `baseline verify` and `gate --baseline` no longer fail after `doc release` or
+  `collection release`. This also holds for the baselines of 0.1.0, which need the
+  git or jj history when the document had been released before.
 - A save could fail when the browser reused a connection that the server was
   closing.
+- The history of an object or document keeps the digest of the last text recorded
+  for a revision, no longer the one of the first.
 - Editing a text in the document view no longer removes its images, check boxes
   and footnotes. When the rich editor cannot keep a part of a text, the card
   shows its Markdown instead.

@@ -78,25 +78,25 @@ impl DocType {
                 id: "spec".into(),
                 label: "Specification".into(),
                 template: "spec".into(),
-                description: "Exigences et architecture, cartes d'artefacts".into(),
+                description: "Requirements and architecture".into(),
             },
             DocType {
                 id: "testreport".into(),
-                label: "Rapport de tests".into(),
+                label: "Test report".into(),
                 template: "testreport".into(),
                 description: "Campaigns, test cases and results".into(),
             },
             DocType {
                 id: "risk".into(),
-                label: "Analyse de risques".into(),
+                label: "Risk analysis".into(),
                 template: "risk".into(),
-                description: "Dangers, risques et mesures de mitigation".into(),
+                description: "Hazards, risks and mitigations".into(),
             },
             DocType {
                 id: "traceability".into(),
                 label: "Traceability matrix".into(),
                 template: "traceability".into(),
-                description: "Matrice exigences × tests, orientation paysage".into(),
+                description: "Requirements by tests, landscape page".into(),
             },
         ]
     }

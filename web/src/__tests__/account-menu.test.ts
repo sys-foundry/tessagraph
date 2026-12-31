@@ -27,6 +27,7 @@ beforeEach(() => {
   Object.assign(session, { accounts: true, provider: false, user: { ...anna }, expired: false, unreachable: false, invitation: "", error: "" });
   store.projects = [{ id: "p", name: "P", role: "author" }];
   store.projectId = "p";
+  store.adminOpen = false;
   store.pending = [];
 });
 
@@ -100,6 +101,20 @@ describe("account menu", () => {
   it("offers no password to someone of the identity provider", async () => {
     session.user = { ...anna, external: true };
     expect((await opened()).find(".accountmenu").text()).not.toContain("Change password");
+  });
+});
+
+describe("a session that ends in the administration", () => {
+  it("keeps the keyboard in the sign-in form", async () => {
+    store.adminOpen = true;
+    const page = mount(App);
+    // jsdom does not know `inert`: Vue writes it as text.
+    const inert = (): string | undefined => page.find(".adminconsole").attributes("inert");
+    expect(inert()).toBe("false");
+    session.expired = true;
+    await flushPromises();
+    expect(page.find(".signin").exists()).toBe(true);
+    expect(inert()).toBe("true");
   });
 });
 

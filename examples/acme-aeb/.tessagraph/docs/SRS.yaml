@@ -6,34 +6,31 @@ sections:
 - id: 2-1-threat-detection
   title: 2.1 Threat detection
   items:
-  - REQ-0001
-  - REQ-0002
+  - ACME-00005
+  - ACME-00006
 - id: 2-2-driver-interaction
   title: 2.2 Driver interaction
   items:
-  - REQ-0003
+  - ACME-00007
 - id: 2-3-safety-concept
   title: 2.3 Safety concept
   items:
-  - REQ-0004
-  - REQ-0005
+  - ACME-00008
+  - ACME-00009
 - id: 2-4-evidence
   title: 2.4 Evidence
   items:
-  - REQ-0006
+  - ACME-00010
 - id: 2-5-interfaces
   title: 2.5 Interfaces
   items:
-  - REQ-0007
-  - REQ-0008
+  - ACME-00011
+  - ACME-00012
 - id: 3-1-architecture
   title: 3.1 Architecture
   items:
-  - ARC-0001
-  - ARC-0002
-  - ARC-0003
-release:
-  revision: 1
-  baseline: v1.0
-  date: 2026-11-29
+  - ACME-00001
+  - ACME-00002
+  - ACME-00003
+release: null
 revision: 1

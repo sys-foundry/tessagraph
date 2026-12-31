@@ -33,6 +33,10 @@ The package is built and tested on Debian 13 (trixie), amd64. It installs
 `/usr/bin/tessagraph` and its own copy of Typst in `/usr/lib/tessagraph/typst`,
 so PDF documents work right away. To remove it: `sudo apt remove tessagraph`.
 
+### Container image
+
+See [Docker](docker.md).
+
 ### From source
 
 You need git, a C compiler, `pkg-config`, the OpenSSL headers, current stable
@@ -87,7 +91,8 @@ The built-in kinds are `requirement`, `arch`, `testcase`, `risk`, `defect`,
 | `links check` | Check the types and the number of links of each relation. Exit code 1 on a deviation |
 | `acr check`, `acr list` | Audit [acronyms](acronyms.md); list them |
 | `matrix [--from kind] [--to kind] [--format csv]` | Print the traceability matrix |
-| `suspects [--json]` | List objects whose evidence failed or whose links are broken |
+| `suspects [--json]` | List [suspect objects](#suspect-objects): failed evidence, broken links, changed targets |
+| `links accept <from> [to]` | Accept what the targets of an object say now. `--missing` records the links that never were |
 | `stats` | Count objects by status, and show coverage |
 | `gate [--baseline name]` | Release decision: rules, coverage, and drift from a baseline |
 
@@ -121,32 +126,79 @@ The built-in kinds are `requirement`, `arch`, `testcase`, `risk`, `defect`,
 
 ![Split view: a specification on the left, a grid on the right](images/split-view.png)
 
-The interface has three views of the same objects:
+The menu on the left leads to four places:
 
-- **Document**: read and edit the specification section by section.
-- **Grid**: one row per object, with editable cells and filters.
-- **Diagrams**: the objects of the document and their links, laid out on sheets. Made
-  for [system architectures](#architecture-diagrams). A bar changes sheet and zoom.
+- **Home**: the last document you opened, the items still in draft or waiting for
+  a review, and the items by type.
+- **Documents**: the text of a document. Its outline, in the menu, goes straight
+  to a section or an item.
+- **All items**: every item of the project in one table, with filters by status
+  and type.
+- **Traceability**: what each item is linked to, and what has no link yet.
+
+A document can be shown in three ways, with the buttons above it:
+
+- **Text**: read and edit the specification section by section.
+- **Table**: one row per item, with editable cells.
+- **Diagram**: the items and their links, laid out on A3 or A4 sheets. Made for
+  [system architectures](#architecture-diagrams). A bar changes sheet and zoom.
+
+![Traceability: what each requirement is linked to](images/traceability-view.png)
+
+**Search.** One search covers the titles and texts of the whole project, the
+documents and the main places. Open it from the top bar or with `Ctrl+K`.
 
 | Shortcut | Action |
 |---|---|
+| `Ctrl+K` | Search, or go to a document |
 | `Ctrl+S` | Save all pending changes |
-| `Ctrl+K` | Open the command and search palette |
-| `Alt+S` | Open or close the split view |
+| `Alt+S` | Show two documents side by side |
+| `Esc` | Close what is open |
 
-**Saving.** Changes wait in one queue; the `Save` button shows how many there
-are. Saving sends one update per object. If somebody changed the same field in
-the meantime, the server refuses and nothing is overwritten:
+**Saving.** Changes wait in one queue; the top bar shows how many there are, and
+`Discard` drops them. Saving sends one update per item. If somebody changed the
+same field in the meantime, the server refuses and nothing is overwritten:
 [Editing](editing.md) explains how.
 
-**Side panel.** Properties and links of the selected object, its comments and
+**Side panel.** Properties and links of the selected item, its comments and
 approvals, and its history.
 
-**Data menu.** PDF of the document, of the diagrams and of a redline; Excel
-export and import.
+**Export or import.** PDF of the document, of the diagram and of the changes
+between two versions; Excel export and import.
 
 Objects that come from a [table](configuration.md#tables) are read-only in the
 interface: edit the CSV or TOML file.
+
+### Administration
+
+![Administration: the life cycle of an item](images/administration.png)
+
+**Administration**, at the bottom of the menu, changes the settings of the open
+project without editing its files:
+
+| Page | What it changes |
+|---|---|
+| General | Name and main colour of the project |
+| Item types | Names of the types, their fields and which are required; new types |
+| Life cycle | Statuses that may follow each other, for all types or for one |
+| Links | Words shown for each relation; new relations |
+| Documents and PDF | Template of each document, header, footer, paper and draft banner |
+| Projects | New project, deletion. Only with `--projects-dir` |
+| People, Roles, Journal, My access tokens | Only on a server with accounts: see [Accounts, roles and journal](accounts.md#in-the-web-interface) |
+| Server | Version, and what to back up |
+
+The changes of the project are listed in words at the bottom of the page. Nothing
+is written before `Apply`. If somebody else changed the settings since you opened them, they
+are not overwritten: `Cancel` shows theirs.
+
+The settings are written in `.tessagraph/config.yaml`, `.tessagraph/schema.yaml` and
+`.tessagraph/docs/`, and your comments in `config.yaml` stay. Commit these files with git, like any
+other change. Removing a type or a relation is done
+[in the files](configuration.md).
+
+> [!NOTE]
+> With accounts, only the administrators of a project change its settings. Without
+> them, whoever can reach the server can: see [Exposing the server](#exposing-the-server).
 
 ## Serving projects
 
@@ -156,7 +208,9 @@ tessagraph serve --projects-dir ./projects          # several projects
 ```
 
 With `--projects-dir`, each subfolder that holds a valid project becomes
-available in the project selector. Its API is under `/api/p/<id>/`.
+available in the project selector. Its API is under `/api/p/<id>/`. The name of the
+subfolder is this `<id>`: use only `a-z`, `0-9` and `-`. Other folders are ignored,
+with a warning.
 
 ### Exposing the server
 
@@ -169,7 +223,8 @@ tessagraph serve --accounts /srv/tessagraph/accounts.sqlite --allow-host alm.exa
 ```
 
 `--host <address>` makes the server listen elsewhere, and `--allow-host` names the
-public address of the reverse proxy that provides HTTPS. Both need `--accounts`.
+public address of the reverse proxy that provides HTTPS: see the
+[example for nginx](cryptography.md#web-server). Both need `--accounts`.
 If your proxy already authenticates every user, `--no-auth` accepts a server
 without accounts: whoever reaches the port can then read and change the projects,
 so block direct access to it with a firewall. Names in comments and approvals are
@@ -226,6 +281,8 @@ tessagraph render-diagram SAD -o out/SAD-diagram.pdf --format a3
 > The [roadmap](../ROADMAP.md) plans richer diagrams for 0.4.0. In a document that holds
 > requirements, the same view draws the links between them.
 
+![Diagram view of a specification, with the links between its items](images/diagram-view.png)
+
 ## Printed documents
 
 ```bash
@@ -258,6 +315,10 @@ stores the hash of each object and the current git or jj revision. Restoring
 reads the files from that revision, so commit before you create a baseline.
 `restore` refuses to discard uncommitted changes unless you add `--force`.
 
+`doc release` and `collection release` write the name of the baseline into the
+file of the document or collection. The baseline ignores this mark, so `verify`
+still succeeds after a release.
+
 `gate` fails, with exit code 1, when a rule reports an error, when a requirement
 with `priority: must` is not verified, or when the project has moved since the
 given baseline. In a CI job:
@@ -265,6 +326,45 @@ given baseline. In a CI job:
 ```bash
 tessagraph check --strict && tessagraph gate
 ```
+
+## Suspect objects
+
+An object is suspect when what it relies on no longer holds: the last run of its
+test failed, the target of a link is missing or obsolete, or the target no longer
+says what it said when the link was accepted.
+
+A link accepts its target when you create it. Its file then keeps the revision and
+the SHA-384 digest of the target:
+
+```yaml
+links:
+- rel: verified_by
+  to: TC-0001
+  accepted: r1@sha384-Hxq//zCq3o69IPuYsrY8/g7gYnIg0s4yJD3TSOwFEpMJWQg3YwK4Y5Gc8n2qkR/R
+```
+
+The digest covers the type, the title, the text and the attributes of the target.
+Its status, its owner, its place and its links can change without a warning. Dates
+play no part, so the answer is the same after a `git clone`.
+
+Only an acceptance clears the warning. In the web interface, **Read** next to the
+link shows what the target says now, and **Accept** says that the link still holds.
+If the target changes in between, the acceptance is refused. Or:
+
+```bash
+tessagraph suspects
+tessagraph links accept REQ-0001 TC-0001
+```
+
+A link written by hand, or before version 0.2.0, has no `accepted` line: nothing
+can be said about it. `suspects` counts these links apart. Once you have checked
+them, `tessagraph links accept --missing` records them all, without a new revision
+of the objects.
+
+> [!NOTE]
+> The links of [tables](configuration.md#tables) are not followed, since a table
+> has no place for the digest. A baseline ignores the `accepted` line: a change
+> made to it by hand does not appear in `baseline verify`, only in git.
 
 ## Reviews
 
@@ -276,13 +376,31 @@ tessagraph review --signer "A. Reviewer" --role "Quality manager"
 tessagraph review --verify <digest> --seal <seal>
 ```
 
-> [!WARNING]
-> In 0.1.0, a decision taken in the web interface is stored in the object, as the
-> attribute `review`. The sealed file does not show it. That file holds the first
-> comment of each thread, without its replies, and the approvals sent through the
-> API. It stops, without a message, at the 500 objects with the latest comments
-> and at the last 200 entries of the audit trail. See the
-> [roadmap](../ROADMAP.md).
+A decision is recorded at once, with the date, the name and the revision that is
+on screen. Save your edits first: a decision on a revision that is no longer the
+current one is refused. Changing your mind adds a decision, the earlier one stays.
+The decision also keeps the SHA-384 digest of the text, computed as for a
+[link](#suspect-objects): it shows later whether the text is still the one that was
+approved, even when a new link has raised the revision.
+
+The review file holds every comment with its replies, every decision and the whole
+audit trail, without a limit. What was said about a deleted object is kept, and
+marked. If an entry of the index cannot be placed in it, the file is not made. A
+project with 100,000 comments gives a very long PDF, which takes about a minute.
+
+`--verify` recomputes the digest from the project. It is a SHA-384 digest, and the
+seal an HMAC-SHA-384. A later comment or decision, or a new revision of a reviewed
+object, gives another digest. The digests of version 0.1.0 (64 characters, SHA-256)
+are still verified; the command then reminds you of what those files leave out.
+
+> [!NOTE]
+> Version 0.1.0 kept the decisions of the web interface in the attribute `review`
+> of the object, without a name. The review file lists them apart and does not
+> count them. Take them again in the interface.
+
+Each project has a copy of the templates. If its `templates/dossier.typ` comes from
+0.1.0, the built-in template is used in its place, because the old one does not
+show everything. Copy the new one to adapt it.
 
 The seal uses a key kept in `.tessagraph/signing.key`. Git ignores this file.
 Back it up: without it, old seals can no longer be verified. The seal shows that
@@ -321,7 +439,8 @@ tessagraph pg-query --url 'postgres://user@db.example.org/tessagraph' --kind req
 
 The connection is encrypted and the server certificate is verified. For a server
 on the same machine, add `?sslmode=disable` to the address. For a test server
-with a self-signed certificate, set `TESSAGRAPH_PG_VERIFY=0`.
+with a self-signed certificate, set `TESSAGRAPH_PG_VERIFY=0`. For a key exchange
+that resists quantum computers, see [Cryptography](cryptography.md#postgresql).
 
 > [!CAUTION]
 > `pg-govern` is a demonstration: it writes sample accounts, a comment and an

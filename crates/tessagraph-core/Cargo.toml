@@ -11,7 +11,8 @@ serde-saphyr = "3.2"
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
+sha2 = "0.11"
+base64 = "0.23"
 csv = "1"
 # Ordered map whose copy is immediate: the server publishes a new version of a
 # project of a million items after each edit, without copying it.
@@ -21,7 +22,7 @@ rayon = "1"
 toml = "1.2"
 # v0.1.0 — Excel import/export: reading (calamine) and writing
 # (rust_xlsxwriter) of the OOXML format, no HTTP coupling in this crate.
-calamine = "0.40"
+calamine = "0.41"
 rust_xlsxwriter = "0.107"
 # v0.1.21 — crash-safe writes (staging + rename + directory fsync) of the
 # repository files; rule 10: a single rev for all craft-libs deps.
@@ -29,7 +30,7 @@ craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "8625c2b
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 # A rename that never replaces, for the file systems without hard links.
-rustix = { version = "1.1.6", default-features = false, features = ["std", "fs"] }
+rustix = { version = "1.1.7", default-features = false, features = ["std", "fs"] }
 
 [lints]
 workspace = true

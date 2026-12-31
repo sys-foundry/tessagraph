@@ -5,7 +5,7 @@
  */
 
 export interface BootstrapDto {
-  project: { name: string; key: string };
+  project: { name: string; key: string; accent?: string };
   kinds: { kind: string; label: string; prefix: string }[];
   statuses: string[];
   workflow: Record<string, string[]>;
@@ -23,8 +23,11 @@ export interface LinkDto {
   to: string;
 }
 
+/** One row for each pair of types that the relation joins. */
 export interface LinkRelDto {
   rel: string;
+  /** Words shown. */
+  label?: string;
   from: string;
   to: string;
 }
@@ -54,6 +57,9 @@ export interface ItemDto {
 
 export interface ItemFullDto extends ItemDto {
   body_md: string;
+  /** Revision and digest of what this answer holds: sent back with a decision or
+   * an acceptance, it says what was read. */
+  content: string;
 }
 
 export interface DocSection {
@@ -83,6 +89,22 @@ export interface SearchHit {
 export interface TraceCounts {
   cycles: number;
   orphans: number;
+}
+
+export interface TraceItem {
+  id: string;
+  title: string;
+  kind: string;
+  status: string;
+}
+
+/** Items of a type, each with those it is linked to, in either direction. */
+export interface LinkedDto {
+  /** Rows that match, all pages included. */
+  total: number;
+  /** Items that lack a link to at least one of the types asked for. */
+  missing: number;
+  items: (TraceItem & { linked: TraceItem[] })[];
 }
 
 /** Which rows of the grid to read, and where to start. */
@@ -165,10 +187,29 @@ export interface CommentThreadDto {
   [k: string]: unknown;
 }
 
+/** A decision on one revision of an item. */
+export interface ApprovalDto {
+  actor: string;
+  meaning: string;
+  revision: number;
+  /** Milliseconds since 1970. */
+  at: string;
+  /** Digest of the text decided on; null before 0.2.0. */
+  content?: string | null;
+}
+
 export interface CommentsDto {
   id?: string;
   threads: CommentThreadDto[];
-  approvals?: unknown[];
+  approvals?: ApprovalDto[];
+}
+
+/** What a link is worth today. */
+export interface LinkStateDto extends LinkDto {
+  state: "accepted" | "changed" | "unrecorded" | "missing" | "obsolete";
+  accepted_revision?: number;
+  /** The target as it is now, to send back as `seen`. */
+  current?: string;
 }
 
 export interface HistoryDto {
@@ -211,7 +252,7 @@ export const routing = {
   /** Called when the server no longer knows who asks, or knows someone else. */
   onSignedOut: (): void => {},
 };
-const base = (): string => (routing.projectId ? `/api/p/${routing.projectId}` : "/api");
+export const base = (): string => (routing.projectId ? `/api/p/${routing.projectId}` : "/api");
 /** Business fetch: automatic per-project prefix. */
 /** v0.1.11 — concurrency limiter: the boot fires ~30 requests in
  * a burst (bootstrap, doc, 23 item bodies, items, linkrels, doctree...).
@@ -304,6 +345,82 @@ export class HttpError extends Error {
   }
 }
 
+/** What the administration changes: name and colour of the project. */
+export interface SettingsDto {
+  name: string;
+  key: string;
+  accent: string;
+  accents: string[];
+  version: string;
+}
+
+export interface AttrDef {
+  id: string;
+  label: string;
+  type: "text" | "long_text" | "number" | "bool" | "date" | "enum" | "ref";
+  options: string[];
+  target: string;
+  required: boolean;
+  default: string;
+  help: string;
+  column: boolean;
+}
+
+export interface ItemType {
+  id: string;
+  label: string;
+  plural: string;
+  prefix: string;
+  color: string;
+  icon: string;
+  attrs: AttrDef[];
+  card: string;
+}
+
+export interface LinkType {
+  id: string;
+  label: string;
+  inverse: string;
+  from: string[];
+  to: string[];
+  cardinality: string;
+  help: string;
+  required_from: string[];
+}
+
+export interface Branding {
+  header_left: string;
+  header_center: string;
+  header_right: string;
+  footer_left: string;
+  footer_center: string;
+  footer_right: string;
+  paper: string;
+  logo: string;
+  accent: string;
+  draft_banner: string;
+}
+
+export interface SchemaDto {
+  types: ItemType[];
+  links: LinkType[];
+  branding: Branding;
+  counts: Record<string, number>;
+}
+
+/** Status -> statuses that it can go to. */
+export type Transitions = Record<string, string[]>;
+
+export interface WorkflowDto {
+  default: Transitions;
+  types: Record<string, { own: boolean; map: Transitions }>;
+}
+
+export interface DocTypesDto {
+  types: { id: string; label: string; template: string }[];
+  templates: string[];
+}
+
 export interface ProjectInfoDto {
   id: string;
   name: string;
@@ -319,6 +436,13 @@ export interface ProjectsDto {
   default_id: string;
   projects: ProjectInfoDto[];
 }
+
+const put = (path: string, body: unknown, from?: string): Promise<Record<string, unknown>> =>
+  jfetch(path, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  }, from).then((r) => json<Record<string, unknown>>(r));
 
 /** Someone with an account. */
 export interface PersonDto {
@@ -349,6 +473,81 @@ export const sessionApi = {
     post<{ user: PersonDto }>("/api/auth/password", { current, password }),
 };
 
+/** Everything about someone that the administrators of the server see. */
+export interface AccountDto extends PersonDto {
+  active: boolean;
+  /** Has not chosen a password yet. */
+  invited: boolean;
+}
+
+/** Secret of an invitation: the server shows it once. */
+export interface InvitationDto {
+  login: string;
+  invitation: string;
+}
+
+export interface GrantDto {
+  kind: "user" | "group";
+  subject: string;
+  project: string;
+  role: Role;
+}
+
+export interface TokenDto {
+  id: number;
+  name: string;
+  project: string;
+  role: Role;
+  expires_at: number;
+}
+
+export interface JournalRowDto {
+  seq: number;
+  at: number;
+  actor: string;
+  action: string;
+  project: string;
+  target: string;
+  outcome: string;
+}
+
+export interface JournalQuery {
+  actor?: string;
+  project?: string;
+  before?: number;
+}
+
+const journalUrl = (path: string, q: JournalQuery): string => {
+  const given = Object.entries(q).filter(([, v]) => v).map(([k, v]) => [k, String(v)]);
+  return `/api/admin/${path}?${new URLSearchParams(given)}`;
+};
+const send = <T>(method: string, path: string, body?: unknown): Promise<T> =>
+  fetchGuarded(path, {
+    method,
+    ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  }).then((r) => json<T>(r));
+const rowsOf = <T>(path: string): Promise<T[]> => send<{ rows: T[] }>("GET", path).then((r) => r.rows);
+const user = (login: string): string => `/api/admin/users/${encodeURIComponent(login)}`;
+
+/** Accounts, roles, tokens and journal: they belong to the server, not to the
+ * project on screen. */
+export const accountsApi = {
+  users: () => rowsOf<AccountDto>("/api/admin/users"),
+  addUser: (body: { login: string; name: string; server_admin: boolean }) => post<InvitationDto>("/api/admin/users", body),
+  changeUser: (login: string, body: { active?: boolean; server_admin?: boolean }) => send<{ ok: boolean }>("PATCH", user(login), body),
+  invite: (login: string) => post<InvitationDto>(`${user(login)}/invitation`, {}),
+  endSessions: (login: string) => send<{ ok: boolean }>("DELETE", `${user(login)}/sessions`),
+  grants: (project: string) => rowsOf<GrantDto>(`/api/admin/roles?project=${encodeURIComponent(project)}`),
+  /** Without a role, it is taken back. */
+  setRole: (body: Omit<GrantDto, "role"> & { role: Role | null }) => send<{ ok: boolean }>("PUT", "/api/admin/roles", body),
+  tokens: () => rowsOf<TokenDto>("/api/auth/tokens"),
+  addToken: (body: { name: string; project: string; role: Role; days: number }) => post<{ token: string }>("/api/auth/tokens", body),
+  revokeToken: (id: number) => send<{ ok: boolean }>("DELETE", `/api/auth/tokens/${id}`),
+  journal: (q: JournalQuery) => rowsOf<JournalRowDto>(journalUrl("journal", q)),
+  journalCsvUrl: (q: JournalQuery) => journalUrl("journal.csv", q),
+  verifyJournal: () => send<{ entries: number; last_hash: string; broken_at: number | null }>("GET", "/api/admin/journal/verification"),
+};
+
 export const api = {
   /** v0.1.11 — projects: registry level, NEVER scoped. Goes through the
    * guarded fetch: it is the FIRST request of every boot — without a
@@ -360,6 +559,16 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id, name }),
     }).then((r) => json<ProjectInfoDto>(r)),
+
+  settings: () => jfetch("/settings").then((r) => json<SettingsDto>(r)),
+  putSettings: (body: { name: string; accent: string }, from?: string) => put("/settings", body, from),
+  schema: () => jfetch("/schema").then((r) => json<SchemaDto>(r)),
+  putSchema: (body: Pick<SchemaDto, "types" | "links" | "branding">, from?: string) => put("/schema", body, from),
+  workflow: () => jfetch("/workflow").then((r) => json<WorkflowDto>(r)),
+  /** A `null` type follows the common rules again. */
+  putWorkflow: (body: { default: Transitions; types: Record<string, Transitions | null> }, from?: string) => put("/workflow", body, from),
+  doctypes: () => jfetch("/doctypes").then((r) => json<DocTypesDto>(r)),
+  exportPreviewUrl: (doc: string) => `${base()}/export/preview?doc=${encodeURIComponent(doc)}`,
 
   bootstrap: () => jfetch("/bootstrap").then((r) => json<BootstrapDto>(r)),
   docView: (id: string) =>
@@ -404,6 +613,8 @@ export const api = {
     jfetch(`suggest?q=${encodeURIComponent(q)}`).then((r) => json<{ rows: SearchHit[] }>(r)),
   trace: () =>
     jfetch("/trace/analysis?counts=1").then((r) => json<TraceCounts>(r)),
+  linked: (kind: string, others: string[], missing: boolean, offset: number, limit: number) =>
+    jfetch(`/trace/linked?${new URLSearchParams({ kind, others: others.join(","), missing: missing ? "1" : "", offset: String(offset), limit: String(limit) })}`).then((r) => json<LinkedDto>(r)),
   linkrels: () =>
     jfetch("/linkrels").then((r) => json<LinkRelsDto>(r)),
   baselines: () =>
@@ -433,14 +644,23 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }).then((r) => json<Record<string, unknown>>(r)),
+  addApproval: (payload: { item: string; actor: string; meaning: string; seen: string }) =>
+    jfetch("/approvals", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then((r) => json<{ ok: boolean }>(r)),
+  linkStates: (id: string) =>
+    jfetch(`links/state?id=${encodeURIComponent(id)}`).then((r) => json<{ id: string; rows: LinkStateDto[] }>(r)),
+  acceptLink: (payload: LinkDto & { item: string; actor: string; seen: string }) =>
+    jfetch("/links/accept", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then((r) => json<{ ok: boolean; id: string; revision: number }>(r)),
   docspec: (id: string) =>
     jfetch(`docspec/${encodeURIComponent(id)}`).then((r) => json<Record<string, unknown>>(r)),
-  putDocspec: (id: string, spec: Record<string, unknown>) =>
-    jfetch(`docspec/${encodeURIComponent(id)}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(spec),
-    }).then((r) => json<Record<string, unknown>>(r)),
+  putDocspec: (id: string, spec: Record<string, unknown>, from?: string) => put(`docspec/${encodeURIComponent(id)}`, spec, from),
 
   /** Item creation (`POST /api/item`) — returns the new item's id. */
   createItem: async (payload: { kind: string; title: string; doc?: string; attrs?: Record<string, string> }, from = base()): Promise<string> => {

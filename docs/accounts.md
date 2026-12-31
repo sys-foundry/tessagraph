@@ -26,11 +26,30 @@ tessagraph serve --projects-dir /srv/tessagraph/projects \
 Now the person opens the link and chooses a password. The link works once, for 72
 hours.
 
-The server speaks HTTP: put a reverse proxy that provides HTTPS in front of it.
+The server speaks HTTP: put a reverse proxy that provides HTTPS in front of it,
+as in this [example for nginx](cryptography.md#web-server).
 The first `--allow-host` is the public address; with `https://`, browsers send the
 session through HTTPS only.
 
 You can run `tessagraph account` while the server is running.
+
+## In the web interface
+
+Once the first administrator exists, the rest can be done in **Administration**, at
+the bottom of the menu. Without the right to administer, open the account menu, at the
+top right, then **Access tokens for scripts…**:
+
+| Page | Who sees it | What it does |
+|---|---|---|
+| People | Server administrators | Invite someone, block an account, end its sessions, name another administrator |
+| Roles | Server administrators, and administrators of a project for theirs | Give, change or take back a role |
+| Journal | Server administrators | Read, filter, export as CSV, check that nothing was altered |
+| My access tokens | Everyone who has a role | Create and delete [tokens for scripts](#scripts) |
+
+These pages apply each change at once. An invitation link or a token is shown once,
+until you press `Done` or reload the page: copy it first.
+
+![Roles of a project, in the administration](images/roles.png)
 
 ## Roles
 
@@ -40,7 +59,7 @@ previous ones; with several, the highest counts.
 | Role | May |
 |---|---|
 | `reader` | Read, search, compare and export |
-| `author` | Comment, create and change objects and documents, import Excel, use the trash |
+| `author` | Comment, create and change objects and documents, accept links, import Excel, use the trash |
 | `reviewer` | Approve or reject, set the status `approved`, release a document, create baselines |
 | `admin` | Change the workflow, the types, the templates and the presentation, and give roles in the project |
 
@@ -128,7 +147,8 @@ authority, name its file in the `SSL_CERT_FILE` environment variable.
 ## Scripts
 
 Someone who signed in can create a token for a script: one project, a role that is
-never higher than their own, and at most 366 days. `POST /api/auth/tokens` with
+never higher than their own, and at most 366 days: in the account menu, **Access tokens for scripts…**, or with the
+API. `POST /api/auth/tokens` with
 `{"name": "ci", "project": "brakes", "role": "reader", "days": 90}` answers with
 the token, shown once. The script sends it with each request:
 
@@ -169,7 +189,7 @@ the last fingerprint elsewhere from time to time, and compare.
 - Local accounts have no second factor: for that, use an identity provider.
 - Passwords are kept with PBKDF2-HMAC-SHA-512. Connections to the provider prefer
   a hybrid key exchange (ML-KEM-1024 with P-384), but Kanidm signs its answers
-  with ES256, which CNSA 2.0 does not accept.
+  with ES256, which CNSA 2.0 does not accept. See [Cryptography](cryptography.md).
 
 ## Command reference
 

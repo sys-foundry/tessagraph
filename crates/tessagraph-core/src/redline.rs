@@ -1,7 +1,7 @@
 //! Redline: semantic diff between two states of a document (baseline or
 //! jj/git revision), in preparation for the Tessagraph migration.
 //!
-//! A baseline does not store the text (SHA-256 fingerprints only): the
+//! A baseline does not store the text (digests only): the
 //! a state's content is therefore re-read from the VCS at the captured revision
 //! (`git show` / `jj file show`, read-only — never a checkout).
 //! The diff itself is pure (`diff_snapshots`, no I/O): it is what the

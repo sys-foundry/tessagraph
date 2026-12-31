@@ -28,17 +28,17 @@ open an [issue](https://github.com/sys-foundry/tessagraph/issues).
   who did what. Comments and approvals carry the name of the signed-in person.
 - **Access tokens** for scripts and other tools, with the rights of their owner.
 - **Administration pages** in the web interface: people and roles, then object
-  types, attributes, workflow, document types and templates. The server already
-  has the routes for the project settings; the interface does not use them yet.
+  types, attributes, workflow, document types and templates.
 - **An icon for each object type**, chosen with a search among the Tabler Icons
   built into the application, and stored with the project.
-- **A server ready for large projects.** Today the server and the page load every
-  object of a project. They must ask the index for what is on screen.
+- **A server ready for large projects.** In 0.1.0, the server and the page load
+  every object of a project. They now ask for what is on screen.
 - **A container image** with each release.
 - **Inventory of the cryptography**, done with this version because accounts add
   passwords, sessions and tokens.
 
-Three defects of 0.1.0 come first, because reviews and traceability rely on them:
+Four defects of 0.1.0 came first, because reviews and traceability rely on them.
+They are fixed for 0.2.0:
 
 - A decision taken in the web interface (reviewed, approved, rejected) is stored
   as an attribute of the object. It is missing from the approvals and from the
@@ -47,7 +47,9 @@ Three defects of 0.1.0 come first, because reviews and traceability rely on them
   message after 500 objects and 200 entries of the audit trail.
 - An object is suspect when the *file* of its target was changed on a later day. A
   change on the same day goes unnoticed, and a `git clone` resets the dates, so
-  the warning disappears. The link must record the revision that was accepted.
+  the warning disappears. The link now records the content that was accepted.
+- `doc release` and `collection release` write the release into a file that the
+  baseline has just frozen, so `baseline verify` fails right after a release.
 
 The printed sheets are corrected in the same version. Measured on a PDF of 0.1.0,
 their frame and title block do not follow ISO 5457 and ISO 7200 closely enough: the
@@ -183,3 +185,6 @@ Hybrid schemes, which combine a post-quantum and a classical algorithm, are
 preferred wherever relevant: for key establishment (for example ML-KEM-1024 with
 ECDH P-384) and for signatures (for example ML-DSA-87 with ECDSA P-384). These
 pairs are examples; the final choice comes with the inventory.
+
+[Cryptography](docs/cryptography.md) holds the inventory: what is aligned, and
+what is left.

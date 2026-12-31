@@ -380,16 +380,13 @@ pub fn impact(app: &App, raw_query: &str) -> Result<String> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
-    use tessagraph_core::model::{Kind, Link};
+    use tessagraph_core::model::Kind;
 
     fn item(id: &str, to: &[&str]) -> WorkItem {
         WorkItem {
             links: to
                 .iter()
-                .map(|t| Link {
-                    rel: "covers".into(),
-                    to: t.to_string(),
-                })
+                .map(|t| tessagraph_core::model::Link::new("covers", *t))
                 .collect(),
             ..WorkItem::new(id, Kind::requirement(), id)
         }
