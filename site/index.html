@@ -38,7 +38,7 @@
     <div class="pair">
       <div class="pane">
         <b>You edit a title in the browser</b>
-        <div class="ui"><img src="img/edit.webp" width="1584" height="270" alt="The Tessagraph editor showing item ARC-00001, retitled “Radar and camera fusion pipeline at 50 Hz”, revision 3, approved."></div>
+        <div class="ui"><img src="img/edit.webp" width="1584" height="232" alt="The Tessagraph editor showing item ARC-00001, retitled “Radar and camera fusion pipeline at 50 Hz”, revision 3, approved."></div>
       </div>
       <div class="pane">
         <b>git diff shows what was saved</b>
@@ -107,12 +107,12 @@
     <p>The files are the reference. A search index is built from them and can be rebuilt at any time.</p>
   </div>
   <ul class="nums">
-    <li><b>5.9 s</b><span>to index all the files the first time</span></li>
-    <li><b>0.4 s</b><span>to check them again when nothing changed</span></li>
+    <li><b>5.7 s</b><span>to index all the files the first time</span></li>
+    <li><b>0.5 s</b><span>to check them again when nothing changed</span></li>
     <li><b>1.1 ms</b><span>to list 100 items with a given status</span></li>
-    <li><b>4.7 s</b><span>to run the consistency rules in the index</span></li>
+    <li><b>2.4 s</b><span>to check the whole project for errors</span></li>
   </ul>
-  <p class="note">Generated data, version 0.1.0, with 4 virtual CPUs and 15 GB of memory. This is the practical limit today: a million items can be indexed, in about a minute, but the rules and the coverage do not scale that far yet. See the <a href="https://github.com/sys-foundry/tessagraph/blob/main/docs/benchmark.md">full benchmark</a>.</p>
+  <p class="note">Generated data, version 0.1.0, with 4 virtual CPUs and 15 GB of memory. A million items also work: about a minute to index them, and about 30 seconds for a check once the files are in memory. The full traceability matrix grows faster, and takes 35 s at 100,000 items. See the <a href="https://github.com/sys-foundry/tessagraph/blob/main/docs/benchmark.md">full benchmark</a>.</p>
 </section>
 
 <section class="band alt">
