@@ -479,6 +479,13 @@ pub fn folio_typ(svg_names: &[String], cart: &Cartouche, format: PaperFormat) ->
     out
 }
 
+/// Name of the Typst source: that of the first SVG, `<document>-F01.svg`, which
+/// carries the id of the document.
+fn source_name(first_svg: &Path) -> String {
+    let stem = first_svg.file_stem().unwrap_or_default().to_string_lossy();
+    format!("{}-folios.typ", stem.strip_suffix("-F01").unwrap_or(&stem))
+}
+
 /// Compiles the folios into a single PDF (one SVG per page). The `.typ` is
 /// written next to the SVGs (compilation root = the SVG directory, because
 /// the images are referenced relatively there).
@@ -505,10 +512,7 @@ pub fn export_folios_pdf(
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| PathBuf::from("."));
     let typ = folio_typ(&names, cart, format);
-    // Named after the SVGs, which carry the id of the document.
-    let stem = svg_paths[0].file_stem().map(|n| n.to_string_lossy().to_string());
-    let stem = stem.unwrap_or_default();
-    let typ_path = svg_dir.join(format!("{}-folios.typ", stem.trim_end_matches("-F01")));
+    let typ_path = svg_dir.join(source_name(&svg_paths[0]));
     std::fs::write(&typ_path, typ)?;
     let out = std::process::Command::new(typst_bin)
         .arg("compile")
@@ -545,6 +549,15 @@ mod tests {
             approver: String::new(),
             folio_total: 2,
         }
+    }
+
+    #[test]
+    fn each_document_has_its_own_source() {
+        assert_eq!(source_name(Path::new("out/SRS-F01.svg")), "SRS-folios.typ");
+        assert_eq!(
+            source_name(Path::new("out/SRS-F01-F01.svg")),
+            "SRS-F01-folios.typ"
+        );
     }
 
     #[test]
