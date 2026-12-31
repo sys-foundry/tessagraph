@@ -37,13 +37,15 @@ docker build -t tessagraph .
 bash scripts/test-image.sh tessagraph <version>
 ```
 
-### After the first image
+### Who can download the image
 
-GitHub creates the package `ghcr.io/sys-foundry/tessagraph` as private: nobody can
-download the image without signing in. Once, after the first release that sends an
-image, an owner of the organization makes it public: **Packages** >
+For now, nobody without access to the package: GitHub creates
+`ghcr.io/sys-foundry/tessagraph` as private, and the workflow never changes that.
+[Docker](docker.md) therefore says to build the image.
+
+To open it to everybody, an owner of the organization chooses **Packages** >
 **tessagraph** > **Package settings** > **Change visibility**. This cannot be
-undone.
+undone. The documentation can then give the address of the image.
 
 ### If a release stops halfway
 

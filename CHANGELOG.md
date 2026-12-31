@@ -8,8 +8,8 @@ minor version may change file formats or commands.
 
 ### Added
 
-- Container image `ghcr.io/sys-foundry/tessagraph`, published with each release,
-  and its `Dockerfile`. See [Docker](docs/docker.md).
+- `Dockerfile`, to build a container image from the package of a release. See
+  [Docker](docs/docker.md).
 - Accounts, with local passwords or an identity provider (OpenID Connect, tested
   with Kanidm), a role per project, API tokens and a journal that shows later
   changes. See [Accounts, roles and journal](docs/accounts.md).

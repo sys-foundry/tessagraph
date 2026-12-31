@@ -76,18 +76,18 @@ The package includes Typst, which produces the PDF documents.
 
 ### Docker
 
-Releases after 0.1.0 also come as a container image. To work alone, from the
-folder of your project:
+[Build the image](docs/docker.md#build-the-image) from the package of a release
+after 0.1.0. Then, to work alone, from the folder of your project:
 
 ```sh
 docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:7801:7801 \
-    -v "$PWD:/project" ghcr.io/sys-foundry/tessagraph \
+    -v "$PWD:/project" tessagraph \
     serve --host 0.0.0.0 --no-auth
 ```
 
 Keep `127.0.0.1:` in front of the port: without it, your whole network can read
-and change the project. [Docker](docs/docker.md) explains the options, how to
-share a server with accounts, and how to build the image yourself.
+and change the project. [Docker](docs/docker.md) explains the options and
+how to share a server with accounts.
 
 ### From source
 

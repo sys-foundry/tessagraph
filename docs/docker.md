@@ -3,16 +3,31 @@
 The image holds the Debian package of the same version, Typst and git included.
 Its base is a hardened Debian 13 image,
 [distroless](https://github.com/GoogleContainerTools/distroless): no shell, no
-package manager, no Perl, no curl. It is published with each release after 0.1.0, as
-`ghcr.io/sys-foundry/tessagraph:<version>`; `latest` is the latest release.
+package manager, no Perl, no curl.
 
+There is no image to download yet: [build it](#build-the-image) first, from the
+package of a release after 0.1.0.
+
+- [Build the image](#build-the-image)
 - [Work alone](#work-alone)
 - [Run a command](#run-a-command)
 - [Share a server](#share-a-server)
 - [Who can connect](#who-can-connect)
 - [File owner](#file-owner)
-- [Build the image](#build-the-image)
 - [Limits](#limits)
+
+## Build the image
+
+From a [release](https://github.com/sys-foundry/tessagraph/releases), download the
+package and `SHA512SUMS`. Put both at the root of a clone of this repository, next
+to the [`Dockerfile`](../Dockerfile), with a single version of the package. Then:
+
+```bash
+sha512sum --check SHA512SUMS
+docker build --platform linux/amd64 -t tessagraph .
+```
+
+The commands below use this name, `tessagraph`.
 
 ## Work alone
 
@@ -22,7 +37,7 @@ that holds `.tessagraph/`:
 ```bash
 docker run --rm --name tessagraph --user "$(id -u):$(id -g)" \
     -p 127.0.0.1:7801:7801 -v "$PWD:/project" \
-    ghcr.io/sys-foundry/tessagraph serve --host 0.0.0.0 --no-auth
+    tessagraph serve --host 0.0.0.0 --no-auth
 ```
 
 Then open <http://localhost:7801>. To stop it, press `Ctrl+C`, or run
@@ -42,7 +57,7 @@ For several projects, mount the folder that contains them on `/projects`:
 ```bash
 docker run --rm --user "$(id -u):$(id -g)" \
     -p 127.0.0.1:7801:7801 -v "$PWD:/projects" \
-    ghcr.io/sys-foundry/tessagraph \
+    tessagraph \
     serve --host 0.0.0.0 --no-auth --projects-dir /projects
 ```
 
@@ -51,7 +66,7 @@ docker run --rm --user "$(id -u):$(id -g)" \
 What follows the name of the image goes to `tessagraph`. No port is needed:
 
 ```bash
-alias tg='docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/project" ghcr.io/sys-foundry/tessagraph'
+alias tg='docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/project" tessagraph'
 
 tg init "My project" --key DEMO
 tg new requirement "Stop within 40 m" --doc SRS -a priority=must -a verification=test
@@ -69,7 +84,7 @@ create the first administrator:
 
 ```bash
 docker run --rm --user "$(id -u):$(id -g)" -v /srv/tessagraph/data:/data \
-    ghcr.io/sys-foundry/tessagraph \
+    tessagraph \
     account --accounts /data/accounts.sqlite add alice --admin --url https://alm.example.org
 ```
 
@@ -79,7 +94,7 @@ Then start the server:
 docker run -d --name tessagraph --restart unless-stopped --user "$(id -u):$(id -g)" \
     -p 127.0.0.1:7801:7801 \
     -v /srv/tessagraph/data:/data -v /srv/tessagraph/projects:/projects \
-    ghcr.io/sys-foundry/tessagraph \
+    tessagraph \
     serve --host 0.0.0.0 --projects-dir /projects \
     --accounts /data/accounts.sqlite --allow-host alm.example.org
 ```
@@ -122,23 +137,6 @@ cannot write in a folder that belongs to somebody else. With
 git normally refuses a repository that belongs to another user. The image accepts
 it for `/project` and for the folders in `/projects`, because you chose to mount
 them.
-
-## Build the image
-
-From a [release](https://github.com/sys-foundry/tessagraph/releases), download the
-package and `SHA512SUMS`. Put both at the root of a clone of this repository, next
-to the [`Dockerfile`](../Dockerfile), with a single version of the package. Then:
-
-```bash
-sha512sum --check SHA512SUMS
-docker build --platform linux/amd64 -t tessagraph .
-```
-
-Use `tessagraph` in place of
-`ghcr.io/sys-foundry/tessagraph` in the commands above.
-
-The image is identified in the registry by a SHA-256 digest: this is part of the
-container format. The package inside is checked with SHA-512.
 
 ## Limits
 
