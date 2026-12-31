@@ -168,6 +168,9 @@ Tessagraph aims at the everyday core of these tools, not at every feature.
 | Document comparison | Redline on screen or as PDF |
 | Server and database | One program and a git repository |
 
+[Comparison with Polarion](docs/polarion-comparison.md) goes feature by feature,
+with what is missing and when it is planned.
+
 ## How it is built
 
 ```
