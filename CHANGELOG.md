@@ -8,12 +8,19 @@ minor version may change file formats or commands.
 
 ### Added
 
+- Owner, creator and approver of a document, for the title block of its diagrams.
 - Traceability table by pages (`GET /api/trace/linked`), and link targets
   proposed while you type (`GET /api/suggest`).
 - Opening a search result scrolls to the object.
 
 ### Changed
 
+- The printed diagrams follow ISO 5457 and ISO 7200 more closely: grid in the
+  border and fields of 50 mm from the axes of the sheet, 0.7 mm frame, centring
+  and trimming marks, sheet size, and the title block fields that ISO 7200 asks
+  for. References between sheets use the new grid.
+- The identification number of a diagram is the code of its document, or
+  `KEY-DOC`, instead of the short id of the document alone.
 - The web server answers a hundred people on a million objects: see
   [Benchmark](docs/benchmark.md#many-people-at-once).
 - The web interface loads and draws what is on screen only. The grid of all

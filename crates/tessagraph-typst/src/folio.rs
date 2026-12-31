@@ -1,34 +1,54 @@
-//! ISO 5457 / ISO 7200 folio — A3 or A4 landscape formats, binding margin
-//! 20 mm on the left and 10 mm elsewhere (outer frame), zoning band of
-//! 5 mm with standard grid (columns `1`–`8` at top and bottom, rows
-//! `A`–`F` on left and right), 4 centring marks, and an ISO 7200
-//! title block of 180 mm anchored bottom-right of the inner frame. The folio SVG
-//! (produced by `tessagraph-layout`) is fitted into the usable rectangle
-//! above the title block (4 mm safety margin) — no overlap.
-//! The page is set explicitly (`width`/`height`, `margin: 0mm`) and
-//! every element is placed in absolute millimetres from the dimensions — no
-//! implicit `paper:` and no percentage relative to margins.
-//! No HTTP dependency — ready for the future Dioxus server.
+//! Printed folio, after ISO 5457:1999 with its amendment 1:2010 (sheet, borders,
+//! frame, grid, marks) and ISO 7200:2004 (title block).
+//!
+//! Sheets are A3 or A4 in landscape. The frame leaves a border of 20 mm on the
+//! left, to file the sheet, and of 10 mm elsewhere. The grid reference band
+//! stands in that border, outside the frame. The title block is 180 mm wide, in
+//! the bottom right corner of the frame. ISO 5457 gives no size for the drawing
+//! space of an A4 sheet in landscape: the borders of the other sizes are used.
+//!
+//! The folio SVG (produced by `tessagraph-layout`) is fitted above the title
+//! block. The page is set explicitly (`width`/`height`, `margin: 0mm`) and every
+//! element is placed in absolute millimetres from its corner.
 
 use anyhow::{bail, Result};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use tessagraph_core::doclib::Document;
+use tessagraph_core::docspec::DocSpec;
+use tessagraph_core::store::Project;
 
-/// Thickness of the zoning band (ISO 5457).
-pub const BAND: f64 = 5.0;
-/// ISO 5457 margins: binding on the left, 10 mm elsewhere.
-pub const MARGIN_BINDING: f64 = 20.0;
-pub const MARGIN_OTHER: f64 = 10.0;
-/// Clearance between the diagram and what surrounds it.
+/// Width of the grid reference band, outside the frame (ISO 5457, 4.2).
+const BAND: f64 = 5.0;
+/// Borders: filing margin on the left, 10 mm elsewhere (ISO 5457, 4.2).
+const MARGIN_BINDING: f64 = 20.0;
+const MARGIN_OTHER: f64 = 10.0;
+/// Line widths: frame and centring marks, then grid (ISO 5457, 4.2 to 4.4).
+const FRAME_LINE: f64 = 0.7;
+const GRID_LINE: f64 = 0.35;
+/// What the line of the frame leaves of the band, for letters and numbers.
+const CLEAR_BAND: f64 = BAND - FRAME_LINE;
+/// Length of a grid field, counted from the axes of the sheet (4.4).
+const FIELD: f64 = 50.0;
+/// How far a centring mark enters the drawing space (4.3).
+const CENTRING: f64 = 10.0;
+/// The two rectangles of a trimming mark (4.5).
+const TRIM_LONG: f64 = 10.0;
+const TRIM_SHORT: f64 = 5.0;
+/// Size of the font whose capitals are 3.5 mm high (4.4): those of Carlito, the
+/// font of the sheet, are 1314/2048 of its size.
+const GRID_FONT: f64 = 3.5 * 2048.0 / 1314.0;
+/// Clearance between the diagram and the title block, then the frame. Beside the
+/// frame, the diagram stays clear of the centring marks.
 const CLEARANCE: f64 = 4.0;
+const SIDE_CLEARANCE: f64 = CENTRING + 2.0;
 /// Rows of the title block: fixed, so that no field can push it into the
 /// diagram. The title has two lines, the others one.
-const TITLE_ROWS: [f64; 5] = [10.0, 14.0, 10.0, 10.0, 7.0];
-const COLS: usize = 8;
-const ROWS: usize = 6;
-const LETTERS: [&str; ROWS] = ["A", "B", "C", "D", "E", "F"];
-const INK: &str = "#33413c";
-const FADED: &str = "#8a9a93";
+const TITLE_ROWS: [f64; 4] = [10.0, 14.0, 10.0, 10.0];
+const TITLE_WIDTH: f64 = 180.0;
+/// Rows of the grid, from the top. I and O are not used (4.4).
+const LETTERS: [&str; 6] = ["A", "B", "C", "D", "E", "F"];
+const FADED: &str = "#5a6f68";
 
 /// ISO paper format (landscape).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -53,6 +73,14 @@ impl FromStr for PaperFormat {
 }
 
 impl PaperFormat {
+    /// Designation, printed in the border.
+    fn name(self) -> &'static str {
+        match self {
+            PaperFormat::A3 => "A3",
+            PaperFormat::A4 => "A4",
+        }
+    }
+
     /// Page dimensions in millimetres (landscape).
     pub fn page_mm(self) -> (f64, f64) {
         match self {
@@ -62,19 +90,17 @@ impl PaperFormat {
     }
 }
 
-/// Dimensions derived from a format: page, origin and size of the outer frame
-/// (derived margins), all in absolute millimetres from the page corner.
+/// Dimensions derived from a format: page, origin and size of the drawing space,
+/// which the frame surrounds, all in millimetres from the page corner.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Dims {
     pub page_w: f64,
     pub page_h: f64,
-    /// Outer frame: x = binding margin (20 mm).
+    /// Drawing space: x = filing margin (20 mm).
     pub content_x: f64,
-    /// Outer frame: y = top margin (10 mm).
+    /// Drawing space: y = top border (10 mm).
     pub content_y: f64,
-    /// Outer frame: width = page − binding − right margin.
     pub content_w: f64,
-    /// Outer frame: height = page − 2 × top margin.
     pub content_h: f64,
 }
 
@@ -91,39 +117,106 @@ impl Dims {
         }
     }
 
-    /// Inner frame (usable drawing area): offset by the zoning band.
-    pub fn inner_x(&self) -> f64 {
-        self.content_x + BAND
+    fn right(&self) -> f64 {
+        self.content_x + self.content_w
     }
 
-    pub fn inner_y(&self) -> f64 {
-        self.content_y + BAND
+    fn bottom(&self) -> f64 {
+        self.content_y + self.content_h
     }
 
-    pub fn inner_w(&self) -> f64 {
-        self.content_w - 2.0 * BAND
+    /// Lines between the columns of the grid, from left to right.
+    fn columns(&self) -> Vec<f64> {
+        field_lines(self.page_w, self.content_x, self.right())
     }
 
-    pub fn inner_h(&self) -> f64 {
-        self.content_h - 2.0 * BAND
+    /// Lines between the rows of the grid, from top to bottom.
+    fn rows(&self) -> Vec<f64> {
+        field_lines(self.page_h, self.content_y, self.bottom())
     }
+}
+
+/// Lines every 50 mm on both sides of the axis of the sheet, inside the frame.
+/// A line that would leave less than half a field in a corner is left out: the
+/// field of that corner is longer (ISO 5457, 4.4 and table 2).
+fn field_lines(page: f64, from: f64, to: f64) -> Vec<f64> {
+    let axis = page / 2.0;
+    let kept = (1..)
+        .map(|n| f64::from(n) * FIELD)
+        .take_while(|reach| axis - reach >= from.min(page - to) + FIELD / 2.0);
+    let mut lines = vec![axis];
+    for reach in kept {
+        lines.insert(0, axis - reach);
+        lines.push(axis + reach);
+    }
+    lines
 }
 
 /// ISO 7200 title block data, common to all folios of a document.
 pub struct Cartouche {
-    /// Organisation / legal owner.
-    pub org: String,
-    pub doc_id: String,
+    pub legal_owner: String,
+    pub identification: String,
     pub title: String,
-    /// Subtitle / section of the document.
-    pub subtitle: String,
-    /// E.g. "Traceability diagram / Architecture".
+    pub supplementary_title: String,
     pub doc_type: String,
     pub revision: String,
     pub date: String,
-    pub author: String,
-    pub checker: String,
+    /// Who prepared the document.
+    pub creator: String,
+    /// Who approved it.
+    pub approver: String,
     pub folio_total: usize,
+}
+
+impl Cartouche {
+    /// Title block of the diagram of a document. The people, the owner and the
+    /// code come from the attributes of the document. Without them, the owner is
+    /// the project, the code is `KEY-DOC`, and the people stay empty.
+    pub fn for_document(
+        project: &Project,
+        doc: &str,
+        title: &str,
+        revision: u32,
+        folio_total: usize,
+    ) -> Self {
+        let spec = DocSpec::load(&project.root, doc).ok().flatten();
+        let attr = |key: &str| {
+            let value = spec.as_ref().map_or("", |spec| spec.attr(key));
+            Some(value.trim().to_string()).filter(|value| !value.is_empty())
+        };
+        // The date of issue is the one of the release, when this revision is one.
+        let released = Document::load(&project.root, doc)
+            .ok()
+            .and_then(|d| d.release)
+            .filter(|release| release.revision == revision && !release.date.trim().is_empty())
+            .map(|release| release.date.chars().take(10).collect());
+        Self {
+            legal_owner: attr("legal_owner").unwrap_or_else(|| project.config.project.clone()),
+            identification: attr("doc_code").unwrap_or_else(|| format!("{}-{doc}", project.config.key)),
+            title: title.to_string(),
+            supplementary_title: String::new(),
+            doc_type: "Architecture diagram".to_string(),
+            revision: revision.to_string(),
+            date: released.unwrap_or_else(tessagraph_core::baseline::today_iso),
+            creator: attr("creator").unwrap_or_default(),
+            approver: attr("approver").unwrap_or_default(),
+            folio_total,
+        }
+    }
+
+    /// Fields that ISO 7200 makes mandatory and that this title block lacks.
+    pub fn missing(&self) -> Vec<&'static str> {
+        [
+            ("legal_owner", &self.legal_owner),
+            ("title", &self.title),
+            ("creator", &self.creator),
+            ("approver", &self.approver),
+        ]
+        .into_iter()
+        .filter(|(_, value)| value.trim().is_empty())
+        .map(|(name, _)| name)
+        .collect()
+    }
 }
 
 fn mm(v: f64) -> String {
@@ -153,147 +246,166 @@ fn field(label: &str, value: &str, row: usize, max_chars: usize) -> String {
     )
 }
 
-/// Trait dans la bande de zonage, position absolue depuis le coin de page.
-fn tick(x: f64, y: f64, horizontal: bool) -> String {
-    let end = if horizontal {
-        format!("(0mm, {})", mm(BAND))
-    } else {
-        format!("({}, 0mm)", mm(BAND))
-    };
+/// Straight line from a point of the page, over `dx` and `dy` millimetres.
+fn line(x: f64, y: f64, dx: f64, dy: f64, width: f64) -> String {
     format!(
-        "#place(top + left, dx: {}, dy: {}, line(start: (0mm, 0mm), end: {}, stroke: 0.5pt + rgb(\"{INK}\")))\n",
+        "#place(top + left, dx: {}, dy: {}, line(start: (0mm, 0mm), end: ({}, {}), stroke: {} + black))\n",
         mm(x),
         mm(y),
-        end
+        mm(dx),
+        mm(dy),
+        mm(width)
     )
 }
 
-/// Label centred in a band cell (number or letter).
-fn zone_label(x: f64, y: f64, w: f64, h: Option<f64>, label: &str) -> String {
-    let size = match h {
-        Some(hh) => format!("height: {}, ", mm(hh)),
-        None => String::new(),
-    };
-    let align = if h.is_some() { "center + horizon" } else { "center" };
+/// Rectangle drawn outside the given area: its line does not eat into it.
+fn surround(x: f64, y: f64, w: f64, h: f64, width: f64) -> String {
     format!(
-        "#place(top + left, dx: {}, dy: {}, box(width: {}, {}align({}, text(fill: rgb(\"{FADED}\"), size: 6.5pt)[{}])))\n",
+        "#place(top + left, dx: {:.3}mm, dy: {:.3}mm, rect(width: {}, height: {}, stroke: {} + black))\n",
+        x - width / 2.0,
+        y - width / 2.0,
+        mm(w + width),
+        mm(h + width),
+        mm(width)
+    )
+}
+
+/// Letter, number or sheet size, 3.5 mm high, centred in a field of the band.
+fn zone_label(x: f64, y: f64, w: f64, h: f64, label: &str) -> String {
+    format!(
+        "#place(top + left, dx: {}, dy: {}, box(width: {}, height: {}, align(center + horizon, text(size: {GRID_FONT:.3}mm, top-edge: \"cap-height\", bottom-edge: \"baseline\")[{label}])))\n",
         mm(x),
         mm(y),
         mm(w),
-        size,
-        align,
-        label
+        mm(h)
     )
 }
 
-/// Centring mark: thick line at the middle of a side, crossing the band
-/// and penetrating the drawing area by the same width.
-fn center_mark(d: &Dims, side: usize) -> String {
-    let len = 2.0 * BAND;
-    let (x, y) = match side {
-        0 => (d.content_x + d.content_w / 2.0, d.content_y),
-        1 => (d.content_x + d.content_w / 2.0, d.content_y + d.content_h - len),
-        2 => (d.content_x, d.content_y + d.content_h / 2.0),
-        _ => (d.content_x + d.content_w - len, d.content_y + d.content_h / 2.0),
-    };
-    let end = if side < 2 {
-        format!("(0mm, {})", mm(len))
-    } else {
-        format!("({}, 0mm)", mm(len))
-    };
-    format!(
-        "#place(top + left, dx: {}, dy: {}, line(start: (0mm, 0mm), end: {}, stroke: 0.7pt + rgb(\"{INK}\")))\n",
-        mm(x),
-        mm(y),
-        end
-    )
-}
-
-/// Frames, standard grid and centring marks of a folio — everything is
-/// placed in absolute millimetres from the page corner.
-fn frame_typ(d: &Dims) -> String {
+/// Trimming marks: two overlapping rectangles in each corner of the sheet.
+fn trimming_marks(d: &Dims) -> String {
     let mut out = String::new();
-    // Outer frame (margins: binding 20 mm on the left, 10 mm elsewhere).
-    out.push_str(&format!(
-        "#place(top + left, dx: {}, dy: {}, rect(width: {}, height: {}, stroke: 0.9pt + rgb(\"{INK}\")))\n",
-        mm(d.content_x),
-        mm(d.content_y),
-        mm(d.content_w),
-        mm(d.content_h)
-    ));
-    // Inner frame: drawing area, offset by the zoning band.
-    out.push_str(&format!(
-        "#place(top + left, dx: {}, dy: {}, rect(width: {}, height: {}, stroke: 0.7pt + rgb(\"{INK}\")))\n",
-        mm(d.inner_x()),
-        mm(d.inner_y()),
-        mm(d.inner_w()),
-        mm(d.inner_h())
-    ));
-    // Column separators (vertical ticks, top and bottom) + numbers.
-    let cw = d.content_w / COLS as f64;
-    for i in 1..COLS {
-        let x = d.content_x + cw * i as f64;
-        out.push_str(&tick(x, d.content_y, true));
-        out.push_str(&tick(x, d.content_y + d.content_h - BAND, true));
-    }
-    for n in 1..=COLS {
-        let x0 = d.content_x + cw * (n - 1) as f64;
-        // Digits centred horizontally AND vertically in each cell
-        // of the band (cell = column width × 5 mm).
-        out.push_str(&zone_label(x0, d.content_y, cw, Some(BAND), &n.to_string()));
-        out.push_str(&zone_label(
-            x0,
-            d.content_y + d.content_h - BAND,
-            cw,
-            Some(BAND),
-            &n.to_string(),
-        ));
-    }
-    // Row separators (horizontal ticks, left and right) + letters.
-    let rh = d.content_h / ROWS as f64;
-    for j in 1..ROWS {
-        let y = d.content_y + rh * j as f64;
-        out.push_str(&tick(d.content_x, y, false));
-        out.push_str(&tick(d.content_x + d.content_w - BAND, y, false));
-    }
-    for (idx, l) in LETTERS.iter().enumerate() {
-        let y0 = d.content_y + rh * idx as f64;
-        out.push_str(&zone_label(d.content_x, y0, BAND, Some(rh), l));
-        out.push_str(&zone_label(
-            d.content_x + d.content_w - BAND,
-            y0,
-            BAND,
-            Some(rh),
-            l,
-        ));
-    }
-    // Centring marks (0.7 pt): top, bottom, left, right.
-    for side in 0..4 {
-        out.push_str(&center_mark(d, side));
+    for (w, h) in [(TRIM_LONG, TRIM_SHORT), (TRIM_SHORT, TRIM_LONG)] {
+        for x in [0.0, d.page_w - w] {
+            for y in [0.0, d.page_h - h] {
+                out.push_str(&format!(
+                    "#place(top + left, dx: {}, dy: {}, rect(width: {}, height: {}, fill: black))\n",
+                    mm(x),
+                    mm(y),
+                    mm(w),
+                    mm(h)
+                ));
+            }
+        }
     }
     out
 }
 
-/// ISO 7200 title block (180 mm) anchored bottom-right of the inner frame:
-/// its bottom edge rests on the inner frame (above the bottom band),
-/// i.e. right margin + band = 15 mm from the page edge.
+/// Frame, grid, centring and trimming marks of a folio.
+fn frame_typ(d: &Dims, format: PaperFormat) -> String {
+    let (left, top, right, bottom) = (d.content_x, d.content_y, d.right(), d.bottom());
+    let mut out = trimming_marks(d);
+    out.push_str(&surround(
+        left - BAND,
+        top - BAND,
+        d.content_w + 2.0 * BAND,
+        d.content_h + 2.0 * BAND,
+        GRID_LINE,
+    ));
+    out.push_str(&surround(left, top, d.content_w, d.content_h, FRAME_LINE));
+
+    // An A4 sheet has its grid at the top and on the right only.
+    let everywhere = format == PaperFormat::A3;
+    let (axis_x, axis_y) = (d.page_w / 2.0, d.page_h / 2.0);
+    let columns = d.columns();
+    let rows = d.rows();
+    // The centring marks already draw the line of the axes.
+    for &x in columns.iter().filter(|x| **x != axis_x) {
+        out.push_str(&line(x, top - BAND, 0.0, BAND, GRID_LINE));
+        if everywhere {
+            out.push_str(&line(x, bottom, 0.0, BAND, GRID_LINE));
+        }
+    }
+    for &y in rows.iter().filter(|y| **y != axis_y) {
+        out.push_str(&line(right, y, BAND, 0.0, GRID_LINE));
+        if everywhere {
+            out.push_str(&line(left - BAND, y, BAND, 0.0, GRID_LINE));
+        }
+    }
+    let edges = |lines: &[f64], from: f64, to: f64| {
+        let starts = std::iter::once(from).chain(lines.iter().copied());
+        let ends = lines.iter().copied().chain(std::iter::once(to));
+        starts.zip(ends).collect::<Vec<_>>()
+    };
+    let columns = edges(&columns, left, right);
+    for (n, &(from, to)) in columns.iter().enumerate() {
+        let number = (n + 1).to_string();
+        out.push_str(&zone_label(from, top - BAND, to - from, CLEAR_BAND, &number));
+        // The size of the sheet takes the place of the last number at the bottom.
+        if n + 1 == columns.len() {
+            out.push_str(&zone_label(
+                from,
+                bottom + FRAME_LINE,
+                to - from,
+                CLEAR_BAND,
+                format.name(),
+            ));
+        } else if everywhere {
+            out.push_str(&zone_label(
+                from,
+                bottom + FRAME_LINE,
+                to - from,
+                CLEAR_BAND,
+                &number,
+            ));
+        }
+    }
+    for (&(from, to), letter) in edges(&rows, top, bottom).iter().zip(LETTERS) {
+        out.push_str(&zone_label(
+            right + FRAME_LINE,
+            from,
+            CLEAR_BAND,
+            to - from,
+            letter,
+        ));
+        if everywhere {
+            out.push_str(&zone_label(left - BAND, from, CLEAR_BAND, to - from, letter));
+        }
+    }
+
+    // On an A4 sheet the title block stands on the axis: the mark stops there.
+    let below = if right - TITLE_WIDTH < axis_x {
+        0.0
+    } else {
+        CENTRING
+    };
+    let reach = BAND + CENTRING;
+    out.push_str(&line(axis_x, top - BAND, 0.0, reach, FRAME_LINE));
+    out.push_str(&line(axis_x, bottom - below, 0.0, BAND + below, FRAME_LINE));
+    out.push_str(&line(left - BAND, axis_y, reach, 0.0, FRAME_LINE));
+    out.push_str(&line(right - CENTRING, axis_y, reach, 0.0, FRAME_LINE));
+    out
+}
+
+/// ISO 7200 title block, 180 mm wide, in the bottom right corner of the frame.
 fn cartouche_typ(cart: &Cartouche, folio_no: usize) -> String {
     let rows = TITLE_ROWS.map(mm).join(", ");
+    let sheet = format!("{folio_no} / {}", cart.folio_total);
     format!(
-        "#place(bottom + right, dx: {}, dy: {}, box(width: 180mm, table(columns: (1fr, 1fr, 1fr, 1fr), rows: ({rows}), stroke: 0.6pt + rgb(\"{INK}\"), inset: 0pt, align: left + top, table.cell(colspan: 4)[{}], table.cell(colspan: 2)[{}], table.cell(colspan: 2)[{}], table.cell(colspan: 2)[{}], table.cell(colspan: 2)[{}], [{}], [{}], [{}], [{}], table.cell(colspan: 4, align: right + horizon, inset: 5pt)[#text(size: 8pt)[Folio {}/{}]])))\n",
-        mm(-(MARGIN_OTHER + BAND)),
-        mm(-(MARGIN_OTHER + BAND)),
-        field("ORGANISATION", &cart.org, 0, 100),
-        field("DOCUMENT TITLE", &cart.title, 1, 100),
-        field("SUBTITLE / SECTION", &cart.subtitle, 1, 100),
-        field("IDENTIFICATION NO.", &cart.doc_id, 2, 50),
-        field("DOCUMENT TYPE", &cart.doc_type, 2, 50),
-        field("REVISION", &cart.revision, 3, 24),
-        field("ISSUE DATE", &cart.date, 3, 24),
-        field("AUTHOR", &cart.author, 3, 24),
-        field("CHECKED", &cart.checker, 3, 24),
-        folio_no,
-        cart.folio_total
+        "#place(bottom + right, dx: {}, dy: {}, box(width: {}, table(columns: (20mm, 28mm, 52mm, 52mm, 28mm), rows: ({rows}), stroke: {} + black, inset: 0pt, align: left + top, table.cell(colspan: 5)[{}], table.cell(colspan: 3)[{}], table.cell(colspan: 2)[{}], table.cell(colspan: 3)[{}], table.cell(colspan: 2)[{}], [{}], [{}], [{}], [{}], [{}])))\n",
+        mm(-MARGIN_OTHER),
+        mm(-MARGIN_OTHER),
+        mm(TITLE_WIDTH),
+        mm(GRID_LINE),
+        field("LEGAL OWNER", &cart.legal_owner, 0, 100),
+        field("TITLE", &cart.title, 1, 100),
+        field("SUPPLEMENTARY TITLE", &cart.supplementary_title, 1, 80),
+        field("IDENTIFICATION NUMBER", &cart.identification, 2, 50),
+        field("DOCUMENT TYPE", &cart.doc_type, 2, 40),
+        field("REVISION", &cart.revision, 3, 8),
+        field("DATE OF ISSUE", &cart.date, 3, 12),
+        field("CREATED BY", &cart.creator, 3, 26),
+        field("APPROVED BY", &cart.approver, 3, 26),
+        field("SHEET", &sheet, 3, 12),
     )
 }
 
@@ -303,14 +415,14 @@ fn cartouche_typ(cart: &Cartouche, folio_no: usize) -> String {
 fn drawing_box(d: &Dims) -> (f64, f64, f64, f64) {
     let title_block: f64 = TITLE_ROWS.iter().sum();
     (
-        d.inner_x() + CLEARANCE,
-        d.inner_y() + CLEARANCE,
-        d.inner_w() - 2.0 * CLEARANCE,
-        d.inner_h() - title_block - 2.0 * CLEARANCE,
+        d.content_x + SIDE_CLEARANCE,
+        d.content_y + SIDE_CLEARANCE,
+        d.content_w - 2.0 * SIDE_CLEARANCE,
+        d.content_h - title_block - SIDE_CLEARANCE - CLEARANCE,
     )
 }
 
-/// Cell of the printed grid (`A1` to `F8`) that holds a point of a diagram of
+/// Field of the printed grid (`A1` to `F8` on A3, to `D6` on A4) that holds a point of a diagram of
 /// this size. The diagram keeps its proportions, centred in its box.
 pub fn printed_cell(format: PaperFormat, size: (f64, f64), point: (f64, f64)) -> String {
     // The drawing itself has a whole size.
@@ -320,20 +432,18 @@ pub fn printed_cell(format: PaperFormat, size: (f64, f64), point: (f64, f64)) ->
     let scale = (w / size.0).min(h / size.1);
     let px = x + (w - size.0 * scale) / 2.0 + point.0 * scale;
     let py = y + (h - size.1 * scale) / 2.0 + point.1 * scale;
-    let at = |v: f64, from: f64, length: f64, cells: usize| {
-        (((v - from) / length * cells as f64).max(0.0) as usize).min(cells - 1)
-    };
-    let row = at(py, d.content_y, d.content_h, ROWS);
-    let col = at(px, d.content_x, d.content_w, COLS);
+    let field_of = |lines: &[f64], v: f64| lines.iter().take_while(|line| **line <= v).count();
+    let row = field_of(&d.rows(), py);
+    let col = field_of(&d.columns(), px);
     format!("{}{}", LETTERS.get(row).unwrap_or(&""), col + 1)
 }
 
-/// Content of a folio: standard frame, diagram (SVG fitted above the
-/// title block, 4 mm safety margin) and title block — absolute positions.
-fn page_typ(svg_name: &str, cart: &Cartouche, d: &Dims, folio_no: usize) -> String {
-    let mut out = String::new();
-    out.push_str(&frame_typ(d));
-    let (x, y, w, h) = drawing_box(d);
+/// Content of a folio: frame, diagram (SVG fitted above the title block) and
+/// title block.
+fn page_typ(svg_name: &str, cart: &Cartouche, format: PaperFormat, folio_no: usize) -> String {
+    let d = Dims::new(format);
+    let mut out = frame_typ(&d, format);
+    let (x, y, w, h) = drawing_box(&d);
     out.push_str(&format!(
         "#place(top + left, dx: {}, dy: {}, box(width: {}, height: {}, image({}, width: 100%, height: 100%, fit: \"contain\")))\n",
         mm(x),
@@ -363,7 +473,7 @@ pub fn folio_typ(svg_names: &[String], cart: &Cartouche, format: PaperFormat) ->
         if i > 0 {
             out.push_str("#pagebreak()\n\n");
         }
-        out.push_str(&page_typ(svg_name, cart, &d, i + 1));
+        out.push_str(&page_typ(svg_name, cart, format, i + 1));
         out.push('\n');
     }
     out
@@ -395,7 +505,10 @@ pub fn export_folios_pdf(
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| PathBuf::from("."));
     let typ = folio_typ(&names, cart, format);
-    let typ_path = svg_dir.join(format!("{}-folios.typ", cart.doc_id));
+    // Named after the SVGs, which carry the id of the document.
+    let stem = svg_paths[0].file_stem().map(|n| n.to_string_lossy().to_string());
+    let stem = stem.unwrap_or_default();
+    let typ_path = svg_dir.join(format!("{}-folios.typ", stem.trim_end_matches("-F01")));
     std::fs::write(&typ_path, typ)?;
     let out = std::process::Command::new(typst_bin)
         .arg("compile")
@@ -407,7 +520,7 @@ pub fn export_folios_pdf(
     if !out.status.success() || !out_pdf.exists() {
         bail!(
             "Typst compilation impossible (folios `{}`): {}",
-            cart.doc_id,
+            cart.identification,
             String::from_utf8_lossy(&out.stderr)
         );
     }
@@ -421,15 +534,15 @@ mod tests {
 
     fn cart() -> Cartouche {
         Cartouche {
-            org: "ACME AEB Brake Controller".to_string(),
-            doc_id: "SRS".to_string(),
+            legal_owner: "ACME Brakes".to_string(),
+            identification: "ACME-SRS".to_string(),
             title: "Specification".to_string(),
-            subtitle: String::new(),
-            doc_type: "Traceability diagram / Architecture".to_string(),
+            supplementary_title: String::new(),
+            doc_type: "Architecture diagram".to_string(),
             revision: "3".to_string(),
             date: "2026-12-15".to_string(),
-            author: String::new(),
-            checker: String::new(),
+            creator: "Camille Martin".to_string(),
+            approver: String::new(),
             folio_total: 2,
         }
     }
@@ -441,8 +554,8 @@ mod tests {
         let typ = folio_typ(&["SYS\"REQ-F01.svg".to_string()], &long, PaperFormat::A4);
         assert!(typ.contains(r#"image("SYS\"REQ-F01.svg","#), "{typ}");
         assert!(typ.contains('…') && !typ.contains(long.title.trim()));
-        // 180 mm of drawing area, minus the title block and the clearances.
-        assert!(typ.contains("height: 121.00mm, image("), "{typ}");
+        // 190 mm of drawing space, minus the title block and the clearances.
+        assert!(typ.contains("height: 130.00mm, image("), "{typ}");
     }
 
     #[test]
@@ -454,8 +567,6 @@ mod tests {
         assert_eq!(a3.content_y, 10.0);
         assert_eq!(a3.content_w, 390.0);
         assert_eq!(a3.content_h, 277.0);
-        assert_eq!(a3.inner_w(), 380.0);
-        assert_eq!(a3.inner_h(), 267.0);
         let a4 = Dims::new(PaperFormat::A4);
         assert_eq!(a4.content_w, 267.0);
         assert_eq!(a4.content_h, 190.0);
@@ -489,26 +600,21 @@ mod tests {
         }
         // ISO 7200 title block: legends, value, identification, pagination.
         for legend in [
-            "ORGANISATION",
-            "DOCUMENT TITLE",
-            "IDENTIFICATION NO.",
+            "LEGAL OWNER",
+            "IDENTIFICATION NUMBER",
+            "DATE OF ISSUE",
+            "SHEET",
+            "TITLE",
+            "APPROVED BY",
+            "CREATED BY",
             "DOCUMENT TYPE",
-            "REVISION",
-            "ISSUE DATE",
-            "AUTHOR",
-            "CHECKED",
         ] {
-            assert!(typ.contains(legend), "field {legend} missing");
+            assert!(typ.contains(&format!("[{legend}]")), "field {legend} missing");
         }
-        assert!(typ.contains("Folio 1/2"), "pagination missing");
-        assert!(typ.contains("Folio 2/2"), "folio 2 pagination missing");
+        assert!(typ.contains("[1 / 2]"), "sheet number missing");
+        assert!(typ.contains("[2 / 2]"), "sheet number of folio 2 missing");
         assert!(typ.contains("image(\"SRS-F01.svg\""), "SVG not embedded");
-        assert!(typ.contains("ACME AEB Brake Controller"), "organisation missing");
-        // Centring marks: 4 thick ticks (0.7 pt) per folio — plus the
-        // inner frame, also drawn in 0.7 pt (2 per page).
-        assert_eq!(typ.matches("stroke: 0.7pt").count(), 10);
-        // No more raw-text line of references under the SVG.
-        assert!(!typ.contains("No cross-folio references"));
+        assert!(typ.contains("ACME Brakes"), "owner missing");
         assert_eq!(typ.matches("#pagebreak()").count(), 1);
     }
 
@@ -528,10 +634,10 @@ mod tests {
 
     #[test]
     fn a_reference_names_the_printed_cell() {
-        // The box is 372 × 208 mm at (29, 19) on A3, 249 × 121 on A4.
+        // The box is 366 × 217 mm at (32, 22) on A3, 243 × 130 on A4.
         let at = |f, x, y| printed_cell(f, (800.0, 576.0), (x, y));
         assert_eq!(at(PaperFormat::A3, 420.0, 518.0), "E5");
-        assert_eq!(at(PaperFormat::A4, 420.0, 518.0), "D5");
+        assert_eq!(at(PaperFormat::A4, 420.0, 518.0), "C4");
         assert_eq!(at(PaperFormat::A3, 0.0, 0.0), "A2");
         // A flat diagram takes the whole width and stands in the middle.
         assert_eq!(printed_cell(PaperFormat::A3, (800.0, 100.0), (799.0, 50.0)), "C8");
@@ -579,56 +685,107 @@ mod tests {
     }
 
     #[test]
-    fn zonage_etiquettes_centrees_dans_chaque_case() {
-        let typ = folio_typ(
-            &["SRS-F01.svg".to_string(), "SRS-F02.svg".to_string()],
-            &cart(),
-            PaperFormat::A3,
-        );
-        // Digits 1–8: cell = column width (390/8) × 5 mm band,
-        // horizontal and vertical centring (8 cells × 2 bands × 2 folios).
-        assert_eq!(
-            typ.matches("box(width: 48.75mm, height: 5.00mm").count(),
-            32,
-            "column cells mis-sized"
-        );
-        // Letters A–F: cell exactly the band width (5 mm) over
-        // the height of a row (6 letters × 2 edges × 2 folios).
-        assert_eq!(
-            typ.matches("box(width: 5.00mm, height: 46.17mm").count(),
-            24,
-            "row cells mis-sized"
-        );
-        // Every label is centred on both axes.
-        assert_eq!(typ.matches("align(center + horizon,").count(), 56);
-        // The separators stay strictly between outer frame and
-        // inner frame (first column separator: from y=10 to y=15 mm).
-        assert!(typ.contains("dx: 68.75mm, dy: 10.00mm, line(start: (0mm, 0mm), end: (0mm, 5.00mm)"));
+    fn the_grid_starts_from_the_axes_of_the_sheet() {
+        // ISO 5457, table 2: 8 × 6 fields on A3, 6 × 4 on A4.
+        let a3 = Dims::new(PaperFormat::A3);
+        assert_eq!(a3.columns(), [60.0, 110.0, 160.0, 210.0, 260.0, 310.0, 360.0]);
+        assert_eq!(a3.rows(), [48.5, 98.5, 148.5, 198.5, 248.5]);
+        let a4 = Dims::new(PaperFormat::A4);
+        assert_eq!(a4.columns(), [48.5, 98.5, 148.5, 198.5, 248.5]);
+        assert_eq!(a4.rows(), [55.0, 105.0, 155.0]);
     }
 
     #[test]
-    fn cartouche_exactement_sur_les_bords_du_cadre_interieur() {
-        for f in [PaperFormat::A3, PaperFormat::A4] {
-            let d = Dims::new(f);
-            // The inner frame edges land exactly at margin (10 mm)
-            // + band (5 mm) from the page edges.
-            assert!((d.inner_x() + d.inner_w() - (d.page_w - MARGIN_OTHER - BAND)).abs() < 1e-9);
-            assert!((d.inner_y() + d.inner_h() - (d.page_h - MARGIN_OTHER - BAND)).abs() < 1e-9);
-            let typ = folio_typ(&["S.svg".to_string()], &cart(), f);
-            // 180 mm title block anchored at the exact intersection of the
-            // inner edges (dx/dy = −(10 + 5) mm from the page edges).
-            assert!(
-                typ.contains("dx: -15.00mm, dy: -15.00mm"),
-                "title block not aligned on the inner frame"
-            );
-            assert!(typ.contains("box(width: 180mm"));
-            // No overlap: the bottom of the SVG area stays above the
-            // title block (~30 mm tall).
-            let svg_bottom = d.inner_y() + 4.0 + (d.inner_h() - 40.0);
-            assert!(
-                svg_bottom < d.page_h - MARGIN_OTHER - BAND - 30.0,
-                "SVG area too low: {svg_bottom}"
-            );
+    fn the_sheet_has_its_frame_marks_and_size() {
+        let a3 = folio_typ(&["S.svg".to_string()], &cart(), PaperFormat::A3);
+        // The drawing space is 390 × 277 mm inside a line of 0.7 mm.
+        assert!(
+            a3.contains("dx: 19.650mm, dy: 9.650mm, rect(width: 390.70mm, height: 277.70mm, stroke: 0.70mm")
+        );
+        // Centring marks: on the axes, from the band to 10 mm inside the frame.
+        for mark in [
+            "dx: 210.00mm, dy: 5.00mm, line(start: (0mm, 0mm), end: (0.00mm, 15.00mm), stroke: 0.70mm",
+            "dx: 210.00mm, dy: 277.00mm, line(start: (0mm, 0mm), end: (0.00mm, 15.00mm), stroke: 0.70mm",
+            "dx: 15.00mm, dy: 148.50mm, line(start: (0mm, 0mm), end: (15.00mm, 0.00mm), stroke: 0.70mm",
+            "dx: 400.00mm, dy: 148.50mm, line(start: (0mm, 0mm), end: (15.00mm, 0.00mm), stroke: 0.70mm",
+        ] {
+            assert!(a3.contains(mark), "missing: {mark}");
         }
+        // Trimming marks: two rectangles in each corner.
+        assert_eq!(
+            a3.matches("rect(width: 10.00mm, height: 5.00mm, fill: black)")
+                .count(),
+            4
+        );
+        assert_eq!(
+            a3.matches("rect(width: 5.00mm, height: 10.00mm, fill: black)")
+                .count(),
+            4
+        );
+        assert_eq!(a3.matches("[A3]").count(), 1);
+        assert_eq!((a3.matches("[1]").count(), a3.matches("[8]").count()), (2, 1));
+
+        // A4: the grid is at the top and on the right, and the bottom mark does
+        // not enter the title block.
+        let a4 = folio_typ(&["S.svg".to_string()], &cart(), PaperFormat::A4);
+        assert_eq!(a4.matches("[A4]").count(), 1);
+        assert_eq!((a4.matches("[1]").count(), a4.matches("[A]").count()), (1, 1));
+        assert!(a4.contains("dx: 148.50mm, dy: 200.00mm, line(start: (0mm, 0mm), end: (0.00mm, 5.00mm)"));
+    }
+
+    #[test]
+    fn the_diagram_stays_clear_of_the_title_block() {
+        for format in [PaperFormat::A3, PaperFormat::A4] {
+            let d = Dims::new(format);
+            let (_, y, _, h) = drawing_box(&d);
+            let title_block: f64 = TITLE_ROWS.iter().sum();
+            assert_eq!(y + h + CLEARANCE, d.bottom() - title_block);
+            let typ = folio_typ(&["S.svg".to_string()], &cart(), format);
+            assert!(typ.contains("#place(bottom + right, dx: -10.00mm, dy: -10.00mm, box(width: 180.00mm"));
+        }
+    }
+
+    #[test]
+    fn the_title_block_reads_the_attributes_of_the_document() {
+        let root = std::env::temp_dir().join(format!("tessagraph-cartouche-{}", std::process::id()));
+        std::fs::create_dir_all(root.join(".tessagraph/docs")).unwrap();
+        std::fs::create_dir_all(root.join("items")).unwrap();
+        std::fs::write(
+            root.join(".tessagraph/config.yaml"),
+            "project: Brakes\nkey: BRK\ndocuments:\n- id: SAD\n  title: Architecture\n",
+        )
+        .unwrap();
+        let file = root.join(".tessagraph/docs/SAD.yaml");
+        std::fs::write(&file, "id: SAD\ntitle: Architecture\n").unwrap();
+        let project = Project::load(&root).unwrap();
+        let plain = Cartouche::for_document(&project, "SAD", "Architecture", 4, 1);
+        assert_eq!(
+            (plain.legal_owner.as_str(), plain.identification.as_str()),
+            ("Brakes", "BRK-SAD")
+        );
+        assert_eq!(plain.missing(), ["creator", "approver"]);
+
+        std::fs::write(
+            &file,
+            "id: SAD\ntitle: Architecture\nrevision: 4\nattrs:\n  legal_owner: ACME\n  doc_code: ACME-SAD-001\n  creator: Camille\n  approver: Dominique\nrelease:\n  revision: 4\n  baseline: v1\n  date: 2026-11-30\n",
+        )
+        .unwrap();
+        let full = Cartouche::for_document(&project, "SAD", "Architecture", 4, 1);
+        assert_eq!(
+            (full.legal_owner.as_str(), full.identification.as_str()),
+            ("ACME", "ACME-SAD-001")
+        );
+        assert_eq!(
+            (full.creator.as_str(), full.approver.as_str()),
+            ("Camille", "Dominique")
+        );
+        assert_eq!(full.date, "2026-11-30");
+        assert!(full.missing().is_empty());
+        // Changed since its release: this is another issue.
+        assert_ne!(
+            Cartouche::for_document(&project, "SAD", "Architecture", 5, 1).date,
+            "2026-11-30"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

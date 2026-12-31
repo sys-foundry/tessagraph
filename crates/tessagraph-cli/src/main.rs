@@ -960,22 +960,20 @@ fn run(cli: Cli) -> Result<()> {
                 refs.push(tessagraph_layout::render_svg(laid, folio, &path)?);
                 svgs.push(path);
             }
-            // Title block contents: the branding fields are Typst template
-            // snippets (placeholders {key}/{doc}), not usable as-is — we use
-            // the project name.
-            let org = project.config.project.clone();
-            let cartouche = tessagraph_typst::folio::Cartouche {
-                org,
-                doc_id: doc.clone(),
-                title: graph.title.clone(),
-                subtitle: String::new(),
-                doc_type: "Traceability diagram / Architecture".to_string(),
-                revision: graph.revision.to_string(),
-                date: ac::baseline::today_iso(),
-                author: String::new(),
-                checker: String::new(),
-                folio_total: folios.len(),
-            };
+            let cartouche = tessagraph_typst::folio::Cartouche::for_document(
+                &project,
+                &doc,
+                &graph.title,
+                graph.revision,
+                folios.len(),
+            );
+            let missing = cartouche.missing();
+            if !missing.is_empty() {
+                eprintln!(
+                    "warning: title block of {doc}: {} missing, see `attrs` in the file of the document",
+                    missing.join(", ")
+                );
+            }
             let path = tessagraph_typst::folio::export_folios_pdf(
                 &out_pdf,
                 &svgs,

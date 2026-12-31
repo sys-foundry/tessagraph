@@ -3856,21 +3856,8 @@ fn diagram_pdf_bytes(app: &App, doc: &str, format: tessagraph_typst::folio::Pape
         tessagraph_layout::render_svg(laid, folio, &path)?;
         svg_paths.push(path);
     }
-    // Cartouche layout: the branding fields are Typst template
-    // extracts ({key}/{doc} placeholders), not usable raw —
-    // we use the project name (same choice as the CLI).
-    let cartouche = tessagraph_typst::folio::Cartouche {
-        org: project.config.project.clone(),
-        doc_id: doc.to_string(),
-        title: g.title.clone(),
-        subtitle: String::new(),
-        doc_type: "Traceability / Architecture diagram".to_string(),
-        revision: g.revision.to_string(),
-        date: tessagraph_core::baseline::today_iso(),
-        author: String::new(),
-        checker: String::new(),
-        folio_total: folios.len(),
-    };
+    let cartouche =
+        tessagraph_typst::folio::Cartouche::for_document(&project, doc, &g.title, g.revision, folios.len());
     let out = dir.0.join("diagram.pdf");
     let pdf = tessagraph_typst::folio::export_folios_pdf(
         &out,
