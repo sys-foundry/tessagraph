@@ -70,6 +70,19 @@ pub struct NewItem {
     pub attrs: Vec<(String, String)>,
 }
 
+/// The right to create items, until it is dropped.
+#[derive(Debug)]
+pub struct Lock {
+    _file: fs::File,
+    /// One more at each holder: who finds the turn that follows its own knows
+    /// that nobody created an item in between.
+    pub turn: u64,
+}
+
+fn lock_path(root: &Path) -> PathBuf {
+    config_dir(root).join("build").join("new-item.lock")
+}
+
 /// A project after some of its files moved, and the items that differ.
 #[derive(Debug)]
 pub struct Step {
@@ -401,13 +414,15 @@ impl Project {
 
     /// Hold this while an identifier is chosen and its item written: two
     /// processes that read the same tree would choose the same one. The lock
-    /// ends with the returned file.
-    pub fn lock(root: &Path) -> Result<fs::File> {
-        let dir = config_dir(root).join("build");
-        fs::create_dir_all(&dir)?;
-        let path = dir.join("new-item.lock");
+    /// ends with the returned value.
+    pub fn lock(root: &Path) -> Result<Lock> {
+        use std::io::{Seek, Write};
+        let path = lock_path(root);
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
         // Never emptied: the file may be open in the process that holds it.
-        let file = fs::OpenOptions::new()
+        let mut file = fs::OpenOptions::new()
             .create(true)
             .write(true)
             .truncate(false)
@@ -417,10 +432,20 @@ impl Project {
             // Some network file systems have no locks. `save_new` still never
             // replaces an item, and `check` reports a `pid` given twice.
             Err(e) if e.kind() != std::io::ErrorKind::Unsupported => {
-                Err(e).with_context(|| format!("cannot lock {}", path.display()))
+                return Err(e).with_context(|| format!("cannot lock {}", path.display()));
             }
-            _ => Ok(file),
+            _ => {}
         }
+        let turn = Self::lock_turn(root) + 1;
+        file.rewind()?;
+        write!(file, "{turn:020}").with_context(|| format!("cannot write {}", path.display()))?;
+        Ok(Lock { _file: file, turn })
+    }
+
+    /// Turn of the last holder of `lock`, 0 before the first one.
+    pub fn lock_turn(root: &Path) -> u64 {
+        let text = fs::read_to_string(lock_path(root)).unwrap_or_default();
+        text.trim().parse().unwrap_or_default()
     }
 
     /// Next project-global identifier: `PR-0001`, widening past the declared

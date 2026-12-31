@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use tantivy::collector::TopDocs;
 use tantivy::query::QueryParser;
 use tantivy::schema::*;
-use tantivy::{IndexReader, IndexWriter, ReloadPolicy, TantivyDocument, Term};
+use tantivy::{IndexReader, IndexWriter, ReloadPolicy, Searcher, TantivyDocument, Term};
 use tessagraph_core::model::WorkItem;
 use tessagraph_core::store::Project;
 use tessagraph_dto::{SearchHitDto, SearchResultsDto};
@@ -90,7 +90,14 @@ impl SearchState {
         self.write(changed.iter().copied(), &gone)
     }
 
-    fn query(&self, project: &Project, q: &str) -> Result<SearchResultsDto> {
+    /// The last committed version of the index.
+    pub fn searcher(&self) -> Searcher {
+        self.reader.searcher()
+    }
+
+    /// The titles and the texts of a version of the project are those that its
+    /// `searcher` found.
+    fn query(&self, project: &Project, searcher: &Searcher, q: &str) -> Result<SearchResultsDto> {
         let parser = QueryParser::for_index(
             &self.idx,
             vec![self.f_id, self.f_title, self.f_body, self.f_attrs],
@@ -99,7 +106,6 @@ impl SearchState {
             Ok(qq) => qq,
             Err(_) => bail!("invalid search query"),
         };
-        let searcher = self.reader.searcher();
         let hits = searcher.search(&query, &TopDocs::with_limit(50).order_by_score())?;
         let mut rows = Vec::new();
         for (score, addr) in hits {
@@ -138,9 +144,10 @@ pub fn search_all(app: &App, raw_query: &str) -> Result<String> {
     if q.trim().is_empty() {
         return Ok(serde_json::to_string(&SearchResultsDto { rows: vec![] })?);
     }
-    let project = crate::cached_project(app)?;
+    let view = crate::state::current(app)?;
     let state = app.search.read().unwrap_or_else(|e| e.into_inner()).clone();
-    Ok(serde_json::to_string(&state.query(&project, &q)?)?)
+    let found = state.query(&view.project, &view.searcher, &q)?;
+    Ok(serde_json::to_string(&found)?)
 }
 
 /// Number of items proposed while a link target is typed.
@@ -155,23 +162,33 @@ pub fn suggest(app: &App, raw_query: &str) -> Result<String> {
         .to_string();
     let mut rows: Vec<SearchHitDto> = Vec::new();
     if !typed.is_empty() {
-        let project = crate::cached_project(app)?;
-        let head = typed.to_ascii_uppercase();
-        let named = project.items.range(head.clone()..);
-        rows.extend(
-            named
-                .take_while(|(id, _)| id.starts_with(&head))
-                .take(SUGGESTIONS)
-                .map(|(id, item)| SearchHitDto {
-                    id: id.clone(),
-                    title: item.title.clone(),
-                    snippet: String::new(),
-                    score: 0.0,
-                }),
-        );
+        let view = crate::state::current(app)?;
+        // An identifier is written in capitals, unless the project chose its
+        // prefixes otherwise.
+        let mut heads = vec![
+            typed.to_ascii_uppercase(),
+            typed.clone(),
+            typed.to_ascii_lowercase(),
+        ];
+        heads.sort_unstable();
+        heads.dedup();
+        for head in heads {
+            let named = view.project.items.range(head.clone()..);
+            rows.extend(
+                named
+                    .take_while(|(id, _)| id.starts_with(&head))
+                    .take(SUGGESTIONS - rows.len())
+                    .map(|(id, item)| SearchHitDto {
+                        id: id.clone(),
+                        title: item.title.clone(),
+                        snippet: String::new(),
+                        score: 0.0,
+                    }),
+            );
+        }
         let state = app.search.read().unwrap_or_else(|e| e.into_inner()).clone();
         // What is typed may not be a complete question yet.
-        if let Ok(found) = state.query(&project, &typed) {
+        if let Ok(found) = state.query(&view.project, &view.searcher, &typed) {
             for hit in found.rows {
                 if rows.len() < SUGGESTIONS && !rows.iter().any(|row| row.id == hit.id) {
                     rows.push(hit);

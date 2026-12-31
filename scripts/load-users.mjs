@@ -12,6 +12,9 @@ const [port, objects, people = 100, seconds = 60, think = 5, edits = 0.05] = pro
 if (!port || !objects) throw new Error("usage: load-users.mjs PORT OBJECTS [people] [seconds] [think] [edits]");
 
 const PER_DOC = 200;
+if (objects % PER_DOC) throw new Error(`OBJECTS must be a multiple of ${PER_DOC}`);
+/** After this time without an answer, a request has failed. */
+const PATIENCE = 60_000;
 const KINDS = ["REQ", "ARC", "TC", "RSK"];
 const agent = new http.Agent({ keepAlive: true, maxSockets: Infinity });
 const times = new Map();
@@ -47,6 +50,7 @@ function call(action, method, path, body) {
       response.on("end", () => end(response.statusCode, Buffer.concat(parts).toString()));
     });
     request.on("error", (error) => end(0, String(error)));
+    request.setTimeout(PATIENCE, () => request.destroy(new Error("no answer")));
     request.end(text);
   });
 }
@@ -97,7 +101,11 @@ function report() {
 }
 
 for (let n = 0; n < people; n++) {
-  http.get({ port, host: "127.0.0.1", path: `/api/events?actor=person-${n}`, agent: false }, (r) => r.resume()).on("error", () => undefined);
+  const lost = (why) => errors.push(`live events: ${why}`);
+  http.get({ port, host: "127.0.0.1", path: `/api/events?actor=person-${n}`, agent: false }, (r) => {
+    if (r.statusCode !== 200) lost(r.statusCode);
+    r.on("error", () => undefined).on("close", () => lost("closed")).resume();
+  }).on("error", (error) => lost(error));
 }
 const end = Date.now() + seconds * 1000;
 setTimeout(report, (seconds + 20) * 1000);

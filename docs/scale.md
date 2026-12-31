@@ -49,7 +49,10 @@ The server keeps the project in memory, so that nobody waits for the files:
   are found by looking at the dates of the files. The server does it each second
   on a small project. On a large one it does it in the background, less often:
   within about a minute at a million objects. An object that is asked for by its
-  identifier, and that the server does not know, is looked for at once.
+  identifier, and that the server does not know, is looked for at once. A save
+  follows the configuration of the moment, a new object takes no identifier that
+  the command line has just given, and a baseline waits until every file was
+  looked at.
 - **The browser loads what is on screen**: the open documents, and the grid of
   all objects by pages of 2,000. Sorting that grid sorts the rows that are
   loaded; its filters apply to the whole project.

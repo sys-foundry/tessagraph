@@ -52,7 +52,7 @@ mod origin;
 mod state;
 pub use origin::public_origin;
 pub use state::{cached_project, invalidate_project, App};
-use state::{current, project_to_write, refresh_app_states, settle, Files};
+use state::{current, project_to_extend, project_to_write, refresh_app_states, settle, Files};
 
 // SPIKE-49: Tantivy full-text search (Lucene-like syntax).
 pub mod search;
@@ -276,7 +276,7 @@ const ACTOR_DEFAULT: &str = "you";
 pub fn load_app(root: PathBuf) -> Result<Arc<App>> {
     // The project names its files from its canonical root.
     let root = root.canonicalize().unwrap_or(root);
-    let files = Files::of(&root);
+    let files = Files::of(&root)?;
     let project = Project::load(&root)?;
     let index_path = root.join(Index::DEFAULT_PATH);
     let mut index = Index::open(&index_path, &root)?;
@@ -999,6 +999,12 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
     } else {
         Vec::new()
     };
+    if method == Method::Post && path == "/api/baselines" {
+        // A baseline holds what the files hold now. On a large project this look
+        // takes seconds, so it is done while the others still write. If it
+        // fails, the baseline is refused below.
+        drop(refresh_app_states(app));
+    }
     let writing = writes.then(|| app.write_lock.lock().unwrap_or_else(|e| e.into_inner()));
 
     // SPIKE-20: nomenclature — the UID (type-context-number display template,
@@ -2336,6 +2342,13 @@ fn patch_item(app: &App, id: &str, patch: &Value) -> Result<String> {
     Ok(serde_json::to_string(&outcome)?)
 }
 
+/// Whether a file could not be created because its name is taken.
+fn is_taken(e: &anyhow::Error) -> bool {
+    e.chain()
+        .filter_map(|cause| cause.downcast_ref::<std::io::Error>())
+        .any(|e| e.kind() == std::io::ErrorKind::AlreadyExists)
+}
+
 /// SPIKE-35: item creation from the UI, by the function of the `new`
 /// subcommand. Every shared state sees the item before the answer leaves.
 fn item_create(app: &App, payload: &str) -> Result<String> {
@@ -2373,8 +2386,8 @@ fn item_create(app: &App, payload: &str) -> Result<String> {
         .collect();
     let kind: Kind = kind.parse()?;
     // The command line may create items at the same time.
-    let _lock = Project::lock(&app.root)?;
-    let mut project = project_to_write(app)?;
+    let lock = Project::lock(&app.root)?;
+    let mut project = project_to_extend(app, &lock)?;
     let new = || tessagraph_core::store::NewItem {
         title: title.clone(),
         doc: doc.clone(),
@@ -2384,11 +2397,13 @@ fn item_create(app: &App, payload: &str) -> Result<String> {
     let item = match project.create(kind, new()) {
         Ok(item) => item,
         // Its place is taken by a file that this state does not know yet.
-        Err(_) => {
+        Err(e) if is_taken(&e) => {
             refresh_app_states(app)?;
             project = cached_project(app)?;
             project.create(kind, new())?
         }
+        // The item may be written: a second try would create another one.
+        Err(e) => return Err(e),
     };
     if let Err(e) = settle(app, &[project.item_path(&item.id)]) {
         // The item is written: a failure here is not one of the creation.

@@ -168,6 +168,12 @@ function cmpFor(id: string): CmpInfo | undefined {
   if (addedSet.value.has(id)) return { state: "added" };
   return undefined;
 }
+
+/** Text of a card that is not built yet: the one that the card would show. */
+function farText(item: CardItem): string {
+  const segments = cmpFor(item.id)?.segments;
+  return segments?.length ? segments.map((s) => s.text).join("") : (item.body_md ?? "");
+}
 </script>
 
 <template>
@@ -224,7 +230,7 @@ function cmpFor(id: string): CmpInfo | undefined {
             <ItemCard v-if="near.has(it.id) || !observing" :data-item="it.id" :item="it" :side="props.side" :cmp="cmpFor(it.id)" :locked="locked" />
             <div v-else v-far :data-item="it.id" class="farcard my-4 py-2 pb-20 pl-3 pr-1">
               <p class="font-semibold">{{ uidOf(it.id) }} {{ it.title }}</p>
-              <p class="whitespace-pre-line text-sm">{{ it.body_md }}</p>
+              <p class="whitespace-pre-line text-sm">{{ farText(it) }}</p>
             </div>
           </template>
         </template>

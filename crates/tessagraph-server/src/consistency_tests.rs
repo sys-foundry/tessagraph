@@ -365,7 +365,7 @@ fn a_change_behind_a_linked_file_or_during_the_start_is_seen() {
     assert_eq!(item(&app, "REQ-0002")["title"], "Linked and changed");
 
     // The stamps of a start are those of the files before they were read.
-    let before = crate::state::Files::of(&app.root);
+    let before = crate::state::Files::of(&app.root).unwrap();
     let project = Project::load(&app.root).unwrap();
     let started = App::new(Index::open_memory(&app.root).unwrap(), project, before).unwrap();
     write_item(&app.root, "REQ-0001", "Changed meanwhile", "");
@@ -484,10 +484,8 @@ fn following_each_change_gives_the_state_of_a_new_start() {
 fn a_large_project_is_looked_at_in_the_background() {
     let app = std::sync::Arc::new(app());
     app.watch();
-    app.pretend_large();
+    app.pretend_large(true);
     write_item(&app.root, "REQ-0002", "Lamp", "");
-    // The reader is served at once, from the state that it finds.
-    assert_eq!(cached_project(&app).unwrap().items.len(), 1);
     let started = std::time::Instant::now();
     while cached_project(&app).unwrap().items.len() == 1 {
         assert!(started.elapsed().as_secs() < 20, "never followed");
@@ -495,12 +493,105 @@ fn a_large_project_is_looked_at_in_the_background() {
     }
     // Its own writes do not wait for a look, and an item created outside is
     // found by its identifier.
-    app.pretend_large();
+    app.pretend_large(true);
     crate::patch_item(&app, "REQ-0001", &json!({"title": "Horn"})).unwrap();
     assert_eq!(item(&app, "REQ-0001")["title"], "Horn");
     write_item(&app.root, "REQ-0003", "Row", "");
     send(&app, Method::Get, "/api/item/REQ-0003", &json!({}));
     assert_eq!(item(&app, "REQ-0003")["title"], "Row");
+    std::fs::remove_dir_all(&app.root).unwrap();
+}
+
+#[test]
+fn a_large_project_writes_from_what_the_files_hold() {
+    let app = std::sync::Arc::new(app());
+    app.watch();
+    // Neither item file is looked at when these requests come.
+    let large = || app.pretend_large(false);
+    // Created by a command: its two identifiers are taken.
+    large();
+    {
+        let _lock = Project::lock(&app.root).unwrap();
+        write_item(&app.root, "TC-0001", "Lamp", "pid: TST-0041\n");
+    }
+    let new = r#"{"kind":"requirement","title":"Horn","doc":"SRS"}"#;
+    let id: Value = serde_json::from_str(&crate::item_create(&app, new).unwrap()).unwrap();
+    let project = cached_project(&app).unwrap();
+    let pid = project.items[id["id"].as_str().unwrap()].pid.clone();
+    assert!(pid.ends_with("-0042"), "{pid}");
+    // Its own creations follow each other without a look.
+    large();
+    write_item(&app.root, "REQ-0100", "Row", "");
+    crate::item_create(&app, new).unwrap();
+    assert!(!cached_project(&app).unwrap().items.contains_key("REQ-0100"));
+
+    // A baseline freezes the files of now.
+    send(&app, Method::Post, "/api/baselines", &json!({"name": "BL-1"}));
+    let baselines = std::fs::read_dir(app.root.join(".tessagraph/baselines")).unwrap();
+    let text: String = baselines
+        .map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap())
+        .collect();
+    assert!(text.contains("REQ-0100"), "{text}");
+
+    // The rules are those of the configuration of now.
+    large();
+    let config = Project::config_path(&app.root);
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, text.replace("id: SRS", "id: SRS2")).unwrap();
+    crate::patch_item(&app, "REQ-0001", &json!({"title": "Horn"})).unwrap();
+    assert!(cached_project(&app).unwrap().config.doc("SRS2").is_some());
+    std::fs::remove_dir_all(&app.root).unwrap();
+}
+
+#[test]
+fn only_a_taken_name_makes_a_creation_start_again() {
+    use anyhow::Context;
+    let failed = |kind: std::io::ErrorKind| {
+        let failure: std::io::Result<()> = Err(kind.into());
+        failure.context("cannot create item REQ-0001").unwrap_err()
+    };
+    assert!(crate::is_taken(&failed(std::io::ErrorKind::AlreadyExists)));
+    assert!(!crate::is_taken(&failed(std::io::ErrorKind::PermissionDenied)));
+}
+
+#[cfg(unix)]
+#[test]
+fn files_that_cannot_be_reached_are_not_gone() {
+    use std::os::unix::fs::PermissionsExt;
+    let app = app();
+    // A link that leads to itself is no item, as at a start.
+    std::os::unix::fs::symlink("REQ-0009.md", app.root.join("items/REQ-0009.md")).unwrap();
+    crate::refresh_app_states(&app).unwrap();
+    // No file can have this name: an error, not an absence.
+    let long = app.root.join("items").join("x".repeat(400));
+    assert!(crate::state::settle(&app, &[long]).is_err());
+
+    let items = app.root.join("items");
+    std::fs::set_permissions(&items, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // Nothing is closed to the administrator.
+    if std::fs::read_dir(&items).is_err() {
+        assert!(crate::refresh_app_states(&app).is_err());
+        assert!(crate::patch_item(&app, "REQ-0001", &json!({"title": "Horn"})).is_err());
+    }
+    assert_eq!(cached_project(&app).unwrap().items.len(), 1);
+    std::fs::set_permissions(&items, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::patch_item(&app, "REQ-0001", &json!({"title": "Horn"})).unwrap();
+    std::fs::remove_dir_all(&app.root).unwrap();
+}
+
+#[test]
+fn a_table_and_a_search_show_one_version() {
+    let app = app();
+    let held = crate::state::current(&app).unwrap();
+    crate::item_create(&app, r#"{"kind":"requirement","title":"Horn","doc":"SRS"}"#).unwrap();
+    let now = crate::state::current(&app).unwrap();
+    assert_eq!((held.searcher.num_docs(), now.searcher.num_docs()), (1, 2));
+    // The graph is ahead of the project for the time of an update.
+    app.trace.write().unwrap().remove_item("REQ-0001");
+    let table = crate::trace::linked(&app, "kind=requirement").unwrap();
+    let table: Value = serde_json::from_str(&table).unwrap();
+    assert_eq!(table["total"], 1);
+    assert_eq!(table["items"].as_array().unwrap().len(), 1);
     std::fs::remove_dir_all(&app.root).unwrap();
 }
 
@@ -531,6 +622,10 @@ fn a_link_target_is_proposed_by_its_identifier_or_its_words() {
     };
     assert_eq!(ids("req-014")[..2], ["REQ-0140", "REQ-0141"]);
     assert_eq!(ids("req-").len(), 20);
+    write_item(&app.root, "sw-0001", "Row", "");
+    crate::refresh_app_states(&app).unwrap();
+    assert_eq!(ids("sw-0"), ["sw-0001"]);
+    assert_eq!(ids("SW-0"), ["sw-0001"]);
     let mut found = ids("braking");
     found.sort();
     assert_eq!(found, ["REQ-0001", "TC-0001"]);
