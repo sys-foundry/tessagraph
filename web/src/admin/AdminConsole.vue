@@ -40,6 +40,8 @@ const page = computed(() => PAGES.find((p) => p.id === current.value) ?? PAGES[0
 
 onMounted(() => {
   admin.applied = false;
+  // Nothing to type in before the settings are read: they would replace it.
+  admin.draft = admin.former = null;
   void loadSettings();
 });
 watch(() => store.projectId, () => void loadSettings());

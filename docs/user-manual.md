@@ -120,31 +120,77 @@ The built-in kinds are `requirement`, `arch`, `testcase`, `risk`, `defect`,
 
 ![Split view: a specification on the left, a grid on the right](images/split-view.png)
 
-The interface has three views of the same objects:
+The menu on the left leads to four places:
 
-- **Document**: read and edit the specification section by section.
-- **Grid**: one row per object, with editable cells and filters.
-- **Diagrams**: the links, drawn on A3 or A4 sheets. A bar changes sheet and zoom.
+- **Home**: the last document you opened, the items still in draft or waiting for
+  a review, and the items by type.
+- **Documents**: the text of a document. Its outline, in the menu, goes straight
+  to a section or an item.
+- **All items**: every item of the project in one table, with filters by status
+  and type.
+- **Traceability**: what each item is linked to, and what has no link yet.
+
+A document can be shown in three ways, with the buttons above it:
+
+- **Text**: read and edit the specification section by section.
+- **Table**: one row per item, with editable cells.
+- **Diagram**: the links, drawn on A3 or A4 sheets. A bar changes sheet and zoom.
+
+![Traceability: what each requirement is linked to](images/traceability-view.png)
+
+**Search.** One search covers the titles and texts of the whole project, the
+documents and the main places. Open it from the top bar or with `Ctrl+K`.
 
 | Shortcut | Action |
 |---|---|
+| `Ctrl+K` | Search, or go to a document |
 | `Ctrl+S` | Save all pending changes |
-| `Ctrl+K` | Open the command and search palette |
-| `Alt+S` | Open or close the split view |
+| `Alt+S` | Show two documents side by side |
+| `Esc` | Close what is open |
 
-**Saving.** Changes wait in one queue; the `Save` button shows how many there
-are. Saving sends one update per object. If somebody changed the same field in
-the meantime, the server refuses and nothing is overwritten:
+**Saving.** Changes wait in one queue; the top bar shows how many there are, and
+`Discard` drops them. Saving sends one update per item. If somebody changed the
+same field in the meantime, the server refuses and nothing is overwritten:
 [Editing](editing.md) explains how.
 
-**Side panel.** Properties and links of the selected object, its comments and
+**Side panel.** Properties and links of the selected item, its comments and
 approvals, and its history.
 
-**Data menu.** PDF of the document, of the diagrams and of a redline; Excel
-export and import.
+**Export or import.** PDF of the document, of the diagram and of the changes
+between two versions; Excel export and import.
 
 Objects that come from a [table](configuration.md#tables) are read-only in the
 interface: edit the CSV or TOML file.
+
+### Administration
+
+![Administration: the life cycle of an item](images/administration.png)
+
+**Administration**, at the bottom of the menu, changes the settings of the open
+project without editing its files:
+
+| Page | What it changes |
+|---|---|
+| General | Name and main colour of the project |
+| Item types | Names of the types, their fields and which are required; new types |
+| Life cycle | Statuses that may follow each other, for all types or for one |
+| Links | Words shown for each relation; new relations |
+| Documents and PDF | Template of each document, header, footer, paper and draft banner |
+| Projects | New project, deletion. Only with `--projects-dir` |
+| Server | Version, and what to back up |
+
+The changes are listed in words at the bottom of the page. Nothing is written
+before `Apply`. If somebody else changed the settings since you opened them, they
+are not overwritten: `Cancel` shows theirs.
+
+The settings are written in `.tessagraph/config.yaml`, `schema.yaml` and `docs/`,
+and your comments in `config.yaml` stay. Commit these files with git, like any
+other change. Removing a type or a relation is done
+[in the files](configuration.md).
+
+> [!NOTE]
+> Without authentication, whoever can reach the server can change these settings:
+> see [Exposing the server](#exposing-the-server).
 
 ## Serving projects
 
@@ -154,7 +200,9 @@ tessagraph serve --projects-dir ./projects          # several projects
 ```
 
 With `--projects-dir`, each subfolder that holds a valid project becomes
-available in the project selector. Its API is under `/api/p/<id>/`.
+available in the project selector. Its API is under `/api/p/<id>/`. The name of the
+subfolder is this `<id>`: use only `a-z`, `0-9` and `-`. Other folders are ignored,
+with a warning.
 
 ### Exposing the server
 

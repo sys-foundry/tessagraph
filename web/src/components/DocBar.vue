@@ -153,7 +153,7 @@ function openImport(): void {
         <button class="menulink border-t border-line" @click="openImport">Import an Excel workbook…</button>
       </div>
     </div>
-    <button class="splittoggle btn px-2" title="Split View (Alt+S)" aria-label="Two documents side by side" :aria-pressed="store.split.open" @click="toggleSplit()"><Icon name="split" /></button>
+    <button class="splittoggle btn px-2 max-md:hidden" title="Split View (Alt+S)" aria-label="Two documents side by side" :aria-pressed="store.split.open" @click="toggleSplit()"><Icon name="split" /></button>
     <button v-if="!store.split.open" class="righttoggle btn px-2" title="Details of the item" aria-label="Details of the item" :aria-pressed="store.rightOpen" @click="store.rightOpen = !store.rightOpen"><Icon name="panel" /></button>
   </div>
 </template>

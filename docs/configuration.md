@@ -26,11 +26,14 @@ it.
 
 ## Workflow and rules: `config.yaml`
 
-`tessagraph init` writes a complete file. Its main sections are:
+`tessagraph init` writes a complete file. The
+[administration](user-manual.md#administration) of the web interface changes most of
+it for you. Its main sections are:
 
 ```yaml
 project: My project
 key: DEMO
+accent: blue              # optional: blue, green, plum or slate
 layout: flat              # flat, or shard for large projects
 
 prefixes:                 # start of the identifier, for each kind

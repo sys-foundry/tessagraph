@@ -119,8 +119,8 @@ The redline shows the old and the new text in one PDF.
 tessagraph serve
 ```
 
-Go to <http://localhost:7801>. You see the same objects, as a document, a grid
-or a diagram. Press `Ctrl+S` to write your changes to the files, then look at
+Go to <http://localhost:7801>. You see the same objects, as a text, a table or a
+diagram. Press `Ctrl+S` to write your changes to the files, then look at
 `git diff`.
 
 ## Next

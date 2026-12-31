@@ -323,6 +323,23 @@ pub fn valid_slug(id: &str) -> bool {
     }
 }
 
+/// Identifier of the only project of a server, from the name of its folder,
+/// which may hold capitals, spaces or signs that an address does not accept.
+fn single_project_id(root: &Path) -> String {
+    let folder = root.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let mut id = String::new();
+    for c in folder.chars() {
+        if c.is_ascii_alphanumeric() {
+            id.push(c.to_ascii_lowercase());
+        } else if !id.is_empty() && !id.ends_with('-') {
+            id.push('-');
+        }
+    }
+    id.truncate(64);
+    let id = id.trim_end_matches('-');
+    if id.is_empty() { "default" } else { id }.to_string()
+}
+
 /// A directory is a valid project if it carries a canonical config.
 fn project_dir_valid(dir: &Path) -> bool {
     dir.join(".tessagraph/config.yaml").is_file() || dir.join(".almcraft/config.yaml").is_file()
@@ -366,7 +383,11 @@ fn scan_projects_dir(dir: &Path) -> Vec<(String, String)> {
             let Some(id) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            if !valid_slug(id) || !project_dir_valid(&path) {
+            if !project_dir_valid(&path) {
+                continue;
+            }
+            if !valid_slug(id) {
+                eprintln!("warning: project folder {id:?} ignored — rename it with a-z, 0-9 and - only");
                 continue;
             }
             out.push((id.to_string(), project_display_name(&path)));
@@ -904,11 +925,7 @@ fn listen_addr(listen: &Listen) -> std::net::SocketAddr {
 
 /// Single-project mode (backward-compatible `--root`): one default project.
 pub fn serve(root: PathBuf, listen: Listen) -> Result<()> {
-    let id = root
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("default")
-        .to_string();
+    let id = single_project_id(&root);
     let app = load_app(root.clone())?;
     let name = project_display_name(&app.root);
     let mut map = std::collections::HashMap::new();

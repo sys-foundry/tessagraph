@@ -164,6 +164,25 @@ fn app_for_tables(tag: &str) -> App {
     App::new(index, project, 0).expect("app state")
 }
 
+/// A project opens in the browser whatever its folder is called.
+#[test]
+fn any_folder_name_gives_a_valid_project_id() {
+    let long = "é".repeat(3) + &"a".repeat(80);
+    for (folder, id) in [
+        ("/srv/acme-aeb", "acme-aeb"),
+        ("/srv/My Project", "my-project"),
+        ("/srv/Brake_Controller (v2)", "brake-controller-v2"),
+        ("/srv/名字", "default"),
+        ("/", "default"),
+        (".", "default"),
+        (long.as_str(), &long[6..70]),
+    ] {
+        let found = crate::single_project_id(std::path::Path::new(folder));
+        assert_eq!(found, id, "{folder}");
+        assert!(crate::valid_slug(&found), "{found}");
+    }
+}
+
 #[test]
 fn valid_slug_table_de_cas() {
     // Valid: [a-z0-9][a-z0-9-]{0,63}.
