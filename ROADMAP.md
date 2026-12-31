@@ -73,9 +73,9 @@ field for the person who approves.
 - **Diagrams generated from the data.** A diagram is a view of the objects of the
   project, placed automatically, not a drawing kept beside them. Today it can only
   show the objects of one document. What is missing:
-  - blocks of any object type, such as a system or an equipment, so that the same
-    project has a functional view and an equipment view, with the function (`=`),
-    product (`-`) and location (`+`) aspects of IEC 81346;
+  - objects taken from several documents, so that the same project has a functional
+    view of its systems and a view of its equipment, with the function (`=`), product
+    (`-`) and location (`+`) aspects of IEC 81346;
   - a palette with a search: drag an object onto the sheet and it takes its place
     with the links it already has, or create it if it does not exist;
   - links made on the diagram, with the same rules as everywhere else;

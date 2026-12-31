@@ -245,7 +245,8 @@ Diagrams are meant to show the architecture of a system over several sheets, as 
 a set of engineering drawings: an A3 or A4 frame, an ISO 7200 title block, and
 references from one sheet to another.
 
-Each block is an object of type `arch`, and each arrow is a link. Declare a
+Each block is an object of type `arch`, and each arrow is a link between two objects
+of the document. A link to an object outside the document is not drawn. Declare a
 relation between blocks, and a document to hold them, in
 `.tessagraph/config.yaml`. Add these entries to the lists that are already there:
 
@@ -270,14 +271,20 @@ tessagraph doc import SAD
 tessagraph render-diagram SAD -o out/SAD-diagram.pdf --format a3
 ```
 
+In `link`, use the identifiers that the two `new` commands printed. Run `doc import`
+once only, to create the structure of the document: run again, it rebuilds that
+structure, and its revision and release are lost.
+
 ![First sheet of a system architecture](images/architecture-pdf.png)
 
 `→ F2 / B1` means that the arrow continues on sheet 2, in cell B1 of the frame.
 
 > [!NOTE]
-> The layout is automatic: blocks are sorted by section, then by number, and a new
-> sheet starts when one is full. You cannot place a block by hand, put a block
-> inside another, or name what travels on an arrow.
+> The layout is automatic. Blocks are sorted by section, then by identifier, in
+> alphabetical order: `10 Radar` comes before `2 Camera`. A sheet holds eight blocks
+> with `render-diagram`, but six in the web interface and in the PDF that it exports,
+> so sheet numbers can differ. You cannot place a block by hand, put a block inside
+> another, or name what travels on an arrow.
 > The [roadmap](../ROADMAP.md) plans richer diagrams for 0.4.0. In a document that holds
 > requirements, the same view draws the links between them.
 
