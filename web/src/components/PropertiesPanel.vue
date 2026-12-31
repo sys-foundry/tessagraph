@@ -2,7 +2,7 @@
 import { watch, reactive, computed, ref, type Ref } from "vue";
 import { humanise, relLabel, kindLabel } from "../labels";
 import { goToItem, store, uidOf, selectedItem, pastState, editField, pushAttr, removeLink, pushLinks } from "../store";
-import { api, type HistoryDto, type CommentsDto } from "../api";
+import { api, type HistoryDto, type CommentsDto, type SearchHit } from "../api";
 
 /** Right panel with tabs — v0.1.5: Properties / Review / History,
  * actually fed (outgoing links, comments, history). */
@@ -96,20 +96,40 @@ watch(
   },
 );
 
-/** Title of a linked item, or its number when it is not in the project. */
-const titleOf = (id: string): string => store.items.find((i) => i.id === id)?.title ?? id;
-
 const links = computed(() => selectedItem.value?.links ?? []);
+/** Titles of the linked items that no open document holds. */
+const titles = reactive<Record<string, string>>({});
+/** Title of a linked item, or its number when it is not in the project. */
+const titleOf = (id: string): string => store.items.find((i) => i.id === id)?.title ?? titles[`${store.projectId}\n${id}`] ?? id;
+watch(
+  () => links.value.map((l) => l.to).filter((id) => titleOf(id) === id),
+  (ids) => {
+    const project = store.projectId;
+    for (const id of ids) void api.item(id).then((i) => (titles[`${project}\n${id}`] = i.title), () => undefined);
+  },
+  { immediate: true },
+);
 const attrs = computed(() => Object.entries(selectedItem.value?.attrs ?? {}));
 /** v0.1.20 — creation / edit of outgoing links (traceability):
  * rel from the typed vocabulary (store.linkRels), target picked among
- * items (datalist). Same PENDING queue as the other edits. */
+ * the items that match what is typed (datalist). Same PENDING queue as the other edits. */
 const relations = computed(() => [...new Set(store.linkRels.map((r) => r.rel))]);
 const newRel = ref(store.linkRels[0]?.rel ?? "derived_from");
 const newTo = ref("");
 const editing = ref("");
 const editRel = ref("");
 const editTo = ref("");
+
+/** Items proposed for the target being typed. */
+const targets = ref<SearchHit[]>([]);
+let targetsRun = 0;
+watch([newTo, editTo], async (now, former) => {
+  const typed = (now[0] === former[0] ? now[1] : now[0]).trim();
+  const run = ++targetsRun;
+  const project = store.projectId;
+  const rows = typed ? await api.suggest(typed).then((r) => r.rows ?? [], () => []) : [];
+  if (run === targetsRun && project === store.projectId) targets.value = rows;
+});
 
 // An open link edit belongs to the item it was opened on.
 watch(
@@ -202,7 +222,7 @@ function applyEditLink(id: string, oldRel: string, oldTo: string): void {
             <button class="subbtn text-accent" data-testid="link-add" title="Add the link" @click="addLink">+ Link</button>
           </div>
           <datalist id="tessagraph-item-ids">
-            <option v-for="i in store.items" :key="i.id" :value="i.id">{{ i.title }}</option>
+            <option v-for="t in targets" :key="t.id" :value="t.id">{{ t.title }}</option>
           </datalist>
           <div v-if="!frozen && store.split.open" class="mt-2">
             <button class="subbtn text-accent" @click="store.split.selectedId && pushLinks(selectedItem!.id, store.linkRels[0]?.rel ?? 'derived_from', store.split.selectedId)">+ Link to the item selected on the right</button>

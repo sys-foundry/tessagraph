@@ -29,7 +29,7 @@ async function gridSource(page: Page): Promise<Array<Record<string, unknown>>> {
 
 /** v0.1.9 — the very first load on a freshly started server can leave a
  * boot fetch hanging (observed in the probe: `status` stays empty while
- * /api/uidmap answers curl); a reload unblocks it.
+ * the server answers curl); a reload unblocks it.
  * Fetch instrumentation (console.info, non-errors) for diagnostics. */
 const FETCH_TRACE = `(() => {
   window.addEventListener("unhandledrejection", (e) => console.info("UNHANDLED: " + e.reason));
@@ -313,7 +313,9 @@ test("5 · Nested Workspaces: System / Tests, moving SRS, F5 + stable grid", asy
   // moving SRS into System / Tests
   const srs = page.locator("div.group", { has: page.locator('.docrow[title="SRS"]') });
   await srs.hover();
-  await srs.locator("select.docmove").selectOption({ label: "System / Tests" });
+  const move = srs.locator("select.docmove");
+  await move.hover(); // its list is filled when it is about to be used
+  await move.selectOption({ label: "System / Tests" });
   await page.waitForTimeout(900);
   // F5: hierarchy intact AND grid strictly identical
   await waitReady(page);

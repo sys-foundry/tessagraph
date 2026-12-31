@@ -27,6 +27,40 @@ The text query looks for a word that every object contains, so the first hundred
 matches come at once. A rare word makes SQLite read all the texts and takes
 longer. The web interface uses another engine, Tantivy, for its search.
 
+## Many people at once
+
+A hundred people work on the web server at the same time. Each one searches
+(35 % of the actions), opens objects (30 %) and documents (20 %), reads tables
+(10 %) and saves a title (5 %), with five seconds between two actions on average.
+All of them receive the live events. The project holds a million objects, in
+5,000 documents of 200, with links.
+
+**Machine**: 4 virtual CPUs (Intel Xeon, 2.10 GHz), 15 GB of memory. The
+simulated people run on the same machine. Times are in milliseconds, as seen by
+the client, for the version after 0.1.0.
+
+| Action | Half of the answers | 95 % | 99 % | Slowest |
+|---|---|---|---|---|
+| Open an object | 1 | 2 | 3 | 30 |
+| Search | 3 | 7 | 10 | 24 |
+| Open a document | 6 | 8 | 9 | 17 |
+| Rows of a table | 5 | 7 | 8 | 9 |
+| Save | 15 | 26 | 30 | 32 |
+
+With one second between two actions, five times the traffic, the figures stay the
+same: 95 % of the searches take 7 ms, and 95 % of the saves 22 ms.
+
+Version 0.1.0 read the files of the project again at each change. With the same
+people, an object took 1.2 s to open when nobody saved, and some requests had no
+answer after 20 s when 5 % of the actions were saves.
+
+In the browser, with the same people at work, a document of 200 objects is on
+screen in 0.2 to 0.3 s, a search result in 0.3 s, and a save is confirmed in
+0.2 s. The interface starts in 0.6 s.
+
+The server needs 41 s to start on a million objects, and about 4.4 GB of memory.
+On 100,000 objects, it starts in 4 s.
+
 ## Rules and coverage
 
 | Measure | 20,000 objects | 100,000 objects | 1,000,000 objects |
@@ -59,12 +93,23 @@ tessagraph bench --items 100000 --dir /tmp/tessagraph-bench
 tessagraph bench --items 100000 --dir /tmp/tessagraph-bench --reuse
 ```
 
+```bash
+tessagraph init --root /tmp/many "Many people"
+(cd /tmp/many && python3 "$OLDPWD/scripts/gen-users-corpus.py" 1000000)
+tessagraph serve --root /tmp/many --port 7801 &
+node scripts/load-users.mjs 7801 1000000 100 60
+```
+
+The second group plays the people: port, objects, people, seconds.
+
 `--reuse` keeps the files of the previous run. Without it, the command empties the
 folder of a previous run before it starts. It refuses a folder that holds
 anything else.
 
 ## What this does not measure
 
-- Several people who edit at the same time.
+- People who ask for PDF files, redlines or the full matrix meanwhile: each of
+  these reads the whole project.
+- A slow network between the server and the people.
 - Real texts, which are longer and more varied.
 - A network disk, which is much slower than a local one.

@@ -82,10 +82,40 @@ export interface SearchHit {
   snippet?: string;
 }
 
-export interface TraceAnalysis {
-  cycles: string[][];
-  orphans: string[];
+/** How many there are: the lists themselves can hold most of the project. */
+export interface TraceCounts {
+  cycles: number;
+  orphans: number;
 }
+
+export interface TraceItem {
+  id: string;
+  title: string;
+  kind: string;
+  status: string;
+}
+
+/** Items of a type, each with those it is linked to, in either direction. */
+export interface LinkedDto {
+  /** Rows that match, all pages included. */
+  total: number;
+  /** Items that lack a link to at least one of the types asked for. */
+  missing: number;
+  items: (TraceItem & { linked: TraceItem[] })[];
+}
+
+/** Which rows of the grid to read, and where to start. */
+export interface ItemsQuery {
+  doc?: string;
+  kind?: string;
+  status?: string;
+  /** The statements come only when asked for. */
+  bodies?: boolean;
+  offset?: number;
+}
+
+/** Rows of one answer: the most that the server gives. */
+const PAGE = 2_000;
 
 export interface BaselineRowDto {
   name: string;
@@ -408,25 +438,22 @@ export const api = {
         title: d.title ?? d.doc?.title ?? "",
         sections: d.sections ?? [],
       })),
-  items: () =>
-    jfetch("/items").then((r) => json<GridItemsDto>(r)),
-  /** v0.1.15 — exhaustive grid: the server paginates /items (default 200,
-   * max 2,000 per call); we loop `offset` until `total` is exhausted so
-   * the Grid View shows ALL items (RevoGrid virtualizes the
-   * rows). The 2,000/call bound is respected (never bypassed). The
-   * statements come only with `bodies`. */
-  itemsAll: async (bodies = false): Promise<GridItemsDto> => {
-    const PAGE = 2_000;
-    const query = `limit=${PAGE}${bodies ? "&bodies=1" : ""}`;
-    const first = await jfetch(`/items?${query}`).then((r) => json<GridItemsDto>(r));
-    const out = [...first.items];
-    const total = first.total ?? out.length;
-    while (out.length < total) {
-      const page = await jfetch(`/items?${query}&offset=${out.length}`).then((r) => json<GridItemsDto>(r));
-      if (!page.items.length) break;
-      out.push(...page.items);
+  /** One page of the grid, with the total of the rows that match. */
+  items: (q: ItemsQuery = {}) => {
+    const params = new URLSearchParams({ limit: String(PAGE) });
+    for (const [name, value] of Object.entries(q)) {
+      if (value) params.set(name, value === true ? "1" : String(value));
     }
-    return { items: out, total };
+    return jfetch(`/items?${params}`).then((r) => json<GridItemsDto>(r));
+  },
+  /** Every row of a document, page after page. */
+  docItems: async (doc: string): Promise<ItemDto[]> => {
+    const out: ItemDto[] = [];
+    for (;;) {
+      const page = await api.items({ doc, offset: out.length });
+      out.push(...page.items);
+      if (!page.items.length || out.length >= (page.total ?? 0)) return out;
+    }
   },
   item: (id: string, from = base()) =>
     jfetch(`item/${encodeURIComponent(id)}`, undefined, from).then((r) =>
@@ -436,8 +463,13 @@ export const api = {
     jfetch(`search?q=${encodeURIComponent(q)}`).then((r) =>
       json<{ rows: SearchHit[] }>(r),
     ),
+  /** Targets for a link: by identifier first, then by words. */
+  suggest: (q: string) =>
+    jfetch(`suggest?q=${encodeURIComponent(q)}`).then((r) => json<{ rows: SearchHit[] }>(r)),
   trace: () =>
-    jfetch("/trace/analysis").then((r) => json<TraceAnalysis>(r)),
+    jfetch("/trace/analysis?counts=1").then((r) => json<TraceCounts>(r)),
+  linked: (kind: string, others: string[], missing: boolean, offset: number, limit: number) =>
+    jfetch(`/trace/linked?${new URLSearchParams({ kind, others: others.join(","), missing: missing ? "1" : "", offset: String(offset), limit: String(limit) })}`).then((r) => json<LinkedDto>(r)),
   linkrels: () =>
     jfetch("/linkrels").then((r) => json<LinkRelsDto>(r)),
   baselines: () =>
@@ -448,9 +480,6 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name }),
     }).then((r) => json<Record<string, unknown>>(r)),
-  /** v0.1.6 — composite UIDs (id -> `type-context-number`, like the PDF). */
-  uidmap: () =>
-    jfetch("/uidmap").then((r) => json<Record<string, string>>(r)),
   /** v0.1.8 — nested workspaces (recursive tree; the server normalizes
    * the legacy `folders` format on read). */
   doctree: () => jfetch("/doctree").then((r) => json<{ nodes?: unknown[] }>(r)),

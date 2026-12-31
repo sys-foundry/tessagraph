@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
-import { addWorkspaceNode, allNodeDocs, doctreePaths, goToItem, loadCompare, moveDocToNode, openDoc, restoreFromTrash, showItems, store, trashDoc, type MainView } from "../store";
+import { DOCS_SHOWN, addWorkspaceNode, allNodeDocs, doctreePaths, goToItem, loadCompare, moveDocToNode, openDoc, restoreFromTrash, showItems, store, trashDoc, type MainView } from "../store";
 import { api, type BaselineRowDto } from "../api";
 import WorkspaceNode from "./WorkspaceNode.vue";
 import Icon from "./Icon.vue";
@@ -59,7 +59,9 @@ const baselines = ref<BaselineRowDto[]>([]);
 const trashOpen = ref(false);
 const trashRows = ref<{ id: string; title: string; kind: string }[]>([]);
 
-const paths = computed(() => doctreePaths());
+/** Document without a folder whose list of folders is filled. */
+const moving = ref("");
+const shown = ref(DOCS_SHOWN);
 const unclassified = computed(() => {
   const ranked = allNodeDocs();
   return (store.boot?.docs ?? []).filter((d) => !ranked.has(d.id));
@@ -92,7 +94,7 @@ watch(
 );
 // A save, an import or the trash of another view may change them.
 watch(
-  () => store.items,
+  () => store.doc,
   () => {
     if (store.projectId) void reloadTrash();
   },
@@ -148,7 +150,7 @@ async function moveDoc(docId: string, ev: Event): Promise<void> {
     return;
   }
   store.status = target
-    ? `${docId} moved to "${paths.value.find((p) => p.id === target)?.label ?? target}"`
+    ? `${docId} moved to "${doctreePaths.value.find((p) => p.id === target)?.label ?? target}"`
     : `${docId} moved out to "Unclassified"`;
 }
 
@@ -198,16 +200,17 @@ async function addBaseline(): Promise<void> {
       <button class="sechead flex w-full items-center gap-1 rounded px-2 py-1 text-xs font-semibold text-ink-soft hover:bg-accent-soft" :aria-expanded="wsOpen" @click="wsOpen = !wsOpen"><Icon :name="wsOpen ? 'down' : 'right'" :size="14" /> Documents</button>
       <div v-show="wsOpen">
         <WorkspaceNode v-for="n in store.doctree.nodes" :key="n.id" :node="n" :depth="0" />
-        <div v-for="d in unclassified" :key="d.id" class="docline group relative flex items-center rounded hover:bg-accent-soft">
+        <div v-for="d in unclassified.slice(0, shown)" :key="d.id" class="docline group relative flex items-center rounded hover:bg-accent-soft">
           <button class="docrow min-w-0 flex-1 truncate py-1.5 pl-3 pr-1 text-left" :class="{ 'font-medium text-accent': d.id === store.docId }" :title="d.id" @click="openText(d.id)">{{ d.title }}</button>
           <span class="doctools">
-            <select v-if="paths.length" class="docmove h-6 w-20 rounded border border-line bg-surface text-xs" :aria-label="'Move ' + d.title + ' to a folder'" title="Move to a folder" @change="moveDoc(d.id, $event)">
+            <select v-if="doctreePaths.length" class="docmove h-6 w-20 rounded border border-line bg-surface text-xs" :aria-label="'Move ' + d.title + ' to a folder'" title="Move to a folder" @pointerenter="moving = d.id" @focus="moving = d.id" @change="moveDoc(d.id, $event)">
               <option value="">Move to…</option>
-              <option v-for="p in paths" :key="p.id" :value="p.id">{{ p.label }}</option>
+              <template v-if="moving === d.id"><option v-for="p in doctreePaths" :key="p.id" :value="p.id">{{ p.label }}</option></template>
             </select>
             <button class="doctrash rounded p-1 text-ink-soft hover:text-warn" :aria-label="'Move ' + d.title + ' to the trash'" title="Move to the trash" @click="trashDocConfirm(d.id)"><Icon name="trash" :size="15" /></button>
           </span>
         </div>
+        <button v-if="unclassified.length > shown" class="docmore px-3 py-1 text-accent" @click="shown += DOCS_SHOWN">{{ unclassified.length - shown }} more…</button>
         <input v-if="addingNode" ref="newNodeInput" v-model="newNodeName" aria-label="Folder name" class="folder-name field mt-1 h-8" placeholder="Folder name" @keydown.enter="createNode" @keydown.escape="addingNode = false" @blur="createNode" />
         <button v-else class="addfolder flex items-center gap-1 rounded px-3 py-1.5 text-accent hover:bg-accent-soft" data-testid="ws-add-space" @click="startNode('')"><Icon name="plus" :size="14" /> Folder</button>
       </div>

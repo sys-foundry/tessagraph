@@ -1,19 +1,22 @@
 <script setup lang="ts">
-import { computed } from "vue";
-import { openDoc, showItems, store } from "../store";
+import { computed, onMounted } from "vue";
+import { openDoc, refreshCounts, showItems, store } from "../store";
 import { count, kindLabel } from "../labels";
 import Icon from "../components/Icon.vue";
 
 /** Where to start: the last document, what is waiting, and the types. */
+const SHOWN = 20;
 const others = computed(() => (store.boot?.docs ?? []).filter((d) => d.id !== store.docId));
 const kinds = computed(() => Object.entries(store.boot?.kind_counts ?? {}).filter(([, n]) => n > 0));
 const waiting = computed(() => {
-  const n = (status: string): number => store.items.reduce((sum, i) => sum + (i.status === status ? 1 : 0), 0);
+  const n = (status: string): number => store.boot?.by_status[status] ?? 0;
   return [
     { status: "draft", label: "Items still in draft", n: n("draft") },
     { status: "in_review", label: "Items waiting for a review", n: n("in_review") },
   ];
 });
+
+onMounted(refreshCounts);
 
 function resume(id: string): void {
   store.gridScope = "doc";
@@ -32,8 +35,9 @@ function resume(id: string): void {
         <span><strong class="block">{{ store.doc.title }}</strong><span class="text-sm text-ink-soft">The last one you opened</span></span>
       </button>
       <div class="grid gap-2 sm:grid-cols-2">
-        <button v-for="d in others" :key="d.id" class="flex items-center gap-3 rounded-md border border-line bg-surface px-4 py-3 text-left hover:border-accent" @click="resume(d.id)"><Icon name="doc" /> {{ d.title }}</button>
+        <button v-for="d in others.slice(0, SHOWN)" :key="d.id" class="flex items-center gap-3 rounded-md border border-line bg-surface px-4 py-3 text-left hover:border-accent" @click="resume(d.id)"><Icon name="doc" /> {{ d.title }}</button>
       </div>
+      <button v-if="others.length > SHOWN" class="alldocs btn self-start" @click="store.searchOpen = true">Find one of the {{ count(others.length - SHOWN, "other document") }}</button>
     </section>
     <section class="flex flex-col gap-2">
       <h2 class="mb-1 text-lg font-semibold">To deal with</h2>

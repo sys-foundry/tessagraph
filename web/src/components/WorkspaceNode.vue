@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import Icon from "./Icon.vue";
 import {
   store,
@@ -10,6 +10,9 @@ import {
   removeWorkspaceNode,
   openDoc,
   docTitle,
+  DOCS_SHOWN,
+  largeTree,
+  nodeHolds,
 } from "../store";
 
 /** v0.1.8 — node of the Workspaces tree (RECURSIVE component): per-node
@@ -19,12 +22,23 @@ import {
  * `System / Tests`, ...) to move a document anywhere. */
 const props = defineProps<{ node: DoctreeNode; depth: number }>();
 
-const open = ref(true);
+/** A large tree starts folded, but for the way to the open document. */
+const open = ref(!largeTree.value || nodeHolds(props.node, store.docId));
+watch(
+  () => store.docId,
+  (id) => {
+    if (largeTree.value && nodeHolds(props.node, id)) open.value = true;
+  },
+);
 const creating = ref(false);
 const newName = ref("");
 const newNameInput = ref<HTMLInputElement | null>(null);
 
-const paths = computed(() => doctreePaths());
+const own = computed(() => doctreePaths.value.filter((p) => p.id === props.node.id));
+/** Document whose list of workspaces is filled: one for every row would hold
+ * documents times workspaces. */
+const moving = ref("");
+const shown = ref(DOCS_SHOWN);
 const pad = computed(() => `${props.depth * 10}px`);
 const padDocs = computed(() => `${(props.depth + 1) * 10}px`);
 
@@ -71,15 +85,16 @@ async function remove(): Promise<void> {
       </span>
     </div>
     <template v-if="open">
-      <div v-for="d in node.docs" :key="d" class="docline group flex items-center rounded hover:bg-accent-soft" :style="{ paddingLeft: padDocs }">
+      <div v-for="d in node.docs.slice(0, shown)" :key="d" class="docline group flex items-center rounded hover:bg-accent-soft" :style="{ paddingLeft: padDocs }">
         <button class="docrow min-w-0 flex-1 truncate py-1.5 pl-5 pr-1 text-left" :class="{ 'font-medium text-accent': d === store.docId }" :title="d" @click="openText(d)">{{ docTitle(d) }}</button>
         <span class="doctools">
-          <select class="docmove h-6 w-20 rounded border border-line bg-surface text-xs" :aria-label="'Move ' + docTitle(d) + ' to a folder'" title="Move to a folder" :value="node.id" @change="moveDoc(d, $event)">
+          <select class="docmove h-6 w-20 rounded border border-line bg-surface text-xs" :aria-label="'Move ' + docTitle(d) + ' to a folder'" title="Move to a folder" :value="node.id" @pointerenter="moving = d" @focus="moving = d" @change="moveDoc(d, $event)">
             <option value="">No folder</option>
-            <option v-for="p in paths" :key="p.id" :value="p.id">{{ p.label }}</option>
+            <option v-for="p in moving === d ? doctreePaths : own" :key="p.id" :value="p.id">{{ p.label }}</option>
           </select>
         </span>
       </div>
+      <button v-if="node.docs.length > shown" class="docmore py-1 text-accent" :style="{ paddingLeft: `calc(${padDocs} + 20px)` }" @click="shown += DOCS_SHOWN">{{ node.docs.length - shown }} more…</button>
       <p v-if="node.docs.length === 0 && node.children.length === 0 && !creating" class="py-1 text-ink-soft" :style="{ paddingLeft: `calc(${padDocs} + 20px)` }">Empty</p>
       <div v-if="creating" :style="{ paddingLeft: padDocs }">
         <input ref="newNameInput" v-model="newName" aria-label="Folder name" class="folder-name field h-8" placeholder="Folder name" @keydown.enter="createChild" @keydown.escape="creating = false" @blur="createChild" />

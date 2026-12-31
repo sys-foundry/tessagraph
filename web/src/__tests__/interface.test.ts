@@ -31,6 +31,8 @@ function newServer() {
     doctree: { nodes: [] as unknown[] },
     baselines: [{ name: "rev-a" }],
     trash: [{ kind: "item", id: "REQ-9", title: "Old one", label: "" }],
+    /** Rows of one answer, at most. */
+    page: 200,
     /** Every write: method, path, body. */
     writes: [] as [string, string, unknown][],
     /** Path whose next write fails. */
@@ -38,6 +40,19 @@ function newServer() {
   };
 }
 let server = newServer();
+
+/** The answer of the server: the links are followed in both directions. */
+function linked(q: URLSearchParams): unknown {
+  const others = (q.get("others") ?? "").split(",");
+  const rows = server.items.filter((i) => i.kind === q.get("kind")).map((i) => ({
+    ...i,
+    linked: server.items.filter((o) => others.includes(o.kind) && (i.links.some((l) => l.to === o.id) || o.links.some((l) => l.to === i.id))),
+  }));
+  const gaps = rows.filter((r) => others.some((k) => !r.linked.some((o) => o.kind === k)));
+  const matching = q.get("missing") ? gaps : rows;
+  const from = Number(q.get("offset"));
+  return { total: matching.length, missing: gaps.length, items: matching.slice(from, from + Math.min(server.page, Number(q.get("limit")))) };
+}
 
 function answer(method: string, path: string, body: Record<string, unknown>): unknown {
   const s = server;
@@ -81,7 +96,7 @@ function answer(method: string, path: string, body: Record<string, unknown>): un
       statuses: ["draft", "in_review", "approved"], workflow: s.workflow.default, docs, attr_keys: [], total: s.items.length, kind_counts: count("kind"), by_status: count("status"),
     },
     "/items": { items: s.items, total: s.items.length },
-    "/uidmap": {},
+    "/trace/linked": linked(new URLSearchParams(query)),
     "/linkrels": { rows: s.schema.links.map((l) => ({ rel: l.id, label: l.label, from: l.from[0], to: l.to[0] })), total: s.schema.links.length },
     "/doctree": s.doctree,
     "/baselines": { rows: s.baselines },
@@ -90,7 +105,7 @@ function answer(method: string, path: string, body: Record<string, unknown>): un
     "/schema": s.schema,
     "/workflow": s.workflow,
     "/doctypes": { types: [{ id: "spec", label: "Specification", template: "specification" }, { id: "report", label: "Test report", template: "report" }], templates: [] },
-    "/trace/analysis": { cycles: [], orphans: ["REQ-2"] },
+    "/trace/analysis": { cycles: 0, orphans: 1 },
     "/search": { rows: s.items.filter((i) => i.title.toLowerCase().includes(decodeURIComponent(query.slice(2)).toLowerCase())).map((i) => ({ id: i.id, title: i.title, snippet: "" })) },
     "/comments": { threads: [] },
     "/history": { id: "", fields: {}, revisions: [] },
@@ -188,12 +203,30 @@ describe("navigation", () => {
     expect(app.find(".trace-sum").text()).toBe("No circular link, 1 item without any link");
     expect(texts(".tracetable tbody tr")).toHaveLength(2);
     await app.find(".onlymissing").setValue(true);
+    await settle();
     expect(texts(".tracetable tbody tr")).toEqual([expect.stringMatching(/Warn the driver.*None yet/)]);
+    await settle();
+    expect(app.find(".tracetable").text()).toContain("Warn");
     await app.find(".tracekind").setValue("testcase");
+    await settle();
     expect(app.find(".tracetable").text()).toContain("Requirement");
     await app.find(".onlymissing").setValue(false);
+    await settle();
     await click(".tracetable button", "Stop within");
     expect([store.view, store.docId, store.selectedId]).toEqual(["document", "SRS", "REQ-1"]);
+  });
+
+  it("reads the traceability by pages, and says when it cannot", async () => {
+    server.page = 1;
+    await click(".place", "Traceability");
+    expect(app.find(".tracemore").text()).toBe("Show 1 more of 2");
+    await click(".tracemore");
+    expect(texts(".tracetable tbody tr")).toHaveLength(2);
+    expect(app.find(".tracemore").exists()).toBe(false);
+    vi.stubGlobal("fetch", async () => new Response('{"error":"index busy"}', { status: 500 }));
+    await app.find(".onlymissing").setValue(true);
+    await settle();
+    expect(app.find('main [role="alert"]').text()).toContain("index busy");
   });
 
   it("closes the menu once a choice is made on a phone", async () => {
@@ -216,6 +249,7 @@ describe("navigation", () => {
     await settle();
     const line = app.findAll(".docline").find((l) => l.text().includes("Test plan"));
     const select = line?.find("select.docmove");
+    await select?.trigger("focus"); // its list is filled when it is about to be used
     const choice = select?.findAll("option").find((o) => o.text() === "System / Tests");
     await select?.setValue(choice?.attributes("value"));
     await settle();

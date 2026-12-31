@@ -96,7 +96,7 @@ describe("PENDING queue", () => {
       calls.push({ url, init });
       const u = String(url);
       let body = "{}";
-      if (u.endsWith("/api/items")) body = JSON.stringify({ items: store.items, total: store.items.length });
+      if (u.includes("/api/items?")) body = JSON.stringify({ items: store.items, total: store.items.length });
       else if (u.includes("/api/item/")) body = JSON.stringify({ ...mkItem("A1"), body_md: "" });
       else if (u.includes("/api/doc/")) body = JSON.stringify({ id: "SRS", title: "SRS", sections: [] });
       return Promise.resolve(new Response(body, { status: 200 }));

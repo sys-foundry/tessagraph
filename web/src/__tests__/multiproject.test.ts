@@ -12,7 +12,6 @@ const fetchMock = vi.hoisted(() =>
       if (u.includes("/bootstrap")) return { project: { name: "P", key: "P" }, kinds: [], statuses: [], workflow: {}, docs: [], attr_keys: [], total: 0, kind_counts: {}, by_status: {} };
       if (u.includes("/doc/")) return { id: "SRS", title: "T", sections: [] };
       if (u.includes("/items")) return { items: [] };
-      if (u.includes("/uidmap")) return {};
       if (u.includes("/linkrels")) return { rows: [], total: 0 };
       if (u.includes("/doctree")) return { nodes: [] };
       return {};
@@ -31,7 +30,7 @@ describe("multi-project API routing", () => {
   it("prefixes business requests with /api/p/<projectId>", async () => {
     routing.projectId = "p1";
     await api.items();
-    expect(fetchMock).toHaveBeenCalledWith("/api/p/p1/items", expect.objectContaining({}));
+    expect(fetchMock).toHaveBeenCalledWith("/api/p/p1/items?limit=2000", expect.objectContaining({}));
     await api.bootstrap();
     expect(fetchMock).toHaveBeenCalledWith("/api/p/p1/bootstrap", expect.objectContaining({}));
   });

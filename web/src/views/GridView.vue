@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { store, loadAllBodies, staleBodies } from "../store";
+import { store, loadRows } from "../store";
 import { count, humanise } from "../labels";
 import { gridRows, gridAfterEdit, type GridEdit, type GridRow } from "../grid";
 
@@ -25,7 +25,7 @@ const columns = [
  * (`store.docId`), switchable to "All items"; clicking an Artefacts kind
  * automatically switches to "All items".
  * Statement = the real `body_md` body (store shared cache); UID =
- * composite UID from `/api/uidmap`, falling back to `id`.
+ * composite UID, falling back to `id`.
  * v0.1.9 — logic extracted into the store (`gridRows`/`gridAfterEdit`)
  * so it can be unit-tested (Vitest). */
 const source = computed<GridRow[]>(() => {
@@ -35,19 +35,34 @@ const source = computed<GridRow[]>(() => {
 /** Counts the refused edits: the rows are drawn again without them. */
 const refusals = ref(0);
 
-// "All items" also shows documents that were never opened, or that changed since.
+const all = computed(() => store.gridScope === "all");
+
+// "All items" reads its rows from the server, which filters them.
 watch(
-  [() => store.projectId, () => (store.gridScope === "all" && staleBodies() ? store.items : null)],
-  ([, wanted], _former, onCleanup) => {
-    if (!wanted) return;
+  () => [store.projectId, store.gridScope, store.kindFilter, store.statusFilter],
+  (_now, _former, onCleanup) => {
+    if (!all.value) return;
     let current = true;
     onCleanup(() => (current = false));
-    loadAllBodies().catch((err: unknown) => {
-      if (current) store.status = `Statements not loaded: ${err instanceof Error ? err.message : String(err)}`;
+    loadRows().catch((err: unknown) => {
+      if (current) notLoaded(err);
     });
   },
   { immediate: true },
 );
+
+/** Rows that match and that are not loaded: the grid says so. */
+const more = computed(() => all.value && store.listed.loaded < store.listed.total);
+const reading = ref(false);
+async function readMore(): Promise<void> {
+  if (reading.value) return;
+  reading.value = true;
+  await loadRows(true).catch(notLoaded);
+  reading.value = false;
+}
+function notLoaded(err: unknown): void {
+  store.status = `Rows not loaded: ${err instanceof Error ? err.message : String(err)}`;
+}
 
 /** afteredit: detail { val, prop, rowIndex } — local mirror + PENDING
  * (CSV `readonly` rows locked; statement -> body_md, rationale ->
@@ -84,7 +99,8 @@ function onFocus(e: Event): void {
           <option v-for="k in store.boot?.kinds ?? []" :key="k.kind" :value="k.kind">{{ k.label }}</option>
         </select>
       </label>
-      <span class="ml-auto">{{ count(source.length, "item") }}</span>
+      <span class="gridcount ml-auto" :title="more ? 'Sorting a column sorts the rows that are loaded' : ''">{{ more ? `${source.length} of ${count(store.listed.total, "item")}` : count(source.length, "item") }}</span>
+      <button v-if="more" class="gridmore btn h-8" :disabled="reading" @click="readMore">Load more</button>
     </div>
     <div class="gridhost min-h-0 flex-1">
       <revo-grid

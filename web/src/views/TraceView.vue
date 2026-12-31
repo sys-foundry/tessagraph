@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { goToItem, store, uidOf } from "../store";
-import { api, type TraceAnalysis } from "../api";
+import { api, type LinkedDto, type TraceCounts } from "../api";
 import { count, kindLabel } from "../labels";
-import { traceColumns, traceRows } from "../trace";
+import { traceColumns } from "../trace";
 
 /** Each item of a type, what it is linked to, and what is missing. */
 const STEP = 200;
@@ -11,22 +11,42 @@ const kinds = computed(() => (store.boot?.kinds ?? []).filter((k) => traceColumn
 const chosen = ref("requirement");
 const kind = computed(() => (kinds.value.some((k) => k.kind === chosen.value) ? chosen.value : (kinds.value[0]?.kind ?? "")));
 const onlyMissing = ref(false);
-const shown = ref(STEP);
 
 const columns = computed(() => traceColumns(kind.value, store.linkRels));
-const rows = computed(() => traceRows(kind.value, store.items, columns.value));
-const missing = computed(() => rows.value.filter((r) => !r.complete).length);
-const listed = computed(() => (onlyMissing.value ? rows.value.filter((r) => !r.complete) : rows.value));
-watch([kind, onlyMissing], () => (shown.value = STEP));
+const table = ref<LinkedDto | null>(null);
+const failed = ref("");
+const reading = ref(false);
+/** The server finds the rows: the project may be too large to be loaded. */
+async function read(next = false): Promise<void> {
+  const mine = ++run;
+  const former = next ? table.value : null;
+  reading.value = true;
+  failed.value = "";
+  try {
+    const page = await api.linked(kind.value, columns.value, onlyMissing.value, former?.items.length ?? 0, STEP);
+    if (mine === run) table.value = { ...page, items: [...(former?.items ?? []), ...page.items] };
+  } catch (err) {
+    if (mine === run) failed.value = `The links cannot be read: ${err instanceof Error ? err.message : String(err)}`;
+  }
+  if (mine === run) reading.value = false;
+}
 
-const analysis = ref<TraceAnalysis | null>(null);
+const analysis = ref<TraceCounts | null>(null);
 let run = 0;
 watch(
-  () => [store.projectId, store.items],
+  // A save reads the document again: its links may have changed.
+  () => [store.projectId, store.doc, kind.value, columns.value.join(), onlyMissing.value],
+  () => {
+    if (kind.value) void read();
+  },
+  { immediate: true },
+);
+watch(
+  () => [store.projectId, store.doc],
   async () => {
-    const mine = ++run;
+    const project = store.projectId;
     const answer = await api.trace().catch(() => null);
-    if (mine === run) analysis.value = answer;
+    if (project === store.projectId) analysis.value = answer;
   },
   { immediate: true },
 );
@@ -40,24 +60,25 @@ watch(
     </div>
     <div class="flex flex-wrap items-center gap-4 text-sm">
       <label class="flex items-center gap-2">Show <select v-model="chosen" class="tracekind field w-auto"><option v-for="k in kinds" :key="k.kind" :value="k.kind">{{ k.label }}</option></select></label>
-      <label class="flex items-center gap-2"><input v-model="onlyMissing" type="checkbox" class="onlymissing h-4 w-4 accent-accent" /> Only what has a gap ({{ missing }})</label>
-      <p v-if="analysis" class="trace-sum text-ink-soft sm:ml-auto">{{ analysis.cycles.length ? count(analysis.cycles.length, "circular link") : "No circular link" }}, {{ count(analysis.orphans.length, "item") }} without any link</p>
+      <label class="flex items-center gap-2"><input v-model="onlyMissing" type="checkbox" class="onlymissing h-4 w-4 accent-accent" /> Only what has a gap ({{ table?.missing ?? 0 }})</label>
+      <p v-if="analysis" class="trace-sum text-ink-soft sm:ml-auto">{{ analysis.cycles ? count(analysis.cycles, "circular link") : "No circular link" }}, {{ count(analysis.orphans, "item") }} without any link</p>
     </div>
     <div class="overflow-x-auto rounded-md border border-line bg-surface">
       <table class="tracetable w-full border-collapse text-left text-sm">
         <thead><tr class="border-b border-line text-xs text-ink-soft"><th class="px-4 py-3 font-semibold">{{ kindLabel(kind) }}</th><th v-for="c in columns" :key="c" class="px-4 py-3 font-semibold">{{ kindLabel(c) }}</th></tr></thead>
         <tbody>
-          <tr v-for="r in listed.slice(0, shown)" :key="r.item.id" class="border-b border-line align-top last:border-0">
-            <td class="px-4 py-3"><button class="text-left font-medium hover:text-accent" @click="goToItem(r.item.id)"><span class="block text-xs font-normal text-ink-soft">{{ uidOf(r.item.id) }}</span>{{ r.item.title }}</button></td>
+          <tr v-for="r in table?.items ?? []" :key="r.id" class="border-b border-line align-top last:border-0">
+            <td class="px-4 py-3"><button class="text-left font-medium hover:text-accent" @click="goToItem(r.id)"><span class="block text-xs font-normal text-ink-soft">{{ uidOf(r.id) }}</span>{{ r.title }}</button></td>
             <td v-for="c in columns" :key="c" class="px-4 py-3">
-              <button v-for="o in r.linked.get(c)" :key="o.id" class="mb-1 block text-left text-accent hover:underline" @click="goToItem(o.id)">{{ o.title }}</button>
-              <span v-if="!r.linked.get(c)?.length" class="gap text-warn">None yet</span>
+              <button v-for="o in r.linked.filter((l) => l.kind === c)" :key="o.id" class="mb-1 block text-left text-accent hover:underline" @click="goToItem(o.id)">{{ o.title }}</button>
+              <span v-if="!r.linked.some((l) => l.kind === c)" class="gap text-warn">None yet</span>
             </td>
           </tr>
         </tbody>
       </table>
-      <p v-if="listed.length === 0" class="px-4 py-6 text-ink-soft">{{ rows.length ? "Nothing is missing here." : "No item of this type in the project." }}</p>
+      <p v-if="failed" class="px-4 py-6 text-warn" role="alert">{{ failed }}</p>
+      <p v-else-if="table?.items.length === 0" class="px-4 py-6 text-ink-soft">{{ onlyMissing ? "Nothing is missing here." : "No item of this type in the project." }}</p>
     </div>
-    <button v-if="listed.length > shown" class="btn self-center" @click="shown += STEP">Show {{ Math.min(STEP, listed.length - shown) }} more of {{ listed.length }}</button>
+    <button v-if="table && table.items.length < table.total" class="tracemore btn self-center" :disabled="reading" @click="read(true)">Show {{ Math.min(STEP, table.total - table.items.length) }} more of {{ table.total }}</button>
   </div>
 </template>

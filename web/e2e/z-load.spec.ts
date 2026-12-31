@@ -41,10 +41,15 @@ test.describe.serial("20k load", () => {
       return { items: ((s?.items || []) as unknown[]).length, total: s?.boot?.total ?? 0, kinds: s?.boot?.kind_counts ?? {} };
     });
     console.log(`BOOT_20K_MS=${bootMs}`);
-    // v0.1.15 — exhaustive grid: client auto-pagination (2,000-item pages,
-    // server bound respected) until the total is exhausted; RevoGrid
-    // virtualizes the rows. The 2,000 API max page is still proven below.
-    expect(st.items, "exhaustive grid (auto-pagination v0.1.15)").toBe(20000);
+    // Only the open document is loaded, whatever the size of the project; the
+    // grid of all items reads it page after page.
+    expect(st.items, "rows of the open document").toBeLessThan(1000);
+    await page.getByRole("navigation", { name: "Main menu" }).getByRole("button", { name: "All items" }).click();
+    await expect(page.locator(".gridcount")).toContainText("of 20000 items", { timeout: 30_000 });
+    await page.locator(".gridmore").click();
+    await expect
+      .poll(() => page.evaluate((): number => (window.__tg || {}).store?.listed?.loaded ?? 0))
+      .toBe(4000);
     expect(st.total, "bootstrap total").toBe(20000);
     for (const k of ["need", "requirement", "testcase", "designdecision"]) {
       expect(st.kinds[k], `kind_counts.${k}`).toBe(5000);

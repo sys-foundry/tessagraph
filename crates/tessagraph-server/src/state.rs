@@ -1,29 +1,46 @@
 //! Shared state of one project: the loaded project, the index, the graph and
 //! the search, kept in step with the files.
 //!
-//! Lock order: `write_lock`, then `project_cache`, then `load_lock`, then one
-//! of `index`, `trace`, `search` or `schema` at a time. `cached_project` takes
-//! the last ones itself: never call it while holding one of them.
+//! Readers take the current `View` and keep it: they never wait for a writer,
+//! nor for a look at the files. A new view replaces it once every shared state
+//! has followed.
+//!
+//! Work grows with what changed, not with the project. The server follows its
+//! own writes file by file (`settle`). Files changed from outside (command
+//! line, editor, git) are found by a look at the whole tree (`look`). On a small
+//! project a look takes milliseconds, so a request does it itself; on a large
+//! one it takes seconds, so a thread does it in the background.
+//!
+//! Lock order: `write_lock`, then `looking`, then `files`, then one of the others
+//! at a time.
 
 use anyhow::Result;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::SyncSender;
+use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 use std::time::{Duration, Instant};
 
+use tessagraph_core::config::DocDef;
+use tessagraph_core::model::WorkItem;
 use tessagraph_core::schema::Schema;
 use tessagraph_core::store::Project;
 use tessagraph_index::Index;
 
-use crate::{el, search, trace, Hub};
+use crate::{search, trace, Hub};
 
-/// How long a snapshot is served before the files are looked at again.
+/// How long a view is served before the files are looked at again.
 const RECHECK: Duration = Duration::from_secs(1);
+/// A look that takes longer goes to the background.
+const QUICK: Duration = Duration::from_millis(50);
+/// Rest between two looks, in times of their own length: a look at a large
+/// project never takes more than a twentieth of one processor.
+const REST: u32 = 20;
 
 pub struct App {
     pub root: PathBuf,
     pub index: Mutex<Index>,
-    pub load_lock: Mutex<()>,
     /// Held by every request that writes, from its first read to its last
     /// write: two edits of one item can never start from the same state.
     pub write_lock: Mutex<()>,
@@ -31,167 +48,439 @@ pub struct App {
     /// Live metamodel: types, attributes, link vocabulary and export branding.
     pub schema: Mutex<Schema>,
     /// Shared traceability state (petgraph).
-    pub trace: Mutex<trace::TraceState>,
+    pub trace: RwLock<trace::TraceState>,
+    pub analysis: Mutex<trace::Analysis>,
+    pub linked: Mutex<trace::LinkedTables>,
     /// Shared search state (Tantivy in RAM).
-    pub search: Mutex<search::SearchState>,
-    /// The project as last read: loading it parses the whole tree (~360 ms for
-    /// 20,000 items), so the read routes share it.
-    pub project_cache: Mutex<Snapshot>,
+    pub search: RwLock<Arc<search::SearchState>>,
+    view: RwLock<Arc<View>>,
+    files: Mutex<Files>,
+    pace: Mutex<Pace>,
+    /// One look at a time.
+    looking: Mutex<()>,
+    /// Wakes the thread that looks at the files; absent, requests do it.
+    lookout: OnceLock<SyncSender<()>>,
 }
 
-pub struct Snapshot {
-    project: Arc<Project>,
-    /// Fingerprint of the files the project was read from.
-    stamp: u64,
-    checked: Instant,
-    /// False after a write of the server: the next read loads the project again.
-    fresh: bool,
-    /// True when an update of the derived states stopped half-way: they match
-    /// no version of the project, and the next update builds them all again.
+/// One version of the project, with what is counted and sorted from it.
+#[derive(Clone)]
+pub struct View {
+    pub project: Arc<Project>,
+    pub counts: Counts,
+    members: Members,
+}
+
+/// Number of items by kind, by status, and by attribute of a kind.
+#[derive(Clone, Default)]
+pub struct Counts {
+    pub kinds: BTreeMap<String, usize>,
+    pub statuses: BTreeMap<String, usize>,
+    pub attrs: BTreeMap<(String, String), usize>,
+}
+
+/// Items of each document, so that opening one does not read the others. An item
+/// without a document belongs to those that hold its kind.
+#[derive(Clone, Default)]
+struct Members {
+    docs: imbl::OrdMap<String, imbl::OrdSet<String>>,
+}
+
+/// What is known of the files the view was read from.
+#[derive(Default)]
+pub struct Files {
+    /// Stamp of each item file, by the hash of its path.
+    seen: HashMap<u64, u64>,
+    /// Stamp of the configuration, the metamodel and the tables.
+    settings: u64,
+    /// True when an update of the shared states stopped half-way: they match no
+    /// version of the project, and the next one builds them all again.
     torn: bool,
+    /// How long it took to look at them.
+    took: Duration,
+}
+
+struct Pace {
+    last: Instant,
+    took: Duration,
+    /// Look at the next occasion, whatever the time.
+    now: bool,
+    /// The last look found files that cannot be read.
+    broken: bool,
+}
+
+impl View {
+    fn new(project: Project) -> View {
+        let mut view = View {
+            project: Arc::new(project),
+            counts: Counts::default(),
+            members: Members::default(),
+        };
+        let project = view.project.clone();
+        for item in project.items.values() {
+            view.count(item, true);
+        }
+        view
+    }
+
+    fn count(&mut self, item: &WorkItem, comes: bool) {
+        fn step<K: Ord>(map: &mut BTreeMap<K, usize>, key: K, comes: bool) {
+            let n = map.get(&key).copied().unwrap_or_default();
+            match if comes { n + 1 } else { n.saturating_sub(1) } {
+                0 => map.remove(&key),
+                n => map.insert(key, n),
+            };
+        }
+        let kind = item.kind.as_str();
+        step(&mut self.counts.kinds, kind.to_string(), comes);
+        step(&mut self.counts.statuses, item.status.to_string(), comes);
+        for key in item.attrs.keys() {
+            step(&mut self.counts.attrs, (kind.to_string(), key.clone()), comes);
+        }
+        let ids = self
+            .members
+            .docs
+            .entry(item.doc.to_ascii_lowercase())
+            .or_default();
+        if comes {
+            ids.insert(item.id.clone());
+        } else {
+            ids.remove(&item.id);
+        }
+    }
+
+    /// The items a document may hold: its own, and those of no document.
+    pub fn candidates<'a>(&'a self, doc_id: &str) -> impl Iterator<Item = &'a WorkItem> {
+        let own = self.members.docs.get(&doc_id.to_ascii_lowercase());
+        let free = self.members.docs.get("");
+        own.into_iter()
+            .chain(free)
+            .flatten()
+            .filter_map(|id| self.project.items.get(id))
+    }
+
+    /// `Project::doc_items`, without reading the other documents.
+    pub fn doc_items(&self, doc: &DocDef) -> Vec<&WorkItem> {
+        self.project.doc_items_among(doc, self.candidates(&doc.id))
+    }
 }
 
 impl App {
     /// State of a loaded project. The caller synchronises the index, and took
-    /// the `stamp` of the files before it read them: a change made since then
-    /// is seen by the next read.
-    pub(crate) fn new(index: Index, project: Project, stamp: u64) -> Result<App> {
+    /// the stamps of the files before it read them: a change made since then
+    /// is seen by the next look. Without stamps, the next look reads every file.
+    pub(crate) fn new(index: Index, project: Project, files: Files) -> Result<App> {
         Ok(App {
             root: project.root.clone(),
             index: Mutex::new(index),
-            load_lock: Mutex::new(()),
             write_lock: Mutex::new(()),
             hub: Hub::default(),
             schema: Mutex::new(project.schema.clone()),
-            trace: Mutex::new(trace::TraceState::from_project(&project)),
-            search: Mutex::new(search::SearchState::from_project(&project)?),
-            project_cache: Mutex::new(Snapshot {
-                stamp,
-                project: Arc::new(project),
-                checked: Instant::now(),
-                fresh: true,
-                torn: false,
+            trace: RwLock::new(trace::TraceState::from_project(&project)),
+            analysis: Mutex::new(None),
+            linked: Mutex::default(),
+            search: RwLock::new(Arc::new(search::SearchState::from_project(&project)?)),
+            view: RwLock::new(Arc::new(View::new(project))),
+            pace: Mutex::new(Pace {
+                last: Instant::now(),
+                took: files.took,
+                now: false,
+                broken: false,
             }),
+            files: Mutex::new(files),
+            looking: Mutex::new(()),
+            lookout: OnceLock::new(),
         })
     }
+
+    /// Give the looks at a large project a thread of their own. It ends with the
+    /// application.
+    pub(crate) fn watch(self: &Arc<App>) {
+        let (wake, woken) = std::sync::mpsc::sync_channel(1);
+        if self.lookout.set(wake).is_err() {
+            return;
+        }
+        let app: Weak<App> = Arc::downgrade(self);
+        std::thread::spawn(move || {
+            while woken.recv().is_ok() {
+                let Some(app) = app.upgrade() else { return };
+                if let Err(e) = look(&app) {
+                    eprintln!(
+                        "the project files changed and cannot be read, serving the last valid state: {e:#}"
+                    );
+                }
+            }
+        });
+    }
+
+    fn pace(&self) -> std::sync::MutexGuard<'_, Pace> {
+        self.pace.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn due(&self) -> bool {
+        let pace = self.pace();
+        pace.now || pace.last.elapsed() > RECHECK.max(pace.took * REST)
+    }
+
+    /// Whether a request can look at the files itself.
+    fn quick(&self) -> bool {
+        self.lookout.get().is_none() || self.pace().took < QUICK
+    }
+
+    /// As if a look had taken a minute, and the next one were due.
+    #[cfg(test)]
+    pub(crate) fn pretend_large(&self) {
+        let mut pace = self.pace();
+        (pace.took, pace.now) = (Duration::from_secs(60), true);
+    }
+
+    fn torn(&self) -> bool {
+        self.files.lock().unwrap_or_else(|e| e.into_inner()).torn
+    }
 }
 
-pub(crate) fn load_project(app: &App) -> Result<Project> {
-    let t0 = Instant::now();
-    let _g = app.load_lock.lock().unwrap_or_else(|e| e.into_inner());
-    let t_lock = t0.elapsed().as_millis();
-    let project = Project::load(&app.root)?;
-    eprintln!(
-        "[load] +{}ms lock_wait={}ms load={}ms",
-        el(),
-        t_lock,
-        t0.elapsed().as_millis()
-    );
-    Ok(project)
-}
-
-/// The current project. Its files may change outside the server (command line,
-/// editor, git): they are looked at once per second at most, and every shared
-/// state follows when one of them moved.
+/// The current version of the project.
 ///
 /// A tree broken from outside, such as a file being written, does not take the
-/// server down: the last valid state is served until the next look. Writes load
-/// the project themselves, and report the error.
-pub fn cached_project(app: &App) -> Result<Arc<Project>> {
-    let mut cache = app.project_cache.lock().unwrap_or_else(|e| e.into_inner());
-    if cache.fresh && cache.checked.elapsed() < RECHECK {
-        return Ok(cache.project.clone());
-    }
-    let stamp = tree_stamp(&app.root);
-    if cache.fresh && cache.stamp == stamp {
-        cache.checked = Instant::now();
-        return Ok(cache.project.clone());
-    }
-    let project = match load_project(app) {
-        Ok(project) => Arc::new(project),
-        Err(e) if cache.fresh => {
-            eprintln!("the project files changed and cannot be read, serving the last valid state: {e:#}");
-            cache.checked = Instant::now();
-            return Ok(cache.project.clone());
+/// server down: the last valid state is served until the next look. Writes
+/// report the error.
+pub fn current(app: &App) -> Result<Arc<View>> {
+    match app.lookout.get().filter(|_| !app.quick()) {
+        // Refused when a look is already asked for.
+        Some(lookout) if app.due() => drop(lookout.try_send(())),
+        Some(_) => {}
+        None => {
+            let one = app
+                .due()
+                .then(|| app.looking.lock().unwrap_or_else(|e| e.into_inner()));
+            // Another request may have looked while this one waited.
+            if let Err(e) = if one.is_some() && app.due() {
+                look_alone(app)
+            } else {
+                Ok(())
+            } {
+                if app.torn() {
+                    return Err(e);
+                }
+                eprintln!(
+                    "the project files changed and cannot be read, serving the last valid state: {e:#}"
+                );
+            }
         }
-        Err(e) => return Err(e),
-    };
-    let from = (!cache.torn).then_some(&*cache.project);
-    if let Err(e) = follow(app, from, &project) {
-        (cache.fresh, cache.torn) = (false, true);
-        return Err(e);
     }
-    *cache = Snapshot {
-        project: project.clone(),
-        stamp,
-        checked: Instant::now(),
-        fresh: true,
-        torn: false,
-    };
-    Ok(project)
+    Ok(app.view.read().unwrap_or_else(|e| e.into_inner()).clone())
 }
 
-/// Bring the derived states from one version of the project to the next, or
-/// build them all from it when they match no known version.
-fn follow(app: &App, old: Option<&Project>, new: &Project) -> Result<()> {
-    app.index.lock().unwrap_or_else(|e| e.into_inner()).sync()?;
-    *app.schema.lock().unwrap_or_else(|e| e.into_inner()) = new.schema.clone();
-    let changed: Vec<_> = new
-        .items
-        .values()
-        .filter(|item| old.and_then(|o| o.items.get(&item.id)) != Some(*item))
-        .collect();
-    let rebuild = old.is_none_or(|o| o.items.keys().any(|id| !new.items.contains_key(id)));
-    if changed.is_empty() && !rebuild {
+/// The current project: see `current`.
+pub fn cached_project(app: &App) -> Result<Arc<Project>> {
+    Ok(current(app)?.project.clone())
+}
+
+/// The project, for a request that writes. It refuses to start from files that
+/// cannot be read.
+pub(crate) fn project_to_write(app: &App) -> Result<Arc<Project>> {
+    let broken = app.pace().broken;
+    if broken || app.quick() {
+        look(app)?;
+    }
+    cached_project(app)
+}
+
+/// Look at the files at the next request.
+pub fn invalidate_project(app: &App) {
+    app.pace().now = true;
+}
+
+/// Look at every file now, and bring the shared states to what they hold.
+pub(crate) fn look(app: &App) -> Result<()> {
+    let _one = app.looking.lock().unwrap_or_else(|e| e.into_inner());
+    look_alone(app)
+}
+
+/// `look`, for a caller that holds `looking`.
+fn look_alone(app: &App) -> Result<()> {
+    let started = Instant::now();
+    app.pace().now = false;
+    let seen = app.files.lock().unwrap_or_else(|e| e.into_inner()).seen.clone();
+    let mut moved = Vec::new();
+    let mut there = HashSet::with_capacity(seen.len());
+    walk_items(&app.root, &mut |path, stamp| {
+        let key = hash(&path);
+        if seen.get(&key) != Some(&stamp) {
+            moved.push(path);
+        }
+        there.insert(key);
+    });
+    if seen.keys().any(|key| !there.contains(key)) {
+        let view = app.view.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let files = view.project.items.values().filter_map(|i| i.file.clone());
+        moved.extend(files.filter(|path| !there.contains(&hash(path))));
+    }
+    let took = started.elapsed();
+    let outcome = settle(app, &moved);
+    let mut pace = app.pace();
+    (pace.last, pace.took) = (Instant::now(), took);
+    pace.broken = outcome.is_err();
+    outcome
+}
+
+/// Bring the shared states to what these item files hold now, and to the
+/// settings. The other files are not looked at. Nothing changes if one of them
+/// cannot be read.
+pub(crate) fn settle(app: &App, paths: &[PathBuf]) -> Result<()> {
+    let mut files = app.files.lock().unwrap_or_else(|e| e.into_inner());
+    // Stamped before they are read: a later change is seen by the next look.
+    let settings = settings_stamp(&app.root);
+    let (mut written, mut gone, mut stamps) = (Vec::new(), Vec::new(), Vec::new());
+    for path in paths {
+        let (key, stamp) = (hash(path), stamp(path));
+        stamps.push((key, stamp));
+        match stamp {
+            // Followed already, by the request that wrote it.
+            Some(stamp) if files.seen.get(&key) == Some(&stamp) => {}
+            Some(_) => written.push(path.clone()),
+            None => gone.push(path.clone()),
+        }
+    }
+    let new_settings = settings != files.settings;
+    if written.is_empty() && gone.is_empty() && !new_settings && !files.torn {
         return Ok(());
     }
-    // A new or removed item also moves the links of the items that name it.
-    let graph = trace::TraceState::from_project(new);
-    *app.trace.lock().unwrap_or_else(|e| e.into_inner()) = graph;
-    if rebuild || changed.len() > 100 {
-        let state = search::SearchState::from_project(new)?;
-        *app.search.lock().unwrap_or_else(|e| e.into_inner()) = state;
-    } else {
-        let mut state = app.search.lock().unwrap_or_else(|e| e.into_inner());
-        for item in changed {
-            state.reindex_item(item)?;
-        }
+    let old = app.view.read().unwrap_or_else(|e| e.into_inner()).clone();
+    let step = old.project.step(&written, &gone, new_settings)?;
+    let view = follow(app, &old, step, &written, files.torn);
+    files.torn = view.is_err();
+    if files.torn {
+        app.pace().now = true;
+    }
+    let view = view?;
+    *app.view.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(view);
+    files.settings = settings;
+    for (key, stamp) in stamps {
+        match stamp {
+            Some(stamp) => files.seen.insert(key, stamp),
+            None => files.seen.remove(&key),
+        };
     }
     Ok(())
 }
 
-/// To call after a write, before anyone can hear of it: the next read loads the
-/// project again.
-pub fn invalidate_project(app: &App) {
-    app.project_cache.lock().unwrap_or_else(|e| e.into_inner()).fresh = false;
+/// Bring the derived states from one version of the project to the next, or
+/// build them all from it when they match no known version.
+fn follow(
+    app: &App,
+    old: &View,
+    step: tessagraph_core::store::Step,
+    written: &[PathBuf],
+    torn: bool,
+) -> Result<View> {
+    let project = step.project;
+    {
+        // The rows of a table have no file of their own to name.
+        let row = |project: &Project, id: &String| project.items.get(id).is_some_and(|i| i.table);
+        let mut moved = step.changed.iter().chain(&step.removed);
+        let tables = moved.any(|id| row(&project, id) || row(&old.project, id));
+        let mut index = app.index.lock().unwrap_or_else(|e| e.into_inner());
+        if tables || torn {
+            index.sync()?;
+        } else {
+            index.follow(written, &step.removed)?;
+        }
+    }
+    *app.schema.lock().unwrap_or_else(|e| e.into_inner()) = project.schema.clone();
+    if torn {
+        let search = search::SearchState::from_project(&project)?;
+        *app.search.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(search);
+        let graph = trace::TraceState::from_project(&project);
+        *app.trace.write().unwrap_or_else(|e| e.into_inner()) = graph;
+        *app.analysis.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *app.linked.lock().unwrap_or_else(|e| e.into_inner()) = Default::default();
+        return Ok(View::new(project));
+    }
+    let changed: Vec<&WorkItem> = step
+        .changed
+        .iter()
+        .filter_map(|id| project.items.get(id))
+        .collect();
+    if !changed.is_empty() || !step.removed.is_empty() {
+        let search = app.search.read().unwrap_or_else(|e| e.into_inner()).clone();
+        search.update(&changed, &step.removed)?;
+        let mut graph = app.trace.write().unwrap_or_else(|e| e.into_inner());
+        for id in &step.removed {
+            graph.remove_item(id);
+        }
+        for item in &changed {
+            graph.refresh_item(item);
+        }
+    }
+    let mut view = old.clone();
+    for id in step.changed.iter().chain(&step.removed) {
+        if let Some(item) = old.project.items.get(id) {
+            view.count(item, false);
+        }
+        if let Some(item) = project.items.get(id) {
+            view.count(item, true);
+        }
+    }
+    view.project = Arc::new(project);
+    Ok(view)
 }
 
 /// Read the files again now, and refresh every shared state.
 pub(crate) fn refresh_app_states(app: &App) -> Result<()> {
-    invalidate_project(app);
-    cached_project(app).map(|_| ())
+    look(app)
 }
 
-/// Fingerprint of the files a project is read from: name, size and time of
-/// each. The order of the walk does not matter.
-pub(crate) fn tree_stamp(root: &Path) -> u64 {
-    let config = tessagraph_core::store::config_dir(root);
-    let build = config.join("build");
-    [root.join("items"), root.join("tables"), config]
-        .iter()
-        .flat_map(|dir| {
-            walkdir::WalkDir::new(dir)
-                .into_iter()
-                .filter_entry(|e| e.path() != build)
-                .filter_map(|e| e.ok())
-        })
-        .filter(|e| !e.file_name().to_string_lossy().starts_with("index.sqlite"))
-        .filter_map(|e| {
-            // Through a link: that is the file the project reads.
-            let meta = std::fs::metadata(e.path()).ok().filter(|m| m.is_file())?;
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            (e.path(), meta.len(), meta.modified().ok()).hash(&mut h);
-            Some(h.finish())
-        })
-        .fold(0, u64::wrapping_add)
+fn hash(value: impl Hash) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    value.hash(&mut h);
+    h.finish()
+}
+
+/// Size and time of a file, or `None` when there is none. Through a link: that
+/// is the file the project reads.
+fn stamp(path: &Path) -> Option<u64> {
+    let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+    Some(hash((meta.len(), meta.modified().ok())))
+}
+
+/// Every item file, with its stamp.
+fn walk_items(root: &Path, each: &mut dyn FnMut(PathBuf, u64)) {
+    let files = walkdir::WalkDir::new(root.join("items"))
+        .into_iter()
+        .filter_map(|e| e.ok());
+    for entry in files.filter(|e| e.path().extension().is_some_and(|x| x == "md")) {
+        if let Some(stamp) = stamp(entry.path()) {
+            each(entry.into_path(), stamp);
+        }
+    }
+}
+
+/// Stamp of what a project is read from, apart from its item files.
+fn settings_stamp(root: &Path) -> u64 {
+    let mut files: Vec<PathBuf> = walkdir::WalkDir::new(root.join("tables"))
+        .into_iter()
+        .filter_map(|e| e.ok())
+        .map(|e| e.into_path())
+        .collect();
+    files.push(Project::config_path(root));
+    files.push(Schema::path(root));
+    files.sort();
+    hash(files.iter().map(|path| (path, stamp(path))).collect::<Vec<_>>())
+}
+
+impl Files {
+    /// To call before the project is read.
+    pub(crate) fn of(root: &Path) -> Files {
+        let started = Instant::now();
+        let mut seen = HashMap::new();
+        walk_items(root, &mut |path, stamp| {
+            seen.insert(hash(&path), stamp);
+        });
+        Files {
+            seen,
+            settings: settings_stamp(root),
+            torn: false,
+            took: started.elapsed(),
+        }
+    }
 }

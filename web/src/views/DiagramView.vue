@@ -31,7 +31,7 @@ function reset(): void {
 
 let countRun = 0;
 watch(
-  () => [store.projectId, docId.value, store.items],
+  () => [store.projectId, docId.value, store.doc],
   async () => {
     drawn.value++;
     const run = ++countRun;
