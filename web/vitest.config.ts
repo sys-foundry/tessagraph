@@ -8,5 +8,7 @@ export default defineConfig({
   test: {
     include: ["src/__tests__/**/*.test.ts"],
     environment: "node",
+    // Paths from the root of the repository, as SonarCloud reads them.
+    coverage: { include: ["src/**/*.{ts,vue}"], reporter: [["lcovonly", { projectRoot: ".." }]] },
   },
 });

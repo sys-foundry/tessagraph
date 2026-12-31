@@ -3,7 +3,7 @@
  * The editor escapes every bracket of the plain text, so `[[REQ-0001]]` would
  * be saved as `\[\[REQ-0001\]\]`, which is no longer a reference. */
 export function keepRefs(md: string): string {
-  return md.replace(/\\?\[\\?\[((?:[A-Za-z0-9.:-]|\\?_)+)\\?\]\\?\]/g, (_, id: string) => `[[${id.replace(/\\_/g, "_")}]]`);
+  return md.replace(/\\?\[\\?\[((?:[\w.:-]|\\_)+)\\?\]\\?\]/g, (_, id: string) => `[[${id.replace(/\\_/g, "_")}]]`);
 }
 
 /** An escaped character, a fenced block or an inline code: read as they are. */
@@ -40,7 +40,7 @@ function meaning(md: string): string {
   return md
     .replace(/\\([!-/:-@[-`{-~])/g, "$1")
     .replace(/^([ \t]*)[*+] /gm, "$1- ")
-    .replace(/^[ \t]*\|.*$/gm, (row) => row.replace(/-{2,}/g, "-").replace(/[ \t]*\|[ \t]*/g, "|"))
+    .replace(/^[ \t]*\|.*$/gm, (row) => row.replace(/-{2,}/g, "-").split("|").map((cell) => cell.trim()).join("|"))
     .replace(/\s+/g, " ")
     .trim();
 }
