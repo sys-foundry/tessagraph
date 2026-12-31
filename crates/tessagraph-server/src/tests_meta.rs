@@ -255,3 +255,63 @@ fn the_types_added_by_a_project_can_be_created() {
     let config = Project::load(&app.root).unwrap().config;
     assert_eq!(config.prefix(tessagraph_core::model::Kind::new("need")), "BES");
 }
+
+fn edited_schema(app: &App, edit: impl FnOnce(&mut Value)) -> anyhow::Result<String> {
+    let mut schema: Value = serde_json::from_str(&crate::schema_json(app)).unwrap();
+    edit(&mut schema);
+    let saved = crate::save_schema(app, &schema.to_string());
+    crate::invalidate_project(app);
+    saved
+}
+
+#[test]
+fn saving_the_types_leaves_the_prefixes_nobody_changed() {
+    let app = app_for("prefix");
+    edited_schema(&app, |_| ()).unwrap();
+    let path = Project::config_path(&app.root);
+    let config = std::fs::read_to_string(&path).unwrap();
+    let by_hand = config.replace("requirement: REQ", "requirement: SYS");
+    assert_ne!(config, by_hand);
+    std::fs::write(&path, &by_hand).unwrap();
+    crate::invalidate_project(&app);
+    edited_schema(&app, |s| s["branding"]["footer"] = json!("Internal")).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), by_hand);
+}
+
+#[test]
+fn a_prefix_never_leads_out_of_the_project() {
+    let app = app_for("escape");
+    let path = Project::config_path(&app.root);
+    let before = std::fs::read_to_string(&path).unwrap();
+    for bad in ["/tmp/out", "../out", "a/b", "a\\b", ".hidden", "A B", "A\nB"] {
+        let saved = edited_schema(&app, |s| s["types"][0]["prefix"] = json!(bad));
+        assert!(saved.is_err(), "{bad:?}");
+    }
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    edited_schema(&app, |s| s["types"][0]["prefix"] = json!("SYS-É_1.a")).unwrap();
+}
+
+#[test]
+fn a_relation_added_to_the_types_can_be_chosen() {
+    let app = app_for("rels");
+    let rows = |app: &App| -> Vec<Value> {
+        let v: Value = serde_json::from_str(&crate::linkrels_json(app).unwrap()).unwrap();
+        v["rows"].as_array().unwrap().clone()
+    };
+    let before = rows(&app);
+    edited_schema(&app, |s| {
+        let links = s["links"].as_array_mut().unwrap();
+        links.push(json!({"id": "refined_by", "label": "Refined by", "from": ["requirement", "arch"], "to": ["testcase"]}));
+        links.push(json!({"id": "see", "label": "See", "from": ["risk"], "to": []}));
+    })
+    .unwrap();
+    let after = rows(&app);
+    assert_eq!(after.len(), before.len() + 3);
+    for row in [
+        json!({"rel": "refined_by", "label": "Refined by", "from": "requirement", "to": "testcase"}),
+        json!({"rel": "refined_by", "label": "Refined by", "from": "arch", "to": "testcase"}),
+        json!({"rel": "see", "label": "See", "from": "risk", "to": ""}),
+    ] {
+        assert!(after.contains(&row), "{row} in {after:?}");
+    }
+}

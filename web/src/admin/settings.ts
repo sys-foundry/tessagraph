@@ -2,7 +2,7 @@
  * is changing, and the difference in words. Nothing is written before
  * `apply`. */
 import { computed, reactive } from "vue";
-import { api, type AttrDef, type DocTypesDto, type SchemaDto, type SettingsDto, type Transitions } from "../api";
+import { api, base, type AttrDef, type DocTypesDto, type SchemaDto, type SettingsDto, type Transitions } from "../api";
 import { humanise, kindLabel } from "../labels";
 import { loadProjects, refreshAll, store } from "../store";
 
@@ -145,11 +145,16 @@ export const refusal = computed<string>(() => {
   return "";
 });
 
-/** Writes what changed. What others changed meanwhile is never overwritten:
- * the settings are read again first. */
+/** Writes what changed, in the project that was open when it started. What
+ * others changed meanwhile is never overwritten: the settings are read again
+ * first. */
 export async function applySettings(): Promise<void> {
   const { former, draft } = admin;
   if (!former || !draft || admin.busy || refusal.value) return;
+  const project = store.projectId;
+  const from = base();
+  const written: (keyof Draft)[] = [];
+  const docs: string[] = [];
   admin.busy = true;
   admin.error = "";
   try {
@@ -157,21 +162,39 @@ export async function applySettings(): Promise<void> {
       admin.error = "Someone else changed the settings since you opened them. Cancel to see theirs, then make your changes again.";
       return;
     }
-    if (!same(draft.schema, former.schema)) await api.putSchema(draft.schema);
+    if (!same(draft.schema, former.schema)) {
+      await api.putSchema(draft.schema, from);
+      written.push("schema");
+    }
     if (!same([draft.workflow, draft.own], [former.workflow, former.own])) {
       const back = Object.keys(former.own).filter((k) => !draft.own[k]);
-      await api.putWorkflow({ default: draft.workflow, types: { ...draft.own, ...Object.fromEntries(back.map((k) => [k, null])) } });
+      await api.putWorkflow({ default: draft.workflow, types: { ...draft.own, ...Object.fromEntries(back.map((k) => [k, null])) } }, from);
+      written.push("workflow", "own");
     }
-    for (const [doc, template] of Object.entries(draft.templates))
-      if (template !== former.templates[doc]) await api.putDocspec(doc, { id: doc, template });
-    if (draft.name !== former.name || draft.accent !== former.accent) await api.putSettings({ name: draft.name.trim(), accent: draft.accent });
+    for (const [doc, template] of Object.entries(draft.templates)) {
+      if (template === former.templates[doc]) continue;
+      await api.putDocspec(doc, { id: doc, template }, from);
+      docs.push(doc);
+    }
+    if (draft.name !== former.name || draft.accent !== former.accent) {
+      await api.putSettings({ name: draft.name.trim(), accent: draft.accent }, from);
+      written.push("name", "accent");
+    }
+    if (project !== store.projectId) return;
     await Promise.all([refreshAll(), loadProjects()]);
     await loadSettings();
     admin.applied = true;
   } catch (err) {
-    // The first parts may be written: the difference is counted from there.
-    const now = await read().catch(() => null);
-    if (now) admin.former = now.draft;
+    if (project !== store.projectId) return;
+    // The parts already written are taken as the server holds them. The others
+    // keep their starting point, so that a second try still sees what someone
+    // else changed.
+    const now = (await read().catch(() => null))?.draft;
+    if (project !== store.projectId) return;
+    for (const side of now ? [former, draft] : []) {
+      Object.assign(side, copy(Object.fromEntries(written.map((part) => [part, now?.[part]]))));
+      for (const doc of docs) side.templates[doc] = now?.templates[doc] ?? "";
+    }
     admin.error = `Not everything was saved: ${messageOf(err)}`;
   } finally {
     admin.busy = false;

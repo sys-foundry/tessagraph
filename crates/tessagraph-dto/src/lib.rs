@@ -422,11 +422,13 @@ pub struct CommentsDto {
     pub approvals: Vec<ApprovalDto>,
 }
 
-/// A traceability relation from the project schema (`links:` section of
-/// `config.yaml`) — typed vocabulary for the "Link A → B" control.
+/// A traceability relation of the project, from one type to another: typed vocabulary for the "Link A → B" control.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LinkRelDto {
     pub rel: String,
+    /// Words shown.
+    #[serde(default)]
+    pub label: String,
     pub from: String,
     pub to: String,
 }

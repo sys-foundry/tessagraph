@@ -2987,6 +2987,15 @@ fn schema_json(app: &App) -> String {
     .to_string()
 }
 
+/// A prefix starts the name of the files of its items: it never leads elsewhere.
+fn check_prefix(prefix: &str) -> Result<()> {
+    let plain = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.');
+    if !prefix.starts_with(char::is_alphanumeric) || !prefix.chars().all(plain) {
+        anyhow::bail!("the prefix `{prefix}` can only hold letters, digits, `-`, `_` and `.`");
+    }
+    Ok(())
+}
+
 fn save_schema(app: &App, body: &str) -> Result<String> {
     let schema: tessagraph_core::schema::Schema =
         serde_json::from_str(body).context("invalid metamodel payload")?;
@@ -2999,10 +3008,20 @@ fn save_schema(app: &App, body: &str) -> Result<String> {
             warnings.push(format!("type `{}`: {w}", t.id));
         }
     }
-    // The displayed identifiers take their prefix from the configuration.
-    let mut cfg = Project::load(&app.root)?.config.clone();
+    // The identifiers take their prefix from the configuration: it follows the
+    // types that are new or renumbered, and only those.
+    let stored = Project::load(&app.root)?;
+    let mut cfg = stored.config.clone();
     let mut renamed = false;
     for t in &schema.types {
+        if stored
+            .schema
+            .object_id(&t.id)
+            .is_some_and(|was| was.prefix == t.prefix)
+        {
+            continue;
+        }
+        check_prefix(&t.prefix).with_context(|| format!("type `{}`", t.id))?;
         if cfg.prefix(t.kind()) != t.prefix {
             cfg.prefixes.insert(t.id.clone(), t.prefix.clone());
             renamed = true;
@@ -3497,18 +3516,35 @@ fn save_workflow(app: &App, body: &str) -> Result<String> {
 }
 
 // ------------------------------------------------------------------ baselines
-/// Link vocabulary of the project schema (`GET /api/linkrels`) — the
-/// `links:` list of `config.yaml` (rel → from/to rule), served typed.
+/// Link vocabulary of the project (`GET /api/linkrels`): the one that the
+/// checks apply, from its metamodel, or from `links:` in `config.yaml` without
+/// one. A relation between several types has a row for each pair; an end open
+/// to any type is empty.
 fn linkrels_json(app: &App) -> Result<String> {
     let project = cached_project(app)?;
     let rows: Vec<tessagraph_dto::LinkRelDto> = project
-        .config
+        .schema
         .links
         .iter()
-        .map(|(rel, rule)| tessagraph_dto::LinkRelDto {
-            rel: rel.clone(),
-            from: rule.from.to_string(),
-            to: rule.to.to_string(),
+        .filter(|l| !project.schema.adopted.contains(&l.id))
+        .flat_map(|l| {
+            let any = [String::new()];
+            let ends = |ids: &[String]| {
+                if ids.is_empty() {
+                    any.to_vec()
+                } else {
+                    ids.to_vec()
+                }
+            };
+            let to = ends(&l.to);
+            ends(&l.from).into_iter().flat_map(move |from| {
+                to.clone().into_iter().map(move |to| tessagraph_dto::LinkRelDto {
+                    rel: l.id.clone(),
+                    label: l.label.clone(),
+                    from: from.clone(),
+                    to,
+                })
+            })
         })
         .collect();
     let total = rows.len();

@@ -48,6 +48,7 @@ watch(() => store.projectId, () => void loadSettings());
 watch(changes, (list) => list.length && (admin.applied = false));
 
 function leave(): void {
+  if (admin.busy) return;
   if (changes.value.length && !window.confirm(`Leave without applying ${count(changes.value.length, "change")}?`)) return;
   store.adminOpen = false;
 }
@@ -58,7 +59,7 @@ function leave(): void {
     <header class="flex h-14 shrink-0 items-center gap-3 border-b border-line bg-surface px-4">
       <img src="../favicon.svg" alt="" width="28" height="28" />
       <strong class="truncate text-[15px]">Administration <span class="font-normal text-ink-soft">{{ store.boot?.project.name }}</span></strong>
-      <button class="leaveadmin btn ml-auto" @click="leave">Back to the documents</button>
+      <button class="leaveadmin btn ml-auto" :disabled="admin.busy" @click="leave">Back to the documents</button>
     </header>
     <div class="flex min-h-0 flex-1 max-md:flex-col">
       <nav aria-label="Settings" class="flex shrink-0 flex-col gap-0.5 overflow-auto border-r border-line bg-surface p-2 text-sm md:w-[264px]">

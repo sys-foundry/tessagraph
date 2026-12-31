@@ -1,6 +1,7 @@
 /** Administration: the changes in words, what is refused, and what is written. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "../api";
+import { api, routing } from "../api";
+import { store } from "../store";
 import { admin, applySettings, cancelSettings, changes, differences, idFrom, loadSettings, newAttr, refusal, type Draft } from "../admin/settings";
 
 const server = vi.hoisted(() => ({
@@ -64,7 +65,7 @@ describe("administration settings", () => {
   it("writes only the part that changed", async () => {
     draft().accent = "plum";
     await applySettings();
-    expect(api.putSettings).toHaveBeenCalledWith({ name: "ACME", accent: "plum" });
+    expect(api.putSettings).toHaveBeenCalledWith({ name: "ACME", accent: "plum" }, "/api");
     expect(api.putSchema).not.toHaveBeenCalled();
     expect(api.putWorkflow).not.toHaveBeenCalled();
     expect(admin.applied).toBe(true);
@@ -80,6 +81,52 @@ describe("administration settings", () => {
     cancelSettings();
     await vi.waitFor(() => expect(draft().name).toBe("Changed by a colleague"));
     expect(admin.error).toBe("");
+  });
+
+  it("keeps what someone else changed while a save failed, when it is tried again", async () => {
+    draft().accent = "plum";
+    vi.mocked(api.putSettings).mockImplementationOnce(async () => {
+      server.schema.types[0]!.attrs.push(newAttr("Theirs", "text", [], []) as never);
+      throw new Error("HTTP 503: busy");
+    });
+    await applySettings();
+    expect(admin.error).toContain("busy");
+    expect(changes.value).toEqual(["Main colour: plum"]);
+    await applySettings();
+    expect(api.putSchema).not.toHaveBeenCalled();
+    expect(admin.error).toContain("Someone else");
+  });
+
+  it("does not write again the parts saved before a failure", async () => {
+    draft().accent = "plum";
+    draft().workflow.draft = [];
+    vi.mocked(api.putWorkflow).mockImplementation(async (body) => {
+      Object.assign(server.workflow, { default: clone(body.default) });
+      return {};
+    });
+    vi.mocked(api.putSettings).mockRejectedValueOnce(new Error("HTTP 503: busy"));
+    await applySettings();
+    expect(changes.value).toEqual(["Main colour: plum"]);
+    await applySettings();
+    expect(api.putWorkflow).toHaveBeenCalledTimes(1);
+    expect(api.putSettings).toHaveBeenCalledTimes(2);
+    expect(admin.applied).toBe(true);
+  });
+
+  it("writes everything in the project that was open when it started", async () => {
+    routing.projectId = "p1";
+    draft().accent = "plum";
+    draft().workflow.draft = [];
+    vi.mocked(api.putWorkflow).mockImplementationOnce(async () => {
+      store.projectId = routing.projectId = "p2";
+      return {};
+    });
+    await applySettings();
+    expect(vi.mocked(api.putWorkflow).mock.calls[0]?.[1]).toBe("/api/p/p1");
+    expect(vi.mocked(api.putSettings).mock.calls[0]?.[1]).toBe("/api/p/p1");
+    expect(admin.applied).toBe(false);
+    store.projectId = "p1";
+    routing.projectId = "";
   });
 
   it("makes an identifier from a name", () => {

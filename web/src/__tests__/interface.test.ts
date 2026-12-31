@@ -82,7 +82,7 @@ function answer(method: string, path: string, body: Record<string, unknown>): un
     },
     "/items": { items: s.items, total: s.items.length },
     "/uidmap": {},
-    "/linkrels": { rows: [{ rel: "verified_by", from: "requirement", to: "testcase" }], total: 1 },
+    "/linkrels": { rows: s.schema.links.map((l) => ({ rel: l.id, label: l.label, from: l.from[0], to: l.to[0] })), total: s.schema.links.length },
     "/doctree": s.doctree,
     "/baselines": { rows: s.baselines },
     "/trash": { items: s.trash },
@@ -436,6 +436,7 @@ describe("administration", () => {
     const [schema] = written("/schema") as [typeof server.schema];
     expect(schema.types.at(-1)).toMatchObject({ id: "safety_goal", prefix: "SG", attrs: [{ id: "level", type: "enum", options: ["low", "high"], required: true }] });
     expect(schema.links.at(-1)).toMatchObject({ id: "refined_by", from: ["safety_goal"], to: ["requirement"] });
+    expect(store.linkRels.at(-1)).toEqual({ rel: "refined_by", label: "Refined by", from: "safety_goal", to: "requirement" });
     expect(written("/settings")).toEqual([]);
   });
 

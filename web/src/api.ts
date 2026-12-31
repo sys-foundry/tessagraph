@@ -23,8 +23,11 @@ export interface LinkDto {
   to: string;
 }
 
+/** One row for each pair of types that the relation joins. */
 export interface LinkRelDto {
   rel: string;
+  /** Words shown. */
+  label?: string;
   from: string;
   to: string;
 }
@@ -191,7 +194,7 @@ export interface PatchBody {
  * and on every switch; all business requests go under
  * `/api/p/<projectId>/...`. Empty -> `/api` (default project). */
 export const routing = { projectId: "" };
-const base = (): string => (routing.projectId ? `/api/p/${routing.projectId}` : "/api");
+export const base = (): string => (routing.projectId ? `/api/p/${routing.projectId}` : "/api");
 /** Business fetch: automatic per-project prefix. */
 /** v0.1.11 — concurrency limiter: the boot fires ~30 requests in
  * a burst (bootstrap, doc, 23 item bodies, items, linkrels, doctree...).
@@ -363,12 +366,12 @@ export interface ProjectsDto {
   projects: ProjectInfoDto[];
 }
 
-const put = (path: string, body: unknown): Promise<Record<string, unknown>> =>
+const put = (path: string, body: unknown, from?: string): Promise<Record<string, unknown>> =>
   jfetch(path, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
-  }).then((r) => json<Record<string, unknown>>(r));
+  }, from).then((r) => json<Record<string, unknown>>(r));
 
 export const api = {
   /** v0.1.11 — projects: registry level, NEVER scoped. Goes through the
@@ -383,12 +386,12 @@ export const api = {
     }).then((r) => json<ProjectInfoDto>(r)),
 
   settings: () => jfetch("/settings").then((r) => json<SettingsDto>(r)),
-  putSettings: (body: { name: string; accent: string }) => put("/settings", body),
+  putSettings: (body: { name: string; accent: string }, from?: string) => put("/settings", body, from),
   schema: () => jfetch("/schema").then((r) => json<SchemaDto>(r)),
-  putSchema: (body: Pick<SchemaDto, "types" | "links" | "branding">) => put("/schema", body),
+  putSchema: (body: Pick<SchemaDto, "types" | "links" | "branding">, from?: string) => put("/schema", body, from),
   workflow: () => jfetch("/workflow").then((r) => json<WorkflowDto>(r)),
   /** A `null` type follows the common rules again. */
-  putWorkflow: (body: { default: Transitions; types: Record<string, Transitions | null> }) => put("/workflow", body),
+  putWorkflow: (body: { default: Transitions; types: Record<string, Transitions | null> }, from?: string) => put("/workflow", body, from),
   doctypes: () => jfetch("/doctypes").then((r) => json<DocTypesDto>(r)),
   exportPreviewUrl: (doc: string) => `${base()}/export/preview?doc=${encodeURIComponent(doc)}`,
 
@@ -469,12 +472,7 @@ export const api = {
     }).then((r) => json<Record<string, unknown>>(r)),
   docspec: (id: string) =>
     jfetch(`docspec/${encodeURIComponent(id)}`).then((r) => json<Record<string, unknown>>(r)),
-  putDocspec: (id: string, spec: Record<string, unknown>) =>
-    jfetch(`docspec/${encodeURIComponent(id)}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(spec),
-    }).then((r) => json<Record<string, unknown>>(r)),
+  putDocspec: (id: string, spec: Record<string, unknown>, from?: string) => put(`docspec/${encodeURIComponent(id)}`, spec, from),
 
   /** Item creation (`POST /api/item`) — returns the new item's id. */
   createItem: async (payload: { kind: string; title: string; doc?: string; attrs?: Record<string, string> }, from = base()): Promise<string> => {

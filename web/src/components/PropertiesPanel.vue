@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { watch, reactive, computed, ref, type Ref } from "vue";
-import { humanise, kindLabel } from "../labels";
+import { humanise, relLabel, kindLabel } from "../labels";
 import { goToItem, store, uidOf, selectedItem, pastState, editField, pushAttr, removeLink, pushLinks } from "../store";
 import { api, type HistoryDto, type CommentsDto } from "../api";
 
@@ -104,6 +104,7 @@ const attrs = computed(() => Object.entries(selectedItem.value?.attrs ?? {}));
 /** v0.1.20 — creation / edit of outgoing links (traceability):
  * rel from the typed vocabulary (store.linkRels), target picked among
  * items (datalist). Same PENDING queue as the other edits. */
+const relations = computed(() => [...new Set(store.linkRels.map((r) => r.rel))]);
 const newRel = ref(store.linkRels[0]?.rel ?? "derived_from");
 const newTo = ref("");
 const editing = ref("");
@@ -181,13 +182,13 @@ function applyEditLink(id: string, oldRel: string, oldTo: string): void {
           <div v-for="l in links" :key="l.rel + l.to" class="mt-0.5 flex items-center gap-1">
             <template v-if="!frozen && editing === l.rel + '|' + l.to">
               <select v-model="editRel" class="linkeditrel h-8 min-w-0 rounded border border-line bg-surface text-xs" :aria-label="'Edited relation of ' + selectedItem.id">
-                <option v-for="r in store.linkRels" :key="r.rel" :value="r.rel">{{ humanise(r.rel) }}</option>
+                <option v-for="r in relations" :key="r" :value="r">{{ relLabel(r) }}</option>
               </select>
               <input v-model="editTo" list="tessagraph-item-ids" class="linkeditto h-8 min-w-0 flex-1 rounded border border-line bg-surface px-1 text-xs" :aria-label="'New target (was: ' + l.to + ')'" @keydown.enter="applyEditLink(selectedItem!.id, l.rel, l.to)" @keydown.escape="editing = ''" />
               <button class="h-5 w-5 rounded text-accent hover:bg-accent-soft" title="Apply edited link" @click="applyEditLink(selectedItem!.id, l.rel, l.to)">✓</button>
             </template>
             <template v-else>
-              <button class="linkgo flex-1 truncate rounded px-1 text-left text-accent hover:bg-accent-soft" :title="'Open ' + l.to" @click="goToItem(l.to)"><span class="block text-xs text-ink-soft">{{ humanise(l.rel) }}</span>{{ titleOf(l.to) }}</button>
+              <button class="linkgo flex-1 truncate rounded px-1 text-left text-accent hover:bg-accent-soft" :title="'Open ' + l.to" @click="goToItem(l.to)"><span class="block text-xs text-ink-soft">{{ relLabel(l.rel) }}</span>{{ titleOf(l.to) }}</button>
               <button v-if="!frozen" class="h-5 w-5 rounded text-ink-soft hover:bg-accent-soft" :title="'Edit ' + l.rel + ' → ' + l.to" @click="startEditLink(l.rel, l.to)">✎</button>
               <button v-if="!frozen" class="h-5 w-5 rounded text-ink-soft hover:bg-accent-soft" :title="'Remove ' + l.rel" @click="removeLink(selectedItem!.id, l.rel, l.to)">×</button>
             </template>
@@ -195,7 +196,7 @@ function applyEditLink(id: string, oldRel: string, oldTo: string): void {
           <p v-if="links.length === 0" class="text-ink-soft">No link yet.</p>
           <div v-if="!frozen" class="mt-1 flex items-center gap-1">
             <select v-model="newRel" class="linknewrel h-8 min-w-0 rounded border border-line bg-surface text-xs" aria-label="New link relation">
-              <option v-for="r in store.linkRels" :key="r.rel" :value="r.rel">{{ humanise(r.rel) }}</option>
+              <option v-for="r in relations" :key="r" :value="r">{{ relLabel(r) }}</option>
             </select>
             <input v-model="newTo" list="tessagraph-item-ids" placeholder="Number" class="linknewto h-8 min-w-0 flex-1 rounded border border-line bg-surface px-1 text-xs" aria-label="New link target" @keydown.enter="addLink" />
             <button class="subbtn text-accent" data-testid="link-add" title="Add the link" @click="addLink">+ Link</button>

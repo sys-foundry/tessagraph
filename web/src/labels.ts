@@ -7,6 +7,11 @@ export function humanise(id: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/** Name of a relation, as the project calls it. */
+export function relLabel(rel: string): string {
+  return store.linkRels.find((r) => r.rel === rel)?.label || humanise(rel);
+}
+
 /** Name of an item type, as the project calls it. */
 export function kindLabel(kind: string): string {
   return store.boot?.kinds.find((k) => k.kind === kind)?.label ?? humanise(kind);

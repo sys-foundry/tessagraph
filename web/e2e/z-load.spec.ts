@@ -67,7 +67,7 @@ test.describe.serial("20k load", () => {
   test("large document (167 items): title, table of contents, full rendering", async ({ page }) => {
     await page.goto("/");
     await waitReady(page);
-    await page.locator("header select").first().selectOption("DD-D001");
+    await page.locator(".docselect").selectOption("DD-D001");
     await expect(page.locator(".doctitle")).toContainText("Design decision", { timeout: 60_000 });
     await expect(page.locator(".docpage")).toContainText("DD-00167", { timeout: 60_000 });
     for (const s of [1, 2, 3, 4]) {
@@ -188,7 +188,7 @@ test.describe.serial("20k load", () => {
   test("native redline in the editor: inline compare rendered from the baseline", async ({ page }) => {
     await page.goto("/");
     await waitReady(page);
-    await page.locator("header select").first().selectOption("DD-D001");
+    await page.locator(".docselect").selectOption("DD-D001");
     await page.waitForTimeout(800);
     // v0.1.15 — the real user path: loadCompare from the store (same code
     // as the Baselines modal "Compare" click). The raw DTO injection

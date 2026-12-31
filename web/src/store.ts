@@ -998,7 +998,15 @@ export async function refreshAll(): Promise<void> {
   if (!known(store.docId)) store.docId = store.boot.docs[0]?.id ?? "";
   if (!known(store.split.docId)) store.split.docId = store.docId;
   await reload();
+  await loadLinkRels();
   await loadDoctree();
+}
+
+/** Relations that a link can have. The last ones stay when they cannot be read. */
+async function loadLinkRels(): Promise<void> {
+  const project = routing.projectId;
+  const rels = await api.linkrels().catch(() => null);
+  if (rels && project === routing.projectId) store.linkRels = rels.rows;
 }
 
 /** Opening / closing the Split View: automatic collapse of the side
