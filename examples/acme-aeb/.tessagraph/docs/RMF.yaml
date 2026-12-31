@@ -1,0 +1,17 @@
+id: RMF
+title: Risk Management File
+template: risk
+description: ''
+sections:
+- id: 1-hazard-analysis
+  title: 1 Hazard analysis
+  items:
+  - RSK-0001
+  - RSK-0002
+  - RSK-0003
+- id: 2-change-control
+  title: 2 Change control
+  items:
+  - CHG-0001
+release: null
+revision: 1

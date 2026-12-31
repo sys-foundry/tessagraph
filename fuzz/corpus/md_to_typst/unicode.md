@@ -1,0 +1,1 @@
+A ≤ and a ± in a sentence, a 中 and an arrow →.\n

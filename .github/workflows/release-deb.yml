@@ -1,0 +1,188 @@
+name: Release — Debian 13 package (.deb)
+
+# Builds the package in a Debian 13 container, installs and uses it in a
+# clean one, then attaches it to the GitHub release:
+# - on every v* tag push;
+# - on demand ("Run workflow" in the Actions tab): publishes the version of
+#   main and creates its tag, or packages an existing tag;
+# - on a pull request, everything but the publication.
+
+on:
+  push:
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to publish (e.g. v0.1.0); by default, the version in Cargo.toml'
+        required: false
+        default: ''
+      notes:
+        description: 'Release notes (markdown); by default, the section of CHANGELOG.md'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # What to package: `tag` is empty on a pull request, `new` says that the tag
+  # does not exist yet and is created with the release.
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      ref: ${{ steps.version.outputs.ref }}
+      tag: ${{ steps.version.outputs.tag }}
+      new: ${{ steps.version.outputs.new }}
+    steps:
+      - name: Checkout the version and the changelog
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Choose the tag and the commit
+        id: version
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: bash scripts/release-ref.sh >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    runs-on: ubuntu-latest
+    container: debian:13
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl dpkg-dev git libssl-dev pkg-config xz-utils
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Install Node.js 22 (frontend)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Build the package
+        run: |
+          cargo install cargo-deb --version 3.8.0 --locked
+          bash scripts/build-deb.sh
+
+      - name: Compute SHA-512 checksums
+        run: |
+          sha512sum tessagraph_*_amd64.deb > SHA512SUMS
+          sha512sum --check --strict SHA512SUMS
+
+      - name: Keep the package
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: debian-package
+          path: |
+            tessagraph_*_amd64.deb
+            SHA512SUMS
+          if-no-files-found: error
+
+  test:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    container: debian:13
+    steps:
+      - name: Checkout the test script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Fetch the package
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: debian-package
+
+      - name: Install it on a clean Debian 13 and use it
+        run: |
+          sha512sum --check --strict SHA512SUMS
+          bash scripts/test-deb.sh tessagraph_*_amd64.deb
+
+  publish:
+    if: github.event_name != 'pull_request'
+    needs: [prepare, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout the changelog
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          persist-credentials: false
+
+      - name: Fetch the package
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: debian-package
+
+      - name: Attach the package and checksums to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          NEW: ${{ needs.prepare.outputs.new }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          sha512sum --check --strict SHA512SUMS
+          DEB="tessagraph_${TAG#v}_amd64.deb"
+          [ -f "$DEB" ] || { echo "the package version does not match the tag $TAG" >&2; exit 1; }
+          # A new tag goes on the commit that was tested. The creation fails if
+          # the tag appeared since, or on a second attempt: the check decides.
+          COMMIT="$(git rev-parse HEAD)"
+          if [ "$NEW" = "true" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$COMMIT" > /dev/null || true
+          fi
+          TAGGED="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)"
+          [ "$TAGGED" = "$COMMIT" ] || { echo "$TAG is on $TAGGED, the package was built from $COMMIT" >&2; exit 1; }
+          DRAFT="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2> /dev/null || true)"
+          if [ "$DRAFT" = "true" ]; then
+            # Left by an interrupted run: it gets the files of this one.
+            gh release upload "$TAG" "$DEB" SHA512SUMS --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" --draft=false --verify-tag --repo "$GITHUB_REPOSITORY"
+          elif [ "$DRAFT" = "false" ]; then
+            # Never delete a release: its tag could not be used again. A file
+            # it already has is the reference, only the missing ones are sent.
+            PRESENT="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+            MISSING=()
+            for FILE in "$DEB" SHA512SUMS; do
+              if grep -qxF "$FILE" <<< "$PRESENT"; then
+                gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$FILE" --clobber
+              else
+                MISSING+=("$FILE")
+              fi
+            done
+            [[ " ${MISSING[*]} " != *" SHA512SUMS "* ]] || sha512sum "$DEB" > SHA512SUMS
+            sha512sum --check --strict SHA512SUMS
+            if [ "${#MISSING[@]}" -gt 0 ]; then
+              gh release upload "$TAG" "${MISSING[@]}" --repo "$GITHUB_REPOSITORY"
+            fi
+          else
+            # Without notes, those of the version in CHANGELOG.md.
+            if [ -n "$NOTES" ]; then
+              printf '%s\n' "$NOTES" > release-notes.md
+            else
+              awk -v head="## [${TAG#v}]" 'index($0, "## ") == 1 { on = (index($0, head) == 1); next } on' \
+                CHANGELOG.md > release-notes.md
+            fi
+            grep -q '[^[:space:]]' release-notes.md || { echo "no notes for $TAG in CHANGELOG.md" >&2; exit 1; }
+            gh release create "$TAG" "$DEB" SHA512SUMS --verify-tag --title "$TAG" \
+              --notes-file release-notes.md --repo "$GITHUB_REPOSITORY"
+          fi

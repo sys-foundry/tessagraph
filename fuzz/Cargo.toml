@@ -1,0 +1,24 @@
+[package]
+name = "tessagraph-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+[dependencies.tessagraph-core]
+path = "../crates/tessagraph-core"
+
+[[bin]]
+name = "md_to_typst"
+path = "fuzz_targets/md_to_typst.rs"
+test = false
+doc = false
+bench = false
+
+# Detached from the workspace: the root does not compile it (nightly required).
+[workspace]

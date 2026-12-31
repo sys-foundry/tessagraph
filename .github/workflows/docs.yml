@@ -1,0 +1,40 @@
+name: Documentation links
+
+# Checks every link, anchor and image of the Markdown files: on a pull request
+# that touches them, and every week for sites that move.
+on:
+  pull_request:
+    paths: [ '**/*.md', 'docs/**', 'lychee.toml', '.github/workflows/docs.yml' ]
+  schedule:
+    - cron: '41 5 * * 1' # every Monday 05:41 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  LYCHEE_VERSION: '0.25.0'
+  LYCHEE_SHA512: 'eda19ce824329277315c73bd12cb9154500c456ecd57c01bb4d091eefc9bb8156d25e60dcf6d03c3dc8e848af3d686bec539dbd37f0ec3f5376e9a6655d0dca5'
+
+jobs:
+  links:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install lychee
+        run: |
+          curl -fsSL --retry 3 --proto '=https' -o "$RUNNER_TEMP/lychee.tar.gz" \
+            "https://github.com/lycheeverse/lychee/releases/download/lychee-v${LYCHEE_VERSION}/lychee-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$LYCHEE_SHA512  $RUNNER_TEMP/lychee.tar.gz" | sha512sum --check --strict -
+          mkdir "$RUNNER_TEMP/lychee"
+          tar -xzf "$RUNNER_TEMP/lychee.tar.gz" -C "$RUNNER_TEMP/lychee" --strip-components 1
+
+      - name: Check the links
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: '"$RUNNER_TEMP/lychee/lychee" --config lychee.toml --no-progress .'

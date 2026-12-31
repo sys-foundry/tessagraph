@@ -1,0 +1,15 @@
+[package]
+name = "tessagraph-layout"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Automatic diagram layout (elkrs), ISO 7200 folios, deterministic SVG"
+
+[dependencies]
+tessagraph-core = { path = "../tessagraph-core", version = "0.1.0" }
+anyhow = "1"
+svg = "0.18"
+
+[lints]
+workspace = true

@@ -1,0 +1,203 @@
+<h1 align="center">Tessagraph</h1>
+
+<p align="center"><strong>Requirements management and traceability, with git as the database.</strong></p>
+
+<p align="center">
+  <a href="https://github.com/sys-foundry/tessagraph/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/sys-foundry/tessagraph/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://sonarcloud.io/project/overview?id=sys-foundry_tessagraph"><img alt="SonarCloud quality gate" src="https://sonarcloud.io/api/project_badges/measure?project=sys-foundry_tessagraph&amp;metric=alert_status"></a>
+  <a href="https://sonarcloud.io/component_measures?id=sys-foundry_tessagraph&amp;metric=coverage"><img alt="Test coverage" src="https://sonarcloud.io/api/project_badges/measure?project=sys-foundry_tessagraph&amp;metric=coverage"></a>
+  <a href="https://github.com/sys-foundry/tessagraph/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/sys-foundry/tessagraph?label=release"></a>
+  <a href="#licence"><img alt="Licence: MIT or Apache-2.0" src="https://img.shields.io/badge/licence-MIT_or_Apache--2.0-2b3630"></a>
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="docs/getting-started.md">Getting started</a> ·
+  <a href="docs/README.md">Documentation</a> ·
+  <a href="ROADMAP.md">Roadmap</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
+
+<p align="center">
+  <img src="docs/images/document-view.png" width="900" alt="Tessagraph document view: a software requirements specification with its sections, statuses and revisions">
+</p>
+
+Tessagraph is an application lifecycle management (ALM) tool for teams that must
+prove what they built: requirements, architecture, tests, risks and the links
+between them. Each object is a Markdown file in a git repository. A single
+program written in Rust checks the links, serves the web interface and prints
+the documents.
+
+Your data stays readable without Tessagraph: a requirement change is a
+`git diff`, a baseline is a revision, and an archive opens in a text editor.
+
+> [!IMPORTANT]
+> Tessagraph 0.1 is a young project. The web server has **no authentication**:
+> it listens on your own machine only, unless you decide otherwise. Read
+> [Project status](#project-status) before you use it for a team.
+
+## What it does
+
+| | |
+|---|---|
+| **Write in documents or in tables**<br>The same objects appear as a specification and as an editable grid. Changes wait in one queue and `Ctrl+S` saves them together. | <a href="docs/images/grid-view.png"><img src="docs/images/grid-view.png" width="420" alt="Grid view of the same specification"></a> |
+| **Trace from requirement to evidence**<br>Typed links, coverage matrix, impact analysis, orphan and cycle detection, and suspect objects when a test fails. | <a href="docs/images/traceability-pdf.png"><img src="docs/images/traceability-pdf.png" width="420" alt="Traceability matrix and coverage analysis, printed as PDF"></a> |
+| **Print documents that stand on their own**<br>Specifications, test reports, risk files and matrices come out as PDF, from Typst templates that you can edit. | <a href="docs/images/specification-pdf.png"><img src="docs/images/specification-pdf.png" width="420" alt="Page of a specification printed as PDF"></a> |
+| **Draw the links**<br>Diagrams are split over A3 or A4 sheets with an ISO 7200 title block and cross-references between sheets. | <a href="docs/images/diagram-view.png"><img src="docs/images/diagram-view.png" width="420" alt="Traceability diagram in the web interface"></a> |
+
+It also provides:
+
+- **Baselines and redlines**: freeze a state, verify it later, and compare two
+  states on screen or as a PDF.
+- **A workflow for each object type**: allowed transitions, required attributes
+  and link rules are declared in a versioned YAML file.
+- **Reviews**: comments, approvals, and a sealed PDF review file.
+- **Release gate**: `tessagraph gate` fails when a rule is broken or when a
+  mandatory requirement is not verified. It is made for a CI pipeline.
+- **Excel exchange**: export a document to `.xlsx`, import rows from `.xlsx`.
+- **Several projects in one server**, with `--projects-dir`.
+
+No account, no telemetry, and no external request from the web interface.
+
+## Install
+
+### Debian 13
+
+Download `tessagraph_<version>_amd64.deb` and `SHA512SUMS` from the
+[releases page](https://github.com/sys-foundry/tessagraph/releases) into the
+same folder, then:
+
+```sh
+sha512sum --check SHA512SUMS
+sudo apt install ./tessagraph_*_amd64.deb
+```
+
+The package includes Typst, which produces the PDF documents.
+
+### From source
+
+You need git, a C compiler, `pkg-config`, the OpenSSL headers (`libssl-dev`),
+current stable [Rust](https://www.rust-lang.org/tools/install) and
+[Node.js](https://nodejs.org/) 22:
+
+```sh
+git clone https://github.com/sys-foundry/tessagraph
+cd tessagraph
+bash scripts/build-web.sh        # web interface, then target/release/tessagraph
+```
+
+> [!NOTE]
+> `cargo install --git` compiles, but leaves out the web interface, because that
+> interface is built by the script above. PDF documents also need the
+> [Typst](https://github.com/typst/typst/releases) program on your `PATH`.
+
+## Try it
+
+Open the example project, an emergency braking controller with 23 objects.
+From a clone of this repository:
+
+```sh
+tessagraph --root examples/acme-aeb serve
+```
+
+Then open <http://localhost:7801>. To start your own project:
+
+```sh
+tessagraph --root my-project init "My project" --key DEMO
+tessagraph --root my-project new requirement "Stop within 40 m" \
+    --doc SRS --section "1 Braking" -a priority=must -a verification=test
+tessagraph --root my-project serve
+```
+
+If you built from source, use `target/release/tessagraph` in place of
+`tessagraph`. [Getting started](docs/getting-started.md) goes from this first
+requirement to a baseline and a printed specification.
+
+## What an object looks like
+
+```markdown
+---
+id: REQ-0002
+kind: requirement
+title: Trigger emergency braking within 120 ms
+status: approved
+revision: 4
+owner: controls
+doc: SRS
+section: 2.1 Threat detection
+attrs:
+  priority: must
+  verification: test
+links:
+- rel: verified_by
+  to: TC-0002
+---
+
+Once a threat is confirmed, the function shall request a deceleration of at
+least 0.8 g within **120 ms**.
+```
+
+Long lists can live in CSV or TOML tables instead. See
+[Configuration](docs/configuration.md).
+
+## Coming from Polarion or Codebeamer
+
+Tessagraph aims at the everyday core of these tools, not at every feature.
+
+| What you use there | What you use here |
+|---|---|
+| Work item, tracker item | One Markdown file, or one row of a table |
+| LiveDoc, document | Document view, printed with a Typst template |
+| Link roles, traceability | Typed links, checked in both directions |
+| Baseline | Frozen list of hashes, tied to a git or jj revision |
+| Workflow | Transitions in `.tessagraph/config.yaml`, per object type |
+| Document comparison | Redline on screen or as PDF |
+| Server and database | One program and a git repository |
+
+## How it is built
+
+```
+items/*.md, tables/   ──▶  index (SQLite)  ──▶  HTTP server  ──▶  web interface (Vue 3)
+ source of truth, git       rebuilt from           │
+                            the files              └──▶  Typst  ──▶  PDF, SVG
+```
+
+The server and the command line share the same Rust core. The web interface is
+written in TypeScript with Vue 3 and embedded in the program.
+[Architecture](docs/ARCHITECTURE.md) describes the crates and the data model;
+the [design rationale](docs/architecture-rationale.md) explains the choices.
+
+## Project status
+
+Version 0.1.0 is the first public release. File formats can still change before
+1.0; the [changelog](CHANGELOG.md) will say so.
+
+- **No authentication, no access rights** in the web server. To share it, put a
+  proxy that authenticates users in front of it, and see
+  [Exposing the server](docs/user-manual.md#exposing-the-server).
+- **PostgreSQL is experimental.** The command line can copy the index to
+  PostgreSQL and query it. The web server does not use it.
+- **Tested on Linux x86-64.** Other systems are not covered by the CI.
+- **Not certified.** Tessagraph helps you to prepare evidence for a standard; it
+  is not itself a qualified tool, and its seal is not a qualified electronic
+  signature.
+
+Measured limits are in [Benchmark](docs/benchmark.md), planned work in the
+[roadmap](ROADMAP.md).
+
+## Contributing and support
+
+Bug reports and ideas are welcome in the
+[issues](https://github.com/sys-foundry/tessagraph/issues). Read
+[CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request. Report a
+vulnerability in private, as explained in [SECURITY.md](SECURITY.md).
+
+## Licence
+
+Tessagraph is free software, available under the [MIT](LICENSE) or
+[Apache-2.0](LICENSE-APACHE) licence, at your choice. Embedded components keep
+their own licences, listed in
+[third-party licences](crates/tessagraph-server/assets/vendor/THIRD-PARTY-LICENSES.md).
+
+Polarion and Codebeamer are trademarks of their owners. Tessagraph is an
+independent project, with no link to them.

@@ -1,0 +1,17 @@
+id: review-1.0
+title: Milestone review 1.0
+description: ''
+selection:
+  type: explicit
+  ids:
+  - ACME-00005
+  - ACME-00006
+  - ACME-00009
+  - ACME-00016
+  - ACME-00017
+  - ACME-00013
+  locked: true
+release:
+  revision: 1
+  baseline: v1.0
+  date: 2026-11-29
