@@ -3,7 +3,8 @@ name: Release — Debian 13 package (.deb)
 # Builds the package in a Debian 13 container, installs and uses it in a
 # clean one, then attaches it to the GitHub release:
 # - on every v* tag push;
-# - on demand (workflow_dispatch) for an existing tag;
+# - on demand ("Run workflow" in the Actions tab): publishes the version of
+#   main and creates its tag, or packages an existing tag;
 # - on a pull request, everything but the publication.
 
 on:
@@ -14,8 +15,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing tag to package (e.g. v0.1.0)'
-        required: true
+        description: 'Tag to publish (e.g. v0.1.0); by default, the version in Cargo.toml'
+        required: false
+        default: ''
       notes:
         description: 'Release notes (markdown); by default, the section of CHANGELOG.md'
         required: false
@@ -28,7 +30,28 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # What to package: `tag` is empty on a pull request, `new` says that the tag
+  # does not exist yet and is created with the release.
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      ref: ${{ steps.version.outputs.ref }}
+      tag: ${{ steps.version.outputs.tag }}
+      new: ${{ steps.version.outputs.new }}
+    steps:
+      - name: Checkout the version and the changelog
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Choose the tag and the commit
+        id: version
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: bash scripts/release-ref.sh >> "$GITHUB_OUTPUT"
+
   build:
+    needs: prepare
     runs-on: ubuntu-latest
     container: debian:13
     steps:
@@ -41,7 +64,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ needs.prepare.outputs.ref }}
           persist-credentials: false
 
       - name: Install Rust toolchain
@@ -72,14 +95,14 @@ jobs:
           if-no-files-found: error
 
   test:
-    needs: build
+    needs: [prepare, build]
     runs-on: ubuntu-latest
     container: debian:13
     steps:
       - name: Checkout the test script
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ needs.prepare.outputs.ref }}
           sparse-checkout: scripts
           persist-credentials: false
 
@@ -95,7 +118,7 @@ jobs:
 
   publish:
     if: github.event_name != 'pull_request'
-    needs: test
+    needs: [prepare, test]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -103,7 +126,7 @@ jobs:
       - name: Checkout the changelog
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ needs.prepare.outputs.ref }}
           persist-credentials: false
 
       - name: Fetch the package
@@ -114,7 +137,8 @@ jobs:
       - name: Attach the package and checksums to the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag || github.ref_name }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          NEW: ${{ needs.prepare.outputs.new }}
           NOTES: ${{ inputs.notes }}
         run: |
           sha512sum --check --strict SHA512SUMS
@@ -146,6 +170,13 @@ jobs:
                 CHANGELOG.md > release-notes.md
             fi
             grep -q '[^[:space:]]' release-notes.md || { echo "no notes for $TAG in CHANGELOG.md" >&2; exit 1; }
-            gh release create "$TAG" "$DEB" SHA512SUMS --verify-tag --title "$TAG" \
+            # The files are attached to a draft, published once complete. A new
+            # tag is created at that moment, on the commit that was tested.
+            if [ "$NEW" = "true" ]; then
+              ON=(--target "$(git rev-parse HEAD)")
+            else
+              ON=(--verify-tag)
+            fi
+            gh release create "$TAG" "$DEB" SHA512SUMS "${ON[@]}" --title "$TAG" \
               --notes-file release-notes.md --repo "$GITHUB_REPOSITORY"
           fi

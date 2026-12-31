@@ -25,7 +25,7 @@ remarks are dealt with.
 
 | Workflow | Trigger | Purpose |
 |---|---|---|
-| `release-deb.yml` | Each `v*` tag, each pull request to `main`, or by hand on an existing tag | Builds the package in a Debian 13 container, installs and uses it in a clean one, then attaches it and `SHA512SUMS` to the release. On a pull request, it does not publish |
+| `release-deb.yml` | Each `v*` tag, each pull request to `main`, or by hand | Builds the package in a Debian 13 container, installs and uses it in a clean one, then attaches it and `SHA512SUMS` to the release. On a pull request, it does not publish. By hand, it publishes the version of `main` and creates its tag, or packages an existing tag |
 | `docs.yml` | Pull request that changes the documentation, and each Monday | Checks links, anchors and images |
 | `scorecard.yml` | Push to `main`, and each Tuesday | Computes the OpenSSF supply-chain score |
 | `coderabbit-trigger.yml` | By hand | Asks CodeRabbit to review the open pull requests |
