@@ -25,7 +25,7 @@ remarks are dealt with.
 
 | Workflow | Trigger | Purpose |
 |---|---|---|
-| `release-deb.yml` | Each `v*` tag, each pull request to `main`, or by hand | Builds the package in a Debian 13 container, installs and uses it in a clean one, then builds the container image from it and uses that too. Attaches the package and `SHA512SUMS` to the release, and sends the image to `ghcr.io`. On a pull request, it does not publish. By hand, it publishes the version of `main` and creates its tag, or packages an existing tag |
+| `release-deb.yml` | Each `v*` tag, each pull request to `main`, or by hand | Builds the package in a Debian 13 container, installs and uses it in a clean one, then builds the container image from it and uses that too. Attaches the package and `SHA512SUMS` to the release, and sends the image to `ghcr.io`. On a pull request, it does not publish. By hand, it publishes the version of `main` and creates its tag, or completes the release of an existing tag |
 | `docs.yml` | Pull request that changes the documentation, and each Monday | Checks links, anchors and images |
 | `scorecard.yml` | Push to `main`, and each Tuesday | Computes the OpenSSF supply-chain score |
 | `coderabbit-trigger.yml` | By hand | Asks CodeRabbit to review the open pull requests |
@@ -36,6 +36,13 @@ To check the image on your machine, put a package next to the `Dockerfile`, then
 docker build -t tessagraph .
 bash scripts/test-image.sh tessagraph <version>
 ```
+
+### If a release stops halfway
+
+A published release is final: the workflow checks it and never changes it. If the
+image did not reach `ghcr.io`, open the run and choose **Re-run failed jobs**: the
+image that was tested is sent again. If its artifact has expired, run the workflow
+by hand with the tag: the image is then built from the published package.
 
 ## Run it locally
 
