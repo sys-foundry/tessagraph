@@ -22,7 +22,7 @@ rayon = "1"
 toml = "1.2"
 # v0.1.0 — Excel import/export: reading (calamine) and writing
 # (rust_xlsxwriter) of the OOXML format, no HTTP coupling in this crate.
-calamine = "0.40"
+calamine = "0.41"
 rust_xlsxwriter = "0.107"
 # v0.1.21 — crash-safe writes (staging + rename + directory fsync) of the
 # repository files; rule 10: a single rev for all craft-libs deps.
