@@ -32,8 +32,8 @@ Your data stays readable without Tessagraph: a requirement change is a
 `git diff`, a baseline is a revision, and an archive opens in a text editor.
 
 > [!IMPORTANT]
-> Tessagraph 0.1 is a young project. The web server has **no authentication**:
-> it listens on your own machine only, unless you decide otherwise. Read
+> Tessagraph is a young project. The web server listens on your own machine only;
+> to share it, give it [accounts and roles](docs/accounts.md). Read
 > [Project status](#project-status) before you use it for a team.
 
 ## What it does
@@ -76,17 +76,18 @@ The package includes Typst, which produces the PDF documents.
 
 ### Docker
 
-Releases after 0.1.0 also come as a container image. From the folder of your
-project:
+Releases after 0.1.0 also come as a container image. To work alone, from the
+folder of your project:
 
 ```sh
 docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:7801:7801 \
-    -v "$PWD:/project" ghcr.io/sys-foundry/tessagraph
+    -v "$PWD:/project" ghcr.io/sys-foundry/tessagraph \
+    serve --host 0.0.0.0 --no-auth
 ```
 
 Keep `127.0.0.1:` in front of the port: without it, your whole network can read
-and change the project. [Docker](docs/docker.md) explains the options, and how to
-build the image yourself.
+and change the project. [Docker](docs/docker.md) explains the options, how to
+share a server with accounts, and how to build the image yourself.
 
 ### From source
 
@@ -189,9 +190,8 @@ the [design rationale](docs/architecture-rationale.md) explains the choices.
 Version 0.1.0 is the first public release. File formats can still change before
 1.0; the [changelog](CHANGELOG.md) will say so.
 
-- **No authentication, no access rights** in the web server. To share it, put a
-  proxy that authenticates users in front of it, and see
-  [Exposing the server](docs/user-manual.md#exposing-the-server).
+- **Accounts and roles are new**, and not in 0.1.0. They protect the web server,
+  not the git repository of a project: see [their limits](docs/accounts.md#limits).
 - **PostgreSQL is experimental.** The command line can copy the index to
   PostgreSQL and query it. The web server does not use it.
 - **Tested on Linux x86-64.** Other systems are not covered by the CI.

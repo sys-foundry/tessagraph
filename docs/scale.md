@@ -36,6 +36,30 @@ items/REQ/000/REQ-0000001.md      source of truth, one file per object
 analysis commands load the whole project; keep them for the CI when a project is
 very large.
 
+## The web server
+
+The server keeps the project in memory, so that nobody waits for the files:
+
+- **A reader never waits for a save.** Each change makes a new version of the
+  project, which shares all that did not change with the former one. A request
+  works on one version from start to end.
+- **A save touches one object**: its file, its row in the index, its entry in the
+  full-text search, its links.
+- **Changes made outside the server** (an editor, `git pull`, the command line)
+  are found by looking at the dates of the files. The server does it each second
+  on a small project. On a large one it does it in the background, less often:
+  within about a minute at a million objects. An object that is asked for by its
+  identifier, and that the server does not know, is looked for at once. A save
+  follows the configuration of the moment, a new object takes no identifier that
+  the command line has just given, and a baseline waits until every file was
+  looked at.
+- **The browser loads what is on screen**: the open documents, and the grid of
+  all objects by pages of 2,000. Sorting that grid sorts the rows that are
+  loaded; its filters apply to the whole project.
+
+For a million objects, count 8 GB of memory and four processors. See
+[Benchmark](benchmark.md#many-people-at-once).
+
 ## Prepare a large repository
 
 ### Spread the files
@@ -63,7 +87,8 @@ Signals, cables or parameters do not each need a file. Put them in a
 
 ## What is missing for a million objects
 
-- Reading only the files that the system reports as changed.
+- Reading only the files that the system reports as changed, instead of looking at
+  the dates of all of them.
 - Checking only the objects that changed, and those that depend on them.
 - A `check` command that works on the index.
 - Several index files, when one grows beyond a few gigabytes.

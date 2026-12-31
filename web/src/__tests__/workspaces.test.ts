@@ -62,7 +62,7 @@ describe("nested workspaces", () => {
     await addWorkspaceNode("", "System");
     const sysId = store.doctree.nodes[0]!.id;
     await addWorkspaceNode(sysId, "Tests");
-    expect(doctreePaths().map((p) => p.label)).toEqual(["System", "System / Tests"]);
+    expect(doctreePaths.value.map((p) => p.label)).toEqual(["System", "System / Tests"]);
   });
 
   it("moves a document to a deep node and removes it from the others", async () => {
@@ -119,6 +119,6 @@ describe("nested workspaces", () => {
     expect(n.name).toBe("legacy");
     expect(n.docs).toEqual(["RMF"]);
     expect(n.children).toEqual([]);
-    expect(doctreePaths().map((p) => p.label)).toEqual(["legacy"]);
+    expect(doctreePaths.value.map((p) => p.label)).toEqual(["legacy"]);
   });
 });

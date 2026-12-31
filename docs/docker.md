@@ -6,15 +6,15 @@ Its base is a hardened Debian 13 image,
 package manager, no Perl, no curl. It is published with each release after 0.1.0, as
 `ghcr.io/sys-foundry/tessagraph:<version>`; `latest` is the latest release.
 
-- [Open a project](#open-a-project)
+- [Work alone](#work-alone)
 - [Run a command](#run-a-command)
-- [Several projects](#several-projects)
-- [Keep it private](#keep-it-private)
+- [Share a server](#share-a-server)
+- [Who can connect](#who-can-connect)
 - [File owner](#file-owner)
 - [Build the image](#build-the-image)
 - [Limits](#limits)
 
-## Open a project
+## Work alone
 
 Your project stays on your machine; the container works in it. From the folder
 that holds `.tessagraph/`:
@@ -22,19 +22,28 @@ that holds `.tessagraph/`:
 ```bash
 docker run --rm --name tessagraph --user "$(id -u):$(id -g)" \
     -p 127.0.0.1:7801:7801 -v "$PWD:/project" \
-    ghcr.io/sys-foundry/tessagraph
+    ghcr.io/sys-foundry/tessagraph serve --host 0.0.0.0 --no-auth
 ```
 
 Then open <http://localhost:7801>. To stop it, press `Ctrl+C`, or run
 `docker stop tessagraph` in another terminal.
 
+Inside the container the server listens on `0.0.0.0`, or your machine could not
+reach it. Tessagraph then wants accounts; `--no-auth` says that you do without
+them. This is safe only because `-p 127.0.0.1:7801:7801` keeps the port on your
+machine: see [Who can connect](#who-can-connect).
+
 If the project is a subfolder of a git repository, mount the root of the
 repository, otherwise its history is missing. Then name the subfolder:
+`--root my-project serve --host 0.0.0.0 --no-auth`.
+
+For several projects, mount the folder that contains them on `/projects`:
 
 ```bash
 docker run --rm --user "$(id -u):$(id -g)" \
-    -p 127.0.0.1:7801:7801 -v "$PWD:/project" \
-    ghcr.io/sys-foundry/tessagraph --root my-project serve --host 0.0.0.0
+    -p 127.0.0.1:7801:7801 -v "$PWD:/projects" \
+    ghcr.io/sys-foundry/tessagraph \
+    serve --host 0.0.0.0 --no-auth --projects-dir /projects
 ```
 
 ## Run a command
@@ -52,43 +61,56 @@ tg render SRS --draft          # out/DEMO-SRS-draft.pdf, in your folder
 
 Commit with git on your machine, as usual.
 
-## Several projects
+## Share a server
 
-Mount the folder that contains them on `/projects`:
+A shared server needs [accounts](accounts.md). Keep their file outside the
+projects, in a folder mounted on `/data`. As the user who owns both folders,
+create the first administrator:
 
 ```bash
-docker run --rm --user "$(id -u):$(id -g)" \
-    -p 127.0.0.1:7801:7801 -v "$PWD:/projects" \
-    ghcr.io/sys-foundry/tessagraph serve --host 0.0.0.0 --projects-dir /projects
+docker run --rm --user "$(id -u):$(id -g)" -v /srv/tessagraph/data:/data \
+    ghcr.io/sys-foundry/tessagraph \
+    account --accounts /data/accounts.sqlite add alice --admin --url https://alm.example.org
 ```
 
-## Keep it private
-
-> [!WARNING]
-> The server has **no authentication**. Whoever can reach the port can read and
-> change the project.
-
-Inside the container the server listens on `0.0.0.0`, or the host could not reach
-it: this is why it prints a warning. The `-p` option decides who can connect.
-
-- `-p 127.0.0.1:7801:7801`: your machine only. Use this one.
-- `-p 7801:7801`: everybody on your network, and Docker opens the port even if a
-  firewall such as `ufw` closes it.
-
-Other containers on the same Docker network can also reach the server. To share a
-project with a team, put a reverse proxy that authenticates users in front, on a
-Docker network of their own, and publish the port of the proxy only. Give its
-public name with `--allow-host`:
-see [Exposing the server](user-manual.md#exposing-the-server).
-
-The container needs no privilege and no network access of its own. You can lock it
-further:
+Then start the server:
 
 ```bash
-docker run --rm --user "$(id -u):$(id -g)" \
-    --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
-    -p 127.0.0.1:7801:7801 -v "$PWD:/project" \
-    ghcr.io/sys-foundry/tessagraph
+docker run -d --name tessagraph --restart unless-stopped --user "$(id -u):$(id -g)" \
+    -p 127.0.0.1:7801:7801 \
+    -v /srv/tessagraph/data:/data -v /srv/tessagraph/projects:/projects \
+    ghcr.io/sys-foundry/tessagraph \
+    serve --host 0.0.0.0 --projects-dir /projects \
+    --accounts /data/accounts.sqlite --allow-host alm.example.org
+```
+
+The server speaks HTTP: on the same machine, put a reverse proxy that provides
+HTTPS for `alm.example.org` in front of `127.0.0.1:7801`.
+
+While it runs, manage accounts and roles from the same container:
+
+```bash
+docker exec tessagraph tessagraph account --accounts /data/accounts.sqlite grant alice brakes admin
+docker exec tessagraph tessagraph account --accounts /data/accounts.sqlite journal
+```
+
+## Who can connect
+
+The `-p` option decides who can reach the server.
+
+- `-p 127.0.0.1:7801:7801`: your machine only. Use this one.
+- `-p 7801:7801`: everybody on your network, without encryption, and Docker opens
+  the port even if a firewall such as `ufw` closes it.
+
+> [!WARNING]
+> With `--no-auth`, whoever can reach the port can read and change the projects.
+> Other containers on the same Docker network can reach it too.
+
+The container needs no privilege, and no network access of its own unless you use
+an identity provider. You can lock it further with these options of `docker run`:
+
+```bash
+--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges
 ```
 
 ## File owner
@@ -112,7 +134,7 @@ sha512sum --check SHA512SUMS
 docker build --platform linux/amd64 -t tessagraph .
 ```
 
-This also works with the 0.1.0 package. Use `tessagraph` in place of
+Use `tessagraph` in place of
 `ghcr.io/sys-foundry/tessagraph` in the commands above.
 
 The image is identified in the registry by a SHA-256 digest: this is part of the

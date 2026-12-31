@@ -17,8 +17,8 @@ trap 'docker rm -f $SERVER $COPY > /dev/null 2>&1 || true; rm -rf "$WORK"' EXIT
 # As root (some machines), files still go to an ordinary user.
 OWNER="$(id -u):$(id -g)"
 [[ "$(id -u)" -ne 0 ]] || OWNER=1234:1234
-mkdir -p "$WORK/projects/demo"
-chown -R "$OWNER" "$WORK/projects"
+mkdir -p "$WORK/projects/demo" "$WORK/data"
+chown -R "$OWNER" "$WORK/projects" "$WORK/data"
 chmod 755 "$WORK"
 
 # No network, no privilege, nothing writable but the project and /tmp.
@@ -67,8 +67,8 @@ serve() { # <docker options> -- <arguments>
   curl -fsS --retry 20 --retry-delay 1 --retry-all-errors -o "$WORK/page.html" "http://127.0.0.1:$PORT/" 2> /dev/null ||
     { docker logs "$SERVER" >&2; fail "the server does not answer"; }
   grep -qi '<script' "$WORK/page.html" || fail "no web interface"
-  [[ "$(curl -fsS "http://127.0.0.1:$PORT/api/bootstrap")" == *'Image test'* ]] || fail "the project is not served"
 }
+bootstrap() { curl -sS -w '\n%{http_code}' "http://127.0.0.1:$PORT/api/bootstrap"; }
 stop() {
   local start=$SECONDS
   docker stop --timeout 30 "$SERVER" > /dev/null
@@ -76,10 +76,29 @@ stop() {
   docker rm "$SERVER" > /dev/null
   SERVER=
 }
-serve -v "$WORK/projects/demo:/project" --
+# Without a choice about accounts, nothing starts.
+if OUTPUT="$(tg serve --host 0.0.0.0 2>&1)"; then fail "the server started without accounts"; fi
+[[ "$OUTPUT" == *--no-auth* ]] || fail "unexpected refusal: $OUTPUT"
+
+# One person, one project.
+serve -v "$WORK/projects/demo:/project" -- serve --host 0.0.0.0 --no-auth
+[[ "$(bootstrap)" == *'Image test'*200 ]] || fail "the project is not served"
 stop
-serve -v "$WORK/projects:/projects" -- serve --host 0.0.0.0 --projects-dir /projects
+
+# One person, several projects.
+serve -v "$WORK/projects:/projects" -- serve --host 0.0.0.0 --no-auth --projects-dir /projects
 curl -fsS -o /dev/null -H 'Content-Type: application/json' -d '{"id":"second","name":"Second"}' "http://127.0.0.1:$PORT/api/projects"
 stop
 [[ -n "$(git -c safe.directory='*' -C "$WORK/projects/second" log --oneline)" ]] || fail "the new project has no git history"
-echo "OK: rendered a PDF, read the history, served one and several projects, stopped on request"
+
+# Accounts, on a system that cannot be written elsewhere.
+ACCOUNTS=(account --accounts /data/accounts.sqlite)
+docker run "${LOCKED[@]}" --user "$OWNER" -v "$WORK/data:/data" "$IMAGE" "${ACCOUNTS[@]}" add alice --admin > /dev/null
+serve --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+  -v "$WORK/data:/data" -v "$WORK/projects:/projects" -- \
+  serve --host 0.0.0.0 --projects-dir /projects --accounts /data/accounts.sqlite
+[[ "$(bootstrap)" == *401 ]] || fail "the server does not ask to sign in"
+docker exec "$SERVER" tessagraph "${ACCOUNTS[@]}" grant alice demo admin
+[[ "$(docker exec "$SERVER" tessagraph "${ACCOUNTS[@]}" roles demo)" == *alice* ]] || fail "the role is not kept"
+stop
+echo "OK: rendered a PDF, read the history, served projects with and without accounts, stopped on request"

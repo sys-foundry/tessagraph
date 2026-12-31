@@ -19,7 +19,7 @@ RUN --mount=type=bind,target=/context <<'END'
 apt-get update
 apt-get download git libpcre2-8-0 tini
 cp /context/tessagraph_*_amd64.deb .
-mkdir -p /unpacked /owned/{project,projects} /image/{etc,usr/bin,usr/share/git-core,var/lib/dpkg/status.d}
+mkdir -p /unpacked /owned/{data,project,projects} /image/{etc,usr/bin,usr/share/git-core,var/lib/dpkg/status.d}
 for deb in *.deb; do
   name="$(dpkg-deb --field "$deb" Package)"
   dpkg-deb --extract "$deb" "/unpacked/$name"
@@ -59,10 +59,11 @@ ENV HOME=/tmp
 USER 65532:65532
 WORKDIR /project
 
-# No EXPOSE: the server has no authentication, so `docker run -P` must not
-# publish it on every address of the host.
+# No EXPOSE: `docker run -P` would publish the server on every address of the
+# host, and a server for one person has no accounts.
 ENTRYPOINT ["/usr/bin/tini-static", "--", "tessagraph"]
 
-# Inside the container, 127.0.0.1 cannot be reached from the host. The address
-# given to `docker run -p` decides who can connect: use 127.0.0.1.
+# Inside the container, 127.0.0.1 cannot be reached from the host. As it is, this
+# command refuses to start: whoever runs the image chooses between `--accounts`
+# and `--no-auth`.
 CMD ["serve", "--host", "0.0.0.0"]

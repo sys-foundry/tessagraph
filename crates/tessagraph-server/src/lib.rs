@@ -46,13 +46,17 @@ static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new
 fn el() -> u128 {
     START.get().map(|t| t.elapsed().as_millis()).unwrap_or(0)
 }
+use tessagraph_index::gov::Written;
 use tessagraph_index::{Index, Query};
 
+mod access;
+mod access_routes;
 mod origin;
 mod state;
+pub use access::{open_accounts, Access};
 pub use origin::public_origin;
 pub use state::{cached_project, invalidate_project, App};
-use state::{load_project, refresh_app_states};
+use state::{current, project_to_extend, project_to_write, refresh_app_states, settle, Files};
 
 // SPIKE-49: Tantivy full-text search (Lucene-like syntax).
 pub mod search;
@@ -268,13 +272,19 @@ mod tests_routes;
 mod tests_tables;
 
 #[cfg(test)]
+mod access_tests;
+#[cfg(test)]
 mod multiproject_tests;
+#[cfg(test)]
+mod oidc_tests;
 
 const ACTOR_DEFAULT: &str = "you";
 
 /// v0.1.11 — building a project's state (one instance per project).
 pub fn load_app(root: PathBuf) -> Result<Arc<App>> {
-    let stamp = state::tree_stamp(&root);
+    // The project names its files from its canonical root.
+    let root = root.canonicalize().unwrap_or(root);
+    let files = Files::of(&root)?;
     let project = Project::load(&root)?;
     let index_path = root.join(Index::DEFAULT_PATH);
     let mut index = Index::open(&index_path, &root)?;
@@ -288,7 +298,9 @@ pub fn load_app(root: PathBuf) -> Result<Arc<App>> {
         stats.elapsed_ms
     );
 
-    Ok(Arc::new(App::new(index, project, stamp)?))
+    let app = Arc::new(App::new(index, project, files)?);
+    app.watch();
+    Ok(app)
 }
 
 /// A registry entry: the project state + its display name.
@@ -308,6 +320,8 @@ pub struct Registry {
     /// Public origins (`public_origin`) accepted on top of `localhost` and
     /// plain addresses.
     pub allowed_hosts: Vec<String>,
+    /// Accounts and roles. `None`: whoever reaches the server does everything.
+    pub access: Option<Access>,
 }
 
 /// Project slug: `[a-z0-9][a-z0-9-]{0,63}` — rejects `..`, `/`, `%`, etc.
@@ -476,7 +490,7 @@ fn trash_move(app: &App, kind: &str, id: &str) -> Result<serde_json::Value> {
     if !trash_safe_id(id) {
         return Err(anyhow::anyhow!("invalid identifier: {id}"));
     }
-    refresh_app_states(app)?;
+    project_to_write(app)?;
     if kind == "item" && cached_project(app)?.items.get(id).is_some_and(|i| i.table) {
         return Err(TableLocked { item: id.to_string() }.into());
     }
@@ -502,8 +516,18 @@ fn trash_move(app: &App, kind: &str, id: &str) -> Result<serde_json::Value> {
             let _ = std::fs::rename(&meta, dst_dir.join(meta.file_name().unwrap_or_default()));
         }
     }
-    refresh_app_states(app)?;
+    follow_trash(app, kind, &src)?;
     Ok(json!({ "kind": kind, "id": id, "trashed": true }))
+}
+
+/// The shared states follow an entry of the trash that left its place, or came
+/// back to it.
+fn follow_trash(app: &App, kind: &str, place: &Path) -> Result<()> {
+    if kind == "item" {
+        settle(app, &[place.to_path_buf()])
+    } else {
+        settle(app, &[])
+    }
 }
 
 /// List the trash, all kinds together (title/type inferred from the file).
@@ -580,7 +604,7 @@ fn trash_restore(app: &App, kind: &str, id: &str) -> Result<serde_json::Value> {
     if !src.exists() {
         return Err(anyhow::anyhow!("{kind} {id} is not in the trash"));
     }
-    refresh_app_states(app)?;
+    project_to_write(app)?;
     let origin = src.with_extension("origin");
     let dst = match std::fs::read_to_string(&origin) {
         Ok(place) if kind == "item" => trash_origin(app, &place)
@@ -603,10 +627,10 @@ fn trash_restore(app: &App, kind: &str, id: &str) -> Result<serde_json::Value> {
             }
         }
     }
-    if let Err(e) = refresh_app_states(app) {
+    if let Err(e) = follow_trash(app, kind, &dst) {
         // The entry clashes with the current project: back to the trash.
         std::fs::rename(&dst, &src)?;
-        refresh_app_states(app)?;
+        follow_trash(app, kind, &dst)?;
         return Err(e.context(format!("{kind} {id} cannot be restored")));
     }
     let _ = std::fs::remove_file(&origin);
@@ -614,7 +638,18 @@ fn trash_restore(app: &App, kind: &str, id: &str) -> Result<serde_json::Value> {
 }
 
 /// Route `GET/POST /api/projects` (registry level, outside a project).
-fn projects_route(reg: &Registry, mut request: Request) -> Result<()> {
+fn projects_route(
+    reg: &Registry,
+    mut request: Request,
+    asker: Option<(&Access, &tessagraph_auth::Identity)>,
+) -> Result<()> {
+    if let Some((access, who)) = asker {
+        // Reading gives the projects of the person: see below.
+        if !matches!(request.method(), Method::Get) && !who.is_server_admin() {
+            access.refused(who, "", request.method(), "/api/projects")?;
+            return respond_error(request, 403, "only a server administrator may do this");
+        }
+    }
     match request.method() {
         Method::Get => {
             let mut projects: Vec<tessagraph_dto::ProjectDto> = match &reg.dir {
@@ -624,6 +659,7 @@ fn projects_route(reg: &Registry, mut request: Request) -> Result<()> {
                         id,
                         name,
                         default: false,
+                        role: None,
                     })
                     .collect(),
                 None => vec![tessagraph_dto::ProjectDto {
@@ -633,6 +669,7 @@ fn projects_route(reg: &Registry, mut request: Request) -> Result<()> {
                         .map(|_| String::new())
                         .unwrap_or_default(),
                     default: true,
+                    role: None,
                 }],
             };
             // single-project: the name comes from the loaded app
@@ -648,9 +685,20 @@ fn projects_route(reg: &Registry, mut request: Request) -> Result<()> {
                     p.default = true;
                 }
             }
+            let mut default_id = reg.default_id.clone();
+            if let Some((access, who)) = asker {
+                let roles = access.accounts.roles(who)?;
+                projects.retain_mut(|p| {
+                    p.role = roles.get(&p.id).map(|r| r.to_string());
+                    p.role.is_some()
+                });
+                if !projects.iter().any(|p| p.id == default_id) {
+                    default_id = projects.first().map(|p| p.id.clone()).unwrap_or_default();
+                }
+            }
             let body = serde_json::to_string(&tessagraph_dto::ProjectsDto {
                 multi_project_mode: reg.multi,
-                default_id: reg.default_id.clone(),
+                default_id,
                 projects,
             })?;
             let header = tiny_http::Header::from_bytes("Content-Type", "application/json")
@@ -740,10 +788,23 @@ fn projects_route(reg: &Registry, mut request: Request) -> Result<()> {
                     },
                 );
             }
+            // Whoever creates a project can then open it to others.
+            let role = match asker {
+                Some((access, who)) => {
+                    let role = tessagraph_auth::Role::Admin;
+                    let kind = tessagraph_auth::SubjectKind::User;
+                    access
+                        .accounts
+                        .set_role(who.login(), kind, who.login(), &id, Some(role))?;
+                    Some(role.to_string())
+                }
+                None => None,
+            };
             let body = serde_json::to_string(&tessagraph_dto::ProjectDto {
                 id,
                 name,
                 default: false,
+                role,
             })?;
             let header = tiny_http::Header::from_bytes("Content-Type", "application/json")
                 .map_err(|_| anyhow::anyhow!("invalid header"))?;
@@ -751,7 +812,7 @@ fn projects_route(reg: &Registry, mut request: Request) -> Result<()> {
             let _ = request.respond(response);
             Ok(())
         }
-        Method::Delete => projects_delete(reg, request),
+        Method::Delete => projects_delete(reg, request, asker),
         _ => respond_error(request, 405, "unsupported method on /api/projects"),
     }
 }
@@ -759,7 +820,11 @@ fn projects_route(reg: &Registry, mut request: Request) -> Result<()> {
 /// DELETE /api/projects?id=<slug> — project trash (multi mode):
 /// the directory is renamed `<id>.deleted-<nanos>` (manual recovery
 /// possible), the project disappears from the registry without immediate loss.
-fn projects_delete(reg: &Registry, request: Request) -> Result<()> {
+fn projects_delete(
+    reg: &Registry,
+    request: Request,
+    asker: Option<(&Access, &tessagraph_auth::Identity)>,
+) -> Result<()> {
     if !reg.multi {
         return respond_error(request, 409, "deletion is reserved for --projects-dir mode");
     }
@@ -793,6 +858,10 @@ fn projects_delete(reg: &Registry, request: Request) -> Result<()> {
         .unwrap_or(0);
     let trash_name = format!("{id}.deleted-{nanos}");
     std::fs::rename(&target, dir.join(&trash_name))?;
+    // Another project may take this name: it must not inherit the roles.
+    if let Some((access, who)) = asker {
+        access.accounts.forget_project(who.login(), &id)?;
+    }
     reg.projects
         .write()
         .unwrap_or_else(|e| e.into_inner())
@@ -802,6 +871,14 @@ fn projects_delete(reg: &Registry, request: Request) -> Result<()> {
         .map_err(|_| anyhow::anyhow!("invalid header"))?;
     let _ = request.respond(Response::from_string(body).with_header(header));
     Ok(())
+}
+
+/// The project that a path belongs to, and the rest of the path.
+fn split_scope<'a>(default_id: &'a str, path: &'a str) -> (&'a str, &'a str) {
+    match path.strip_prefix("/api/p/") {
+        Some(rest) => rest.split_once('/').unwrap_or((rest, "")),
+        None => (default_id, path),
+    }
 }
 
 /// Resolving a scoped URL `/api/p/<id>/...` → (app, rewritten URL).
@@ -815,11 +892,8 @@ fn resolve_request(
         Some((p, q)) => (p, Some(q)),
         None => (url, None),
     };
-    if let Some(rest) = path.strip_prefix("/api/p/") {
-        let (id, tail) = match rest.split_once('/') {
-            Some((i, t)) => (i, t),
-            None => (rest, ""),
-        };
+    if path.starts_with("/api/p/") {
+        let (id, tail) = split_scope(&reg.default_id, path);
         if !valid_slug(id) {
             return Err((400, "invalid project id"));
         }
@@ -839,59 +913,111 @@ pub fn serve_registry(server: Server, reg: Arc<Registry>) -> Result<()> {
     for request in server.incoming_requests() {
         let reg = Arc::clone(&reg);
         let u = request.url().to_string();
-        eprintln!("[acc] +{}ms spawn {}", el(), u);
+        // Without the query: at sign-in it holds a code of the identity provider.
+        let shown = u.split('?').next().unwrap_or("/").to_string();
+        eprintln!("[acc] +{}ms spawn {}", el(), shown);
         std::thread::spawn(move || {
-            eprintln!("[thd] +{}ms start {}", el(), u);
+            eprintln!("[thd] +{}ms start {}", el(), shown);
             if let Some(reason) = origin::refusal(&request, &reg.allowed_hosts) {
                 if let Err(err) = respond_error(request, 403, reason) {
                     eprintln!("request failed: {err:#}");
                 }
                 return;
             }
-            let path_only = u.split('?').next().unwrap_or("/").to_string();
-            if path_only == "/api/projects" {
-                if let Err(err) = projects_route(&reg, request) {
-                    eprintln!("request failed: {err:#}");
-                }
-                return;
-            }
-            match resolve_request(&reg, &u) {
-                Ok((app, rewritten)) => {
-                    if let Err(err) = handle(&app, request, Some(rewritten)) {
-                        eprintln!("request failed: {err:#}");
-                    }
-                }
-                Err((code, msg)) => {
-                    if let Err(err) = respond_error(request, code, msg) {
-                        eprintln!("request failed: {err:#}");
-                    }
-                }
+            if let Err(err) = route(&reg, request, &u) {
+                eprintln!("request failed: {err:#}");
             }
         });
     }
     Ok(())
 }
 
+/// From a request to its handler: first who asks, then what they may do.
+fn route(reg: &Registry, request: Request, url: &str) -> Result<()> {
+    let path = url.split('?').next().unwrap_or("/");
+    let Some(access) = &reg.access else {
+        if path.starts_with("/api/auth/") || path.starts_with("/api/admin/") {
+            return access_routes::without_accounts(request, path);
+        }
+        if path == "/api/projects" {
+            return projects_route(reg, request, None);
+        }
+        return match resolve_request(reg, url) {
+            Ok((app, rewritten)) => handle(&app, request, Some(rewritten), None),
+            Err((code, msg)) => respond_error(request, code, msg),
+        };
+    };
+    if path.starts_with("/api/auth/") {
+        return access_routes::auth(access, request, url);
+    }
+    // The page itself holds no data, and it is what shows the sign-in form.
+    if access::is_public(path) {
+        return match resolve_request(reg, url) {
+            Ok((app, rewritten)) => handle(&app, request, Some(rewritten), None),
+            Err((code, msg)) => respond_error(request, code, msg),
+        };
+    }
+    let Some(who) = access.identify(&request)? else {
+        return respond_error(request, 401, "sign in first");
+    };
+    if !access::is_expected(&request, &who) {
+        return respond_error(request, 401, "another account is signed in now");
+    }
+    if path.starts_with("/api/admin/") {
+        return access_routes::admin(access, &who, request, url);
+    }
+    if path == "/api/projects" {
+        return projects_route(reg, request, Some((access, &who)));
+    }
+    // Decided before the project is looked up: a project that someone cannot
+    // read answers like one that does not exist.
+    let (id, _) = split_scope(&reg.default_id, path);
+    let Some(role) = access.accounts.role_in(&who, id)? else {
+        access.refused(&who, id, request.method(), path)?;
+        return respond_error(request, 404, "unknown project");
+    };
+    match resolve_request(reg, url) {
+        Ok((app, rewritten)) => {
+            let entry = access::Entry {
+                access,
+                who: &who,
+                role,
+                project: id,
+            };
+            handle(&app, request, Some(rewritten), Some(&entry))
+        }
+        Err((code, msg)) => respond_error(request, code, msg),
+    }
+}
+
 /// Where the server listens, and the public origins (`public_origin`) it answers
 /// to on top of `localhost` and plain addresses.
-#[derive(Debug, Clone)]
 pub struct Listen {
     pub host: std::net::IpAddr,
     pub port: u16,
     pub allowed_hosts: Vec<String>,
+    /// Accounts and roles, unless the server is for one person on one machine.
+    pub access: Option<Access>,
+    /// The operator accepts a shared server without accounts (`--no-auth`).
+    pub open: bool,
 }
 
-/// The API has no authentication: listening beyond the local machine is an
-/// explicit choice of the operator (`--host`), and it is announced.
-fn listen_addr(listen: &Listen) -> std::net::SocketAddr {
-    let Listen { host, port, .. } = *listen;
-    if !host.is_loopback() {
+/// A server that others can reach needs accounts, or an explicit `--no-auth`.
+fn listen_addr(listen: &Listen) -> Result<std::net::SocketAddr> {
+    let shared = !listen.host.is_loopback() || !listen.allowed_hosts.is_empty();
+    if shared && listen.access.is_none() {
+        if !listen.open {
+            bail!(
+                "this server would be open to others without any account. Add `--accounts <FILE>`, \
+                 or `--no-auth` if a proxy already authenticates every user"
+            );
+        }
         eprintln!(
-            "warning: listening on {host} — the API has no authentication, \
-             anyone who can reach this address can read and edit the projects"
+            "warning: no account is needed (--no-auth), anyone who can reach this server \
+             can read and edit the projects"
         );
     }
-    std::net::SocketAddr::new(host, port)
+    Ok(std::net::SocketAddr::new(listen.host, listen.port))
 }
 
 /// Single-project mode (backward-compatible `--root`): one default project.
@@ -905,7 +1031,7 @@ pub fn serve(root: PathBuf, listen: Listen) -> Result<()> {
     let name = project_display_name(&app.root);
     let mut map = std::collections::HashMap::new();
     map.insert(id.clone(), ProjectEntry { app, name });
-    let addr = listen_addr(&listen);
+    let addr = listen_addr(&listen)?;
     let server = Server::http(addr).map_err(|e| anyhow::anyhow!("cannot bind {addr}: {e}"))?;
     println!(
         "tessagraph ui on http://localhost:{}  (single project: {id})",
@@ -919,6 +1045,7 @@ pub fn serve(root: PathBuf, listen: Listen) -> Result<()> {
             default_id: id,
             projects: std::sync::RwLock::new(map),
             allowed_hosts: listen.allowed_hosts,
+            access: listen.access,
         }),
     )
 }
@@ -936,7 +1063,7 @@ pub fn serve_projects(dir: PathBuf, listen: Listen) -> Result<()> {
     for (id, name) in &scanned {
         println!("project: {id} — {name}");
     }
-    let addr = listen_addr(&listen);
+    let addr = listen_addr(&listen)?;
     let server = Server::http(addr).map_err(|e| anyhow::anyhow!("cannot bind {addr}: {e}"))?;
     println!(
         "tessagraph ui on http://localhost:{}  (multi-project: {} projects)",
@@ -951,15 +1078,21 @@ pub fn serve_projects(dir: PathBuf, listen: Listen) -> Result<()> {
             default_id,
             projects: std::sync::RwLock::new(std::collections::HashMap::new()),
             allowed_hosts: listen.allowed_hosts,
+            access: listen.access,
         }),
     )
 }
 
-fn handle(app: &App, request: Request, url_override: Option<String>) -> Result<()> {
+fn handle(
+    app: &App,
+    request: Request,
+    url_override: Option<String>,
+    entry: Option<&access::Entry>,
+) -> Result<()> {
     let t0 = std::time::Instant::now();
     let m = request.method().to_string();
-    let u = request.url().to_string();
-    let r = handle_inner(app, request, url_override);
+    let u = request.url().split('?').next().unwrap_or("/").to_string();
+    let r = handle_as(app, request, url_override, entry);
     eprintln!(
         "[req] {} {} -> {} in {}ms",
         m,
@@ -970,14 +1103,29 @@ fn handle(app: &App, request: Request, url_override: Option<String>) -> Result<(
     r
 }
 
-fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -> Result<()> {
+#[cfg(test)]
+fn handle_inner(app: &App, request: Request, url_override: Option<String>) -> Result<()> {
+    handle_as(app, request, url_override, None)
+}
+
+fn handle_as(
+    app: &App,
+    mut request: Request,
+    url_override: Option<String>,
+    entry: Option<&access::Entry>,
+) -> Result<()> {
     let url = url_override.unwrap_or_else(|| request.url().to_string());
     let path = url.split('?').next().unwrap_or("/").to_string();
     let query = url.split_once('?').map(|(_, q)| q).unwrap_or("");
     let method = request.method().clone();
     let writes = !matches!(method, Method::Get | Method::Head);
+    if let Some(entry) = entry {
+        if entry.role < access::needed_role(&method, &path) {
+            return entry.refuse(request, &method, &path);
+        }
+    }
     // The body is read before the lock below: a slow client delays nobody.
-    let bytes = if writes {
+    let mut bytes = if writes {
         match read_bytes(&mut request, MAX_BODY)? {
             Some(bytes) => bytes,
             None => return respond_error(request, 413, "request body too large"),
@@ -985,7 +1133,19 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
     } else {
         Vec::new()
     };
+    if method == Method::Post && path == "/api/baselines" {
+        // A baseline holds what the files hold now. On a large project this look
+        // takes seconds, so it is done while the others still write. If it
+        // fails, the baseline is refused below.
+        drop(refresh_app_states(app));
+    }
     let writing = writes.then(|| app.write_lock.lock().unwrap_or_else(|e| e.into_inner()));
+    if let (Some(entry), true) = (entry, writes) {
+        if let Some((status, reason)) = entry.inspect(app, &method, &path, &mut bytes)? {
+            entry.access.refused(entry.who, entry.project, &method, &path)?;
+            return respond_error(request, status, &reason);
+        }
+    }
 
     // SPIKE-20: nomenclature — the UID (type-context-number display template,
     // same number as the ID key-number) serves the UI views; computed by the
@@ -1058,7 +1218,7 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
         if code == 200 && ctype.starts_with("text/html") {
             headers.push(http_header(
                 b"Content-Security-Policy",
-                b"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'",
+                b"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'",
             )?);
         }
         let len = bytes.len();
@@ -1073,11 +1233,13 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
             .map_err(|e| e.into());
     }
 
-    let (status, body, ctype) = match (method, path.as_str()) {
+    let (status, body, ctype) = match (method.clone(), path.as_str()) {
         (Method::Get, "/api/bootstrap") => (200, bootstrap(app)?, "application/json"),
         (Method::Get, "/api/items") => (200, list_items(app, query)?, "application/json"),
         (Method::Get, "/api/search") => (200, search::search_all(app, query)?, "application/json"),
-        (Method::Get, "/api/trace/analysis") => (200, trace::analysis(app)?, "application/json"),
+        (Method::Get, "/api/suggest") => (200, search::suggest(app, query)?, "application/json"),
+        (Method::Get, "/api/trace/analysis") => (200, trace::analysis(app, query)?, "application/json"),
+        (Method::Get, "/api/trace/linked") => (200, trace::linked(app, query)?, "application/json"),
         (Method::Get, "/api/trace/impact") => (200, trace::impact(app, query)?, "application/json"),
         (Method::Get, "/api/linkrels") => {
             // TESSAGRAPH step 7: the project schema's link vocabulary —
@@ -1094,8 +1256,14 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
         }
         (Method::Post, "/api/import/xlsx") => {
             // v0.1.1 — Excel import (menu "Data ▾ → Import Excel (.xlsx)…").
+            let before = app.view();
             match import_xlsx_route(app, query, &bytes) {
-                Ok(v) => (200, v, "application/json"),
+                Ok(v) => {
+                    if let Some(entry) = entry {
+                        entry.sign_import(app, &before.project)?;
+                    }
+                    (200, v, "application/json")
+                }
                 Err(e) => (400, error_json(&format!("{e:#}")), "application/json"),
             }
         }
@@ -1223,9 +1391,9 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
             match item_json(app, id, true) {
                 Ok(v) => (200, v, "application/json"),
                 Err(first) => {
-                    // Written outside the server a moment ago: look at the files
+                    // Written outside the server a moment ago: look at its place
                     // once before giving up.
-                    let healed = refresh_app_states(app).and_then(|()| item_json(app, id, true));
+                    let healed = look_for(app, id).and_then(|()| item_json(app, id, true));
                     match healed {
                         Ok(v) => (200, v, "application/json"),
                         Err(_) => (404, error_json(&first.to_string()), "application/json"),
@@ -1238,9 +1406,9 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
             let body = text_body(&bytes)?;
             match item_create(app, &body) {
                 Ok(v) => {
-                    // MIGRATION-TESSAGRAPH: the shared states see the created
-                    // item immediately — no client retry.
-                    caches_after_create(app);
+                    if let Some(entry) = entry {
+                        entry.sign_creation(app, &v);
+                    }
                     (200, v, "application/json")
                 }
                 Err(e) => (400, error_json(&e.to_string()), "application/json"),
@@ -1385,8 +1553,12 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
             }
         }
         (Method::Get, "/api/events") => {
-            let actor = param(query, "actor").unwrap_or_else(|| ACTOR_DEFAULT.to_string());
-            return stream_events(app, request, actor, query);
+            let actor = match entry {
+                Some(entry) => entry.who.login().to_string(),
+                None => param(query, "actor").unwrap_or_else(|| ACTOR_DEFAULT.to_string()),
+            };
+            let still_open = entry.map(|e| e.watch(&request));
+            return stream_events(app, request, actor, query, still_open);
         }
         (Method::Get, "/api/history") => {
             let id = param(query, "id").unwrap_or_default();
@@ -1515,10 +1687,18 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
     };
 
     // Before the answer leaves: whoever reads next sees what was written.
+    // The routes that write item files follow them; the others may have written
+    // the configuration, the metamodel or a table.
     if writes && !path.starts_with("/api/comments") && path != "/api/approvals" {
-        invalidate_project(app);
+        if let Err(e) = settle(app, &[]) {
+            eprintln!("the settings changed and cannot be read, serving the last valid state: {e:#}");
+        }
     }
     drop(writing);
+    // Before the answer too: no change is confirmed without its trace.
+    if let (Some(entry), true) = (entry, writes) {
+        entry.record(&method, &path, status)?;
+    }
     let header = http_header(b"Content-Type", ctype.as_bytes())?;
     let response = Response::from_string(body)
         .with_status_code(status)
@@ -1562,8 +1742,8 @@ fn error_json(msg: &str) -> String {
 }
 
 fn bootstrap(app: &App) -> Result<String> {
-    let project = cached_project(app)?;
-    let index = app.index.lock().unwrap_or_else(|e| e.into_inner());
+    let view = current(app)?;
+    let project = &view.project;
     let cfg = &project.config;
     let kinds: Vec<tessagraph_dto::BootstrapKindDto> = Kind::all()
         .iter()
@@ -1571,26 +1751,26 @@ fn bootstrap(app: &App) -> Result<String> {
             kind: k.as_str().to_string(),
             label: k.label().to_string(),
             prefix: cfg.prefix(*k).to_string(),
-            count: index
-                .query(&Query {
-                    kind: Some(k.as_str().into()),
-                    limit: 1,
-                    ..Default::default()
-                })
-                .map(|_| 0)
-                .unwrap_or(0),
+            count: 0,
         })
         .collect();
-    let counts: Value = index
-        .status_histogram()?
-        .into_iter()
-        .map(|(k, v)| (k, json!(v)))
+    let counts: Value = Status::all()
+        .iter()
+        .map(|s| {
+            let n = view.counts.statuses.get(s.as_str()).copied().unwrap_or(0);
+            (s.to_string(), json!(n))
+        })
         .collect::<serde_json::Map<_, _>>()
         .into();
+    let attr_keys: Vec<(&str, &str, usize)> = view
+        .counts
+        .attrs
+        .iter()
+        .map(|((kind, key), n)| (kind.as_str(), key.as_str(), *n))
+        .collect();
 
-    // MIGRATION-TESSAGRAPH: typed response — the index aggregates (attr_keys,
-    // total, kind_counts, by_status) stay opaque JSON values, their
-    // shapes belong to the index.
+    // MIGRATION-TESSAGRAPH: typed response — the counts (attr_keys, total,
+    // kind_counts, by_status) stay opaque JSON values.
     Ok(serde_json::to_string(&tessagraph_dto::BootstrapDto {
         project: tessagraph_dto::ProjectInfoDto {
             name: cfg.project.clone(),
@@ -1626,9 +1806,9 @@ fn bootstrap(app: &App) -> Result<String> {
                 synthetic: d.template == "traceability",
             })
             .collect(),
-        attr_keys: serde_json::to_value(index.attr_keys()?)?,
-        total: serde_json::to_value(index.count()?)?,
-        kind_counts: serde_json::to_value(index.kind_counts()?)?,
+        attr_keys: serde_json::to_value(attr_keys)?,
+        total: serde_json::to_value(project.items.len())?,
+        kind_counts: serde_json::to_value(&view.counts.kinds)?,
         by_status: counts,
     })?)
 }
@@ -1676,9 +1856,35 @@ fn links_dto(item: &WorkItem) -> Vec<tessagraph_dto::LinkDto> {
         .collect()
 }
 
-fn grid_item(item: &WorkItem, with_body: bool) -> tessagraph_dto::GridItemDto {
+/// Composite identifiers (`type-context-number`) of items, each with the context
+/// of its own document, read once.
+struct Uids<'a> {
+    project: &'a Project,
+    contexts: std::collections::HashMap<&'a str, String>,
+}
+
+impl<'a> Uids<'a> {
+    fn new(project: &'a Project) -> Self {
+        Uids {
+            project,
+            contexts: Default::default(),
+        }
+    }
+
+    fn of(&mut self, item: &'a WorkItem) -> String {
+        let project = self.project;
+        let context = self
+            .contexts
+            .entry(item.doc.as_str())
+            .or_insert_with(|| project.doc_context(&item.doc));
+        tessagraph_core::render::item_document_id(project, item, context)
+    }
+}
+
+fn grid_item(item: &WorkItem, uid: String, with_body: bool) -> tessagraph_dto::GridItemDto {
     tessagraph_dto::GridItemDto {
         id: item.id.clone(),
+        uid,
         kind: item.kind.as_str().to_string(),
         title: item.title.clone(),
         status: item.status.as_str().to_string(),
@@ -1718,7 +1924,8 @@ fn list_items(app: &App, raw_query: &str) -> Result<String> {
     // as `Project::doc_items`. The doctree ranking is organisational:
     // it can no longer make an item "disappear" from the grid.
     // The project first: it takes the lock of the index itself.
-    let project = cached_project(app)?;
+    let view = current(app)?;
+    let project = &view.project;
     if let Some(doc_id) = q.doc.clone() {
         if let Some(def) = project.config.doc(&doc_id) {
             q.doc_kinds = def.kinds.iter().map(|k| k.as_str().to_string()).collect();
@@ -1726,17 +1933,24 @@ fn list_items(app: &App, raw_query: &str) -> Result<String> {
     }
     let index = app.index.lock().unwrap_or_else(|e| e.into_inner());
     let rows = index.query(&q)?;
-    let total = index.total(&q)?;
+    // Counted already when nothing, or the kind alone, is asked for.
+    let total = match (&q.kind, &q.status, &q.text, &q.doc) {
+        (None, None, None, None) => project.items.len(),
+        (Some(kind), None, None, None) => view.counts.kinds.get(kind).copied().unwrap_or(0),
+        _ => index.total(&q)?,
+    };
     drop(index);
 
     // The index chooses and sorts the rows, the project says what they hold: a
     // revision never comes with the statement of another one. A row that the
     // project does not have yet comes without a statement.
+    let mut uids = Uids::new(project);
     let items: Vec<tessagraph_dto::GridItemDto> = rows
         .into_iter()
         .map(|r| match project.items.get(&r.id) {
-            Some(item) => grid_item(item, bodies),
+            Some(item) => grid_item(item, uids.of(item), bodies),
             None => tessagraph_dto::GridItemDto {
+                uid: r.id.clone(),
                 id: r.id,
                 kind: r.kind,
                 title: r.title,
@@ -1870,6 +2084,7 @@ fn item_json(app: &App, id: &str, with_body: bool) -> Result<String> {
     // MIGRATION-TESSAGRAPH: typed response by the shared contract.
     Ok(serde_json::to_string(&tessagraph_dto::ItemFullDto {
         id: item.id.clone(),
+        uid: Uids::new(&project).of(item),
         kind: item.kind.as_str().to_string(),
         title: item.title.clone(),
         status: item.status.as_str().to_string(),
@@ -1889,7 +2104,8 @@ fn item_json(app: &App, id: &str, with_body: bool) -> Result<String> {
 /// Strongly typed document view (DTO contract shared with the clients).
 /// MIGRATION-TESSAGRAPH: no more ad hoc `json!` on the main route.
 fn doc_view(app: &App, doc_id: &str) -> Result<tessagraph_dto::DocViewDto> {
-    let project = cached_project(app)?;
+    let view = current(app)?;
+    let project = &view.project;
     let doc = project
         .config
         .doc(doc_id)
@@ -1905,7 +2121,7 @@ fn doc_view(app: &App, doc_id: &str) -> Result<tessagraph_dto::DocViewDto> {
             doc.title = spec.title;
         }
     }
-    let items = project.doc_items(&doc);
+    let items = view.doc_items(&doc);
     let context = project.doc_context(&doc.id);
 
     // SPIKE-55: merge by name (not only consecutive runs) — otherwise
@@ -1933,7 +2149,7 @@ fn doc_view(app: &App, doc_id: &str) -> Result<tessagraph_dto::DocViewDto> {
             status: item.status.as_str().to_string(),
             revision: item.revision,
             // SPIKE-78: composed name (type-context-number template)
-            uid: tessagraph_core::render::item_document_id(&project, item, &context),
+            uid: tessagraph_core::render::item_document_id(project, item, &context),
             // SPIKE-66: the context is exposed at item level
             context: item.context.clone(),
             // v0.1.0 — tabular provenance exposed to clients (CSV badge).
@@ -1974,34 +2190,13 @@ fn doc_view_json(app: &App, doc_id: &str) -> Result<String> {
     Ok(serde_json::to_string(&doc_view(app, doc_id)?)?)
 }
 
-fn item_path(app: &App, id: &str) -> Result<PathBuf> {
-    let mut index = app.index.lock().unwrap_or_else(|e| e.into_inner());
-    let lookup = |idx: &Index| {
-        idx.connection()
-            .query_row("SELECT path FROM items WHERE id = ?1", [id], |r| {
-                r.get::<_, String>(0)
-            })
-            .ok()
-    };
-    // SPIKE-76: the index is only synchronous at startup — an item created
-    // after the server launched never figured in it, and every PATCH on
-    // it failed ("no item in the index"). Resync ONCE at the first
-    // failure, then query again.
-    if lookup(&index).is_none() {
-        let _ = index.sync();
+/// Look for an item that nobody knows, at its place in the layout. The command
+/// line may have created it since the last look at the files.
+fn look_for(app: &App, id: &str) -> Result<()> {
+    if !trash_safe_id(id) {
+        bail!("invalid identifier: {id}");
     }
-    lookup(&index)
-        .map(PathBuf::from)
-        .with_context(|| format!("no item `{id}` in the index — run `tessagraph index sync`"))
-}
-
-/// After a creation by the `new` subcommand: every shared state sees the item
-/// at once. The item is written already, so a failure here is not one of the
-/// creation: the next read tries again.
-fn caches_after_create(app: &App) {
-    if let Err(e) = refresh_app_states(app) {
-        eprintln!("cannot refresh the project after a creation: {e:#}");
-    }
+    settle(app, &[cached_project(app)?.item_path(id)])
 }
 
 /// Field-level merge.
@@ -2010,78 +2205,23 @@ fn caches_after_create(app: &App) {
 /// whole patch when the artefact moved, each field is checked against the
 /// revision at which *that field* last changed: unaffected fields apply, and
 /// only the genuinely contested ones come back as conflicts.
-// SPIKE-35: item creation from the UI — the server re-invokes itself
-// (current_exe) as the `new` subcommand: number allocation, file
-// format and index update stay those of the proven CLI path.
-fn item_create(app: &App, payload: &str) -> Result<String> {
-    let parsed: Value = serde_json::from_str(payload).map_err(|e| anyhow::anyhow!("invalid payload: {e}"))?;
-    let kind = parsed
-        .get("kind")
-        .and_then(|v| v.as_str())
-        .unwrap_or("requirement")
-        .to_string();
-    let title = parsed
-        .get("title")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    if title.is_empty() {
-        return Err(anyhow::anyhow!("title is required"));
-    }
-    // v0.1.7 — explicit target document: without it, the item was created without
-    // `doc` (the CLI then attaches it by default) and did not appear in
-    // the document selected in the UI.
-    let doc = parsed
-        .get("doc")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    let project = load_project(app)?;
-    let root = project.root.to_string_lossy().to_string();
-    let mut cmd = std::process::Command::new(std::env::current_exe()?);
-    cmd.args(["--root", &root, "new", &kind, &title]);
-    if !doc.is_empty() {
-        cmd.args(["--doc", &doc]);
-    }
-    if let Some(attrs) = parsed.get("attrs").and_then(|v| v.as_object()) {
-        for (k, v) in attrs {
-            if let Some(val) = v.as_str() {
-                if !val.trim().is_empty() {
-                    cmd.args(["-a", &format!("{k}={}", val.trim())]);
-                }
-            }
-        }
-    }
-    let out = cmd.output()?;
-    if !out.status.success() {
-        return Err(anyhow::anyhow!(String::from_utf8_lossy(&out.stderr)
-            .trim()
-            .to_string()));
-    }
-    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-    let id = stdout
-        .split_whitespace()
-        .map(|t| t.trim_matches(|c: char| !(c.is_ascii_alphanumeric() || c == '-')))
-        .rfind(|t| {
-            matches!(t.split_once('-'), Some((_, n)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
-        })
-        .unwrap_or("")
-        .to_string();
-    // MIGRATION-TESSAGRAPH: typed response by the shared contract.
-    Ok(serde_json::to_string(&tessagraph_dto::NewItemIdDto { id })?)
-}
-
 fn patch_item(app: &App, id: &str, patch: &Value) -> Result<String> {
     // v0.1.0 — tabular debt closed: an item from `tables/*.csv|*.toml`
     // has no dedicated item file; its edition goes through the source
     // file (or a re-import), never through an item PATCH.
-    let project = load_project(app)?;
-    if project.items.get(id).map(|i| i.table).unwrap_or(false) {
+    let mut project = project_to_write(app)?;
+    if !project.items.contains_key(id) {
+        look_for(app, id)?;
+        project = cached_project(app)?;
+    }
+    let known = project
+        .items
+        .get(id)
+        .with_context(|| format!("no item `{id}` in the project"))?;
+    if known.table {
         return Err(TableLocked { item: id.to_string() }.into());
     }
-    let path = item_path(app, id)?;
+    let path = project.item_path(id);
     let text = std::fs::read_to_string(&path)?;
     let before = WorkItem::parse(&text)?;
     let actor = patch
@@ -2328,25 +2468,12 @@ fn patch_item(app: &App, id: &str, patch: &Value) -> Result<String> {
     item.revision += 1;
     let rendered = tessagraph_core::text::patch_preserving(&text, &item).unwrap_or(item.to_text()?);
     write_atomic(&path, rendered.as_bytes())?;
-    invalidate_project(app);
-
-    {
-        let mut index = app.index.lock().unwrap_or_else(|e| e.into_inner());
-        index.reindex_path(&path)?;
-        index.record_change(&before, &item, &actor)?;
-    }
-
-    // MIGRATION-TESSAGRAPH: shared states updated on write — a
-    // modified item is immediately visible in traceability and
-    // search, without rebuild or client retry.
-    {
-        let mut t = app.trace.lock().unwrap_or_else(|e| e.into_inner());
-        t.refresh_item(&item);
-    }
-    {
-        let mut s = app.search.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = s.reindex_item(&item);
-    }
+    // Before anyone can hear of it: every view, traceability and search follow.
+    settle(app, std::slice::from_ref(&path))?;
+    app.index
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .record_change(&before, &item, &actor)?;
 
     app.hub.publish(
         json!({
@@ -2372,6 +2499,79 @@ fn patch_item(app: &App, id: &str, patch: &Value) -> Result<String> {
         note: None,
     };
     Ok(serde_json::to_string(&outcome)?)
+}
+
+/// Whether a file could not be created because its name is taken.
+fn is_taken(e: &anyhow::Error) -> bool {
+    e.chain()
+        .filter_map(|cause| cause.downcast_ref::<std::io::Error>())
+        .any(|e| e.kind() == std::io::ErrorKind::AlreadyExists)
+}
+
+/// SPIKE-35: item creation from the UI, by the function of the `new`
+/// subcommand. Every shared state sees the item before the answer leaves.
+fn item_create(app: &App, payload: &str) -> Result<String> {
+    let parsed: Value = serde_json::from_str(payload).map_err(|e| anyhow::anyhow!("invalid payload: {e}"))?;
+    let kind = parsed
+        .get("kind")
+        .and_then(|v| v.as_str())
+        .unwrap_or("requirement")
+        .to_string();
+    let title = parsed
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if title.is_empty() {
+        return Err(anyhow::anyhow!("title is required"));
+    }
+    // v0.1.7 — explicit target document: without it, the item was created without
+    // `doc` (the CLI then attaches it by default) and did not appear in
+    // the document selected in the UI.
+    let doc = parsed
+        .get("doc")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let attrs: Vec<(String, String)> = parsed
+        .get("attrs")
+        .and_then(|v| v.as_object())
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| Some((k.trim().to_string(), v.as_str()?.trim().to_string())))
+        .filter(|(_, v)| !v.is_empty())
+        .collect();
+    let kind: Kind = kind.parse()?;
+    // The command line may create items at the same time.
+    let lock = Project::lock(&app.root)?;
+    let mut project = project_to_extend(app, &lock)?;
+    let new = || tessagraph_core::store::NewItem {
+        title: title.clone(),
+        doc: doc.clone(),
+        attrs: attrs.clone(),
+        ..Default::default()
+    };
+    let item = match project.create(kind, new()) {
+        Ok(item) => item,
+        // Its place is taken by a file that this state does not know yet.
+        Err(e) if is_taken(&e) => {
+            refresh_app_states(app)?;
+            project = cached_project(app)?;
+            project.create(kind, new())?
+        }
+        // The item may be written: a second try would create another one.
+        Err(e) => return Err(e),
+    };
+    if let Err(e) = settle(app, &[project.item_path(&item.id)]) {
+        // The item is written: a failure here is not one of the creation.
+        eprintln!("cannot follow the creation of {}: {e:#}", item.id);
+    }
+    // MIGRATION-TESSAGRAPH: typed response by the shared contract.
+    Ok(serde_json::to_string(&tessagraph_dto::NewItemIdDto {
+        id: item.id,
+    })?)
 }
 
 // ---------------------------------------------------------------- history
@@ -2500,14 +2700,20 @@ fn add_approval(app: &App, payload: &Value) -> Result<String> {
 
 // ---------------------------------------------------------------- live edits
 
-struct SseStream {
+struct SseStream<'a> {
+    /// Asked from time to time: the stream ends with the right to read it.
+    still_open: Option<Box<dyn Fn() -> bool + 'a>>,
+    checked: std::time::Instant,
     rx: std::sync::mpsc::Receiver<String>,
     buf: Vec<u8>,
     pos: usize,
     primed: bool,
 }
 
-impl std::io::Read for SseStream {
+/// How long an event stream may outlive a session or a role.
+const STREAM_CHECK: std::time::Duration = std::time::Duration::from_secs(15);
+
+impl std::io::Read for SseStream<'_> {
     fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
         if !self.primed {
             self.primed = true;
@@ -2515,7 +2721,14 @@ impl std::io::Read for SseStream {
             self.pos = 0;
         }
         if self.pos >= self.buf.len() {
-            match self.rx.recv_timeout(std::time::Duration::from_secs(15)) {
+            let received = self.rx.recv_timeout(STREAM_CHECK);
+            if self.checked.elapsed() >= STREAM_CHECK {
+                if self.still_open.as_ref().is_some_and(|open| !open()) {
+                    return Ok(0);
+                }
+                self.checked = std::time::Instant::now();
+            }
+            match received {
                 Ok(event) => {
                     // Already a complete frame, with its id: see `Hub::broadcast`.
                     self.buf = event.into_bytes();
@@ -2538,7 +2751,13 @@ impl std::io::Read for SseStream {
     }
 }
 
-fn stream_events(app: &App, request: Request, actor: String, query: &str) -> Result<()> {
+fn stream_events(
+    app: &App,
+    request: Request,
+    actor: String,
+    query: &str,
+    still_open: Option<Box<dyn Fn() -> bool + '_>>,
+) -> Result<()> {
     let last = param(query, "last")
         .and_then(|v| v.parse::<u64>().ok())
         .or_else(|| {
@@ -2561,6 +2780,8 @@ fn stream_events(app: &App, request: Request, actor: String, query: &str) -> Res
         head.push_str(frame);
     }
     let stream = SseStream {
+        still_open,
+        checked: std::time::Instant::now(),
         rx,
         buf: head.into_bytes(),
         pos: 0,
@@ -2604,7 +2825,10 @@ fn bulk_status(app: &App, payload: &Value) -> Result<String> {
     let mut applied = 0;
     let mut skipped: Vec<String> = Vec::new();
     for id in &ids {
-        let patch = json!({ "status": target });
+        let mut patch = json!({ "status": target });
+        if let (Some(actor), Some(fields)) = (payload.get("actor"), patch.as_object_mut()) {
+            fields.insert("actor".into(), actor.clone());
+        }
         match patch_item(app, id, &patch) {
             Ok(_) => applied += 1,
             Err(e) => skipped.push(format!("{id}: {e}")),
@@ -2911,40 +3135,31 @@ fn schema_json(app: &App) -> String {
                 .map(|a| a.target.clone())
         })
         .collect();
-    if let Ok(rows) = app.index.lock().unwrap_or_else(|e| e.into_inner()).query(&Query {
-        limit: 5000,
-        ..Default::default()
-    }) {
-        for target in ref_targets {
-            let list: Vec<Value> = rows
-                .iter()
-                .filter(|r| r.kind == target)
-                .take(500)
-                .map(|r| json!({"id": r.id, "title": r.title}))
-                .collect();
-            values.insert(target, json!(list));
-        }
+    for target in ref_targets {
+        let rows = app
+            .index
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .query(&Query {
+                kind: Some(target.clone()),
+                limit: 500,
+                ..Default::default()
+            })
+            .unwrap_or_default();
+        let list: Vec<Value> = rows
+            .iter()
+            .map(|r| json!({"id": r.id, "title": r.title}))
+            .collect();
+        values.insert(target, json!(list));
     }
-    let counts = app
-        .index
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .query(&Query {
-            limit: 5000,
-            ..Default::default()
-        })
-        .ok()
-        .map(|rows| {
-            let mut m = serde_json::Map::new();
-            for t in &schema.types {
-                m.insert(
-                    t.id.clone(),
-                    json!(rows.iter().filter(|r| r.kind == t.id).count()),
-                );
-            }
-            Value::Object(m)
-        })
-        .unwrap_or(json!({}));
+    let known = current(app)
+        .map(|view| view.counts.kinds.clone())
+        .unwrap_or_default();
+    let counts: serde_json::Map<String, Value> = schema
+        .types
+        .iter()
+        .map(|t| (t.id.clone(), json!(known.get(&t.id).copied().unwrap_or(0))))
+        .collect();
     json!({
         "types": schema.types,
         "links": schema.links,
@@ -3043,16 +3258,15 @@ fn doc_export_xlsx(app: &App, id: &str, request: Request) -> Result<()> {
 
 // ---------------------------------------------------------------- document structure
 fn doc_spec_json(app: &App, id: &str) -> Result<String> {
-    let project = cached_project(app)?;
+    let view = current(app)?;
+    let project = &view.project;
     let doc = project
         .config
         .doc(id)
         .with_context(|| format!("unknown document `{id}`"))?;
     let spec = tessagraph_core::docspec::DocSpec::load_or_default(&project.root, doc);
-    let mut sections: Vec<String> = project
-        .items
-        .values()
-        .filter(|i| i.doc.is_empty() || i.doc.eq_ignore_ascii_case(id))
+    let mut sections: Vec<String> = view
+        .candidates(id)
         .map(|i| i.section.clone())
         .filter(|s| !s.trim().is_empty())
         .collect();
@@ -3082,8 +3296,26 @@ fn doc_spec_json(app: &App, id: &str) -> Result<String> {
     })?)
 }
 
+/// Whether something else than its status changes in a document.
+fn spec_changed(before: &Value, after: &Value) -> bool {
+    let content = |spec: &Value| {
+        let mut spec = spec.clone();
+        if let Some(fields) = spec.as_object_mut() {
+            fields.remove("status");
+            fields.remove("id");
+        }
+        spec
+    };
+    content(before) != content(after)
+}
+
 fn save_doc_spec(app: &App, id: &str, body: &str) -> Result<String> {
     let raw: Value = serde_json::from_str(body).context("invalid document structure payload")?;
+    let actor = raw
+        .get("actor")
+        .and_then(Value::as_str)
+        .unwrap_or(ACTOR_DEFAULT)
+        .to_string();
     let inner = raw.get("spec").cloned().unwrap_or(raw);
     // The title editor sends the title alone: what a request leaves out keeps
     // its stored value.
@@ -3095,6 +3327,7 @@ fn save_doc_spec(app: &App, id: &str, body: &str) -> Result<String> {
         ))?,
         None => json!({}),
     };
+    let before = merged.clone();
     let sent = inner.as_object().context("invalid document structure payload")?;
     if let Some(fields) = merged.as_object_mut() {
         for (key, value) in sent {
@@ -3115,6 +3348,10 @@ fn save_doc_spec(app: &App, id: &str, body: &str) -> Result<String> {
         }
     }
     let path = spec.save(&app.root)?;
+    if spec_changed(&before, &serde_json::to_value(&spec)?) {
+        let mut index = app.index.lock().unwrap_or_else(|e| e.into_inner());
+        index.record_writer(&[Written::Document(id.to_string())], &actor)?;
+    }
     app.hub.publish(json!({"type": "docspec", "id": id}).to_string());
     // MIGRATION-TESSAGRAPH: typed response by the shared contract.
     Ok(serde_json::to_string(&tessagraph_dto::SaveDocSpecDto {
@@ -3201,7 +3438,7 @@ fn safe_template_path(app: &App, rel: &str) -> Result<std::path::PathBuf> {
 }
 
 fn doctypes_json(app: &App) -> String {
-    let project = Project::load(&app.root).ok();
+    let project = cached_project(app).ok();
     let templates: Vec<String> = project
         .as_ref()
         .map(|p| {
@@ -3306,7 +3543,8 @@ fn suspects_json(app: &App) -> Result<String> {
 
 // ------------------------------------------------------------------ workflows
 fn workflow_json(app: &App) -> Result<String> {
-    let cfg = Project::load(&app.root)?.config.clone();
+    let project = cached_project(app)?;
+    let cfg = &project.config;
     let fmt = |wf: &std::collections::BTreeMap<Status, Vec<Status>>| {
         wf.iter()
             .map(|(k, v)| {
@@ -3318,10 +3556,10 @@ fn workflow_json(app: &App) -> Result<String> {
             .collect::<serde_json::Map<_, _>>()
     };
     let mut per_kind = serde_json::Map::new();
-    for t in &cfg_types(&app.root)? {
-        let kind = Kind::new(t);
+    for t in &project.schema.types {
+        let kind = Kind::new(&t.id);
         per_kind.insert(
-            t.clone(),
+            t.id.clone(),
             json!({
                 "own": cfg.has_own_workflow(kind),
                 "map": fmt(cfg.workflow_for(kind)),
@@ -3337,17 +3575,12 @@ fn workflow_json(app: &App) -> Result<String> {
     .to_string())
 }
 
-fn cfg_types(root: &std::path::Path) -> Result<Vec<String>> {
-    let project = Project::load(root)?;
-    Ok(project.schema.types.iter().map(|t| t.id.clone()).collect())
-}
-
 /// Body: `{"default": {from: [to]}, "types": {kind: {from: [to]} | null},
 /// "document": {from: [to]}}`. A `null` type removes its override and makes it
 /// inherit the project default again.
 fn save_workflow(app: &App, body: &str) -> Result<String> {
     let payload: Value = serde_json::from_str(body).context("invalid workflow payload")?;
-    let mut cfg = Project::load(&app.root)?.config.clone();
+    let mut cfg = Project::load_config(&app.root)?;
     let parse = |v: &Value| -> Result<std::collections::BTreeMap<Status, Vec<Status>>> {
         let mut out = std::collections::BTreeMap::new();
         if let Some(obj) = v.as_object() {
@@ -3459,7 +3692,7 @@ fn create_baseline(app: &App, body: &str) -> Result<String> {
     if tessagraph_core::baseline::safe_name(name) != name {
         bail!("baseline name `{name}` contains characters not allowed in a file name");
     }
-    let project = load_project(app)?;
+    let project = project_to_write(app)?;
     let scope = match payload.get("doc").and_then(|v| v.as_str()) {
         Some(doc) if !doc.trim().is_empty() => {
             tessagraph_core::baseline::Scope::Document(doc.trim().to_string())
@@ -3542,7 +3775,7 @@ fn create_collection(app: &App, body: &str) -> Result<String> {
         bail!("collection id is required");
     }
     tessagraph_core::doclib::validate_id(&id)?;
-    let project = load_project(app)?;
+    let project = project_to_write(app)?;
     let title = payload
         .get("title")
         .and_then(|v| v.as_str())
@@ -3606,14 +3839,10 @@ fn aggrid_js(_app: &App, request: Request) -> Result<()> {
 
 fn uid_map(app: &App, request: Request) -> Result<()> {
     let project = cached_project(app)?;
+    let mut uids = Uids::new(&project);
     let mut m = serde_json::Map::new();
-    let mut contexts: std::collections::HashMap<&str, String> = Default::default();
     for it in project.items.values() {
-        let context = contexts
-            .entry(it.doc.as_str())
-            .or_insert_with(|| project.doc_context(&it.doc));
-        let uid = tessagraph_core::render::item_document_id(&project, it, context);
-        m.insert(it.id.clone(), serde_json::Value::String(uid));
+        m.insert(it.id.clone(), serde_json::Value::String(uids.of(it)));
     }
     let body = serde_json::Value::Object(m).to_string();
     let len = body.len();
@@ -3677,11 +3906,11 @@ fn import_xlsx_core(app: &App, name: &str, body: &[u8]) -> Result<usize> {
         anyhow::bail!("unrecognized file: a .xlsx workbook is expected");
     }
     let out_csv = app.root.join("tables").join(format!("{name}.csv"));
-    let imported = tessagraph_core::xlsx::import_into_project(&out_csv, body, || refresh_app_states(app));
+    let imported = tessagraph_core::xlsx::import_into_project(&out_csv, body, || settle(app, &[]));
     if imported.is_err() {
         // The former table is back: the shared states follow it now, or at the
         // next read if this fails too. The first error is the one to report.
-        let _ = refresh_app_states(app);
+        let _ = settle(app, &[]);
     }
     imported
 }

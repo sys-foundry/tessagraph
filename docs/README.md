@@ -11,6 +11,7 @@ New here? Read [Getting started](getting-started.md), then keep the
 | [User manual](user-manual.md) | Commands, web interface, PDF, Excel, PostgreSQL, troubleshooting |
 | [Configuration](configuration.md) | Project files, workflow, link rules, tables, environment variables |
 | [Docker](docker.md) | Run Tessagraph in a container, or build the image |
+| [Accounts, roles and journal](accounts.md) | Share a server: sign-in, Kanidm and other identity providers, roles, traceability |
 | [Editing](editing.md) | How a change reaches the file, and what happens when two people edit |
 | [Acronyms](acronyms.md) | Declare acronyms, expand them in documents, audit them |
 
