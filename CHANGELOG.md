@@ -4,7 +4,7 @@ This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 version numbers follow [Semantic Versioning](https://semver.org/). Before 1.0, a
 minor version may change file formats or commands.
 
-## [0.1.0] - 2026-12-30
+## [0.1.0] - 2026-12-31
 
 First public release.
 
