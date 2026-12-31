@@ -1,4 +1,6 @@
-//! Keyed seal for review dossiers: HMAC-SHA256 over the frozen content digest.
+//! Keyed seal for review dossiers: HMAC-SHA-384 over the frozen content digest.
+//! Dossiers of version 0.1.0 were sealed with HMAC-SHA256: they can still be
+//! verified, no new one is made.
 //!
 //! This is a *symmetric* seal, not a public-key signature: whoever holds the
 //! project key can produce a seal, and whoever holds it can also forge one.
@@ -7,7 +9,7 @@
 //! digest against a repository without trusting the tool that produced it.
 
 use anyhow::{Context, Result};
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha384};
 use std::fs;
 use std::path::Path;
 
@@ -20,40 +22,40 @@ fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     crate::store::publish_new(path, data, true, crate::store::place_new)
 }
 
-const BLOCK: usize = 64;
-
-/// HMAC-SHA256 (RFC 2104) over `msg`. Straight implementation: no dependency,
-/// no ambiguity about which variant is used.
-pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+/// HMAC (RFC 2104) over `msg`, with a hash that works on blocks of `BLOCK` bytes.
+fn hmac<D: Digest, const BLOCK: usize>(key: &[u8], msg: &[u8]) -> Vec<u8> {
     let mut k = [0u8; BLOCK];
+    let copy = |k: &mut [u8; BLOCK], from: &[u8]| k.iter_mut().zip(from).for_each(|(slot, b)| *slot = *b);
     if key.len() > BLOCK {
-        let mut h = Sha256::new();
-        h.update(key);
-        // v0.1.2 (ANSSI): zipped iterators instead of slices — the zip
-        // stops at the shorter side (32 hashed bytes, 64-byte array).
-        for (slot, b) in k.iter_mut().zip(h.finalize()) {
-            *slot = b;
-        }
+        copy(&mut k, &D::digest(key));
     } else {
-        // key shorter than the block: the array starts at zero, the zip
-        // copies only `key.len()` bytes (zero padding preserved).
-        for (slot, b) in k.iter_mut().zip(key) {
-            *slot = *b;
-        }
+        // Shorter than the block: the rest stays at zero.
+        copy(&mut k, key);
     }
-    let mut inner = Vec::with_capacity(BLOCK + msg.len());
-    inner.extend(k.iter().map(|b| b ^ 0x36));
-    inner.extend_from_slice(msg);
-    let mut h = Sha256::new();
-    h.update(&inner);
-    let inner_hash = h.finalize();
+    let pad = |byte: u8| k.iter().map(|b| b ^ byte).collect::<Vec<u8>>();
+    let inner = D::new().chain_update(pad(0x36)).chain_update(msg).finalize();
+    let outer = D::new().chain_update(pad(0x5c)).chain_update(inner).finalize();
+    outer.to_vec()
+}
 
-    let mut outer = Vec::with_capacity(BLOCK + 32);
-    outer.extend(k.iter().map(|b| b ^ 0x5c));
-    outer.extend_from_slice(&inner_hash);
-    let mut h2 = Sha256::new();
-    h2.update(&outer);
-    h2.finalize().into()
+/// Seals of version 0.1.0, to verify them.
+pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> Vec<u8> {
+    hmac::<Sha256, 64>(key, msg)
+}
+
+pub fn hmac_sha384(key: &[u8], msg: &[u8]) -> Vec<u8> {
+    hmac::<Sha384, 128>(key, msg)
+}
+
+/// Bytes written as hexadecimal digits, `None` when they are not.
+pub fn unhex(text: &str) -> Option<Vec<u8>> {
+    if !text.bytes().all(|b| b.is_ascii_hexdigit()) || !text.len().is_multiple_of(2) {
+        return None;
+    }
+    text.as_bytes()
+        .chunks(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+        .collect()
 }
 
 pub fn hex(bytes: &[u8]) -> String {
@@ -107,16 +109,9 @@ pub fn load_or_create_key(root: &Path) -> Result<Vec<u8>> {
 /// A damaged key is an error, never a reason to generate another one: every
 /// seal made with the original would stop verifying.
 fn parse_key(text: &str) -> Result<Vec<u8>> {
-    if text.len() != 64 || !text.is_ascii() {
-        anyhow::bail!("64 hexadecimal characters expected");
-    }
-    text.as_bytes()
-        .chunks(2)
-        .map(|pair| {
-            let digits = std::str::from_utf8(pair).context("bad key hex")?;
-            u8::from_str_radix(digits, 16).context("bad key hex")
-        })
-        .collect()
+    unhex(text)
+        .filter(|key| key.len() == 32)
+        .context("64 hexadecimal characters expected")
 }
 
 /// Keeps the key out of version control, before the key itself exists.
@@ -149,16 +144,28 @@ fn ignore_key(dir: &Path) -> Result<()> {
     fs::write(&path, text).with_context(|| format!("cannot write {}", path.display()))
 }
 
-/// Short public fingerprint of a key (first 16 hex chars of its hash).
+/// Short public name of a key: the start of its SHA-384 digest.
 pub fn fingerprint(key: &[u8]) -> String {
-    let mut h = Sha256::new();
-    h.update(b"tessagraph-signing-key:");
-    h.update(key);
-    let d = hex(&h.finalize());
-    d[..16].to_string()
+    short(&Sha384::new_with_prefix(KEY_LABEL).chain_update(key).finalize())
+}
+
+/// Name that version 0.1.0 printed for the same key.
+pub fn fingerprint_v1(key: &[u8]) -> String {
+    short(&Sha256::new_with_prefix(KEY_LABEL).chain_update(key).finalize())
+}
+
+const KEY_LABEL: &[u8] = b"tessagraph-signing-key:";
+
+fn short(digest: &[u8]) -> String {
+    hex(digest).chars().take(16).collect()
 }
 
 pub fn seal(key: &[u8], digest: &str) -> String {
+    hex(&hmac_sha384(key, digest.as_bytes()))
+}
+
+/// Seal of version 0.1.0.
+pub fn seal_v1(key: &[u8], digest: &str) -> String {
     hex(&hmac_sha256(key, digest.as_bytes()))
 }
 
@@ -174,6 +181,30 @@ mod tests {
             got,
             "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
         );
+    }
+
+    #[test]
+    fn hmac_sha384_matches_rfc4231() {
+        assert_eq!(
+            hex(&hmac_sha384(b"Jefe", b"what do ya want for nothing?")),
+            "af45d2e376484031617f78d2b58a6b1b9c7ef464f5a01b47e42ec3736322445e8e2240ca5e69e2c78b3239ecfab21649"
+        );
+        // Case 6: a key longer than the 128-byte block.
+        assert_eq!(
+            hex(&hmac_sha384(
+                &[0xaa; 131],
+                b"Test Using Larger Than Block-Size Key - Hash Key First"
+            )),
+            "4ece084485813e9088d2c63a041bc5b44f9ef1012a2b588f3cd11f05033ac4c60c2ef6ab4030fe8296248df163f44952"
+        );
+    }
+
+    #[test]
+    fn unhex_reads_back_hex_only() {
+        assert_eq!(unhex("00fF0a"), Some(vec![0, 255, 10]));
+        for bad in ["0", "0g", "+1", "é"] {
+            assert_eq!(unhex(bad), None, "{bad}");
+        }
     }
 
     // -- added coverage: long/short key branches, persistence, seal, fingerprint --

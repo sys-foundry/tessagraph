@@ -54,6 +54,9 @@ export interface ItemDto {
 
 export interface ItemFullDto extends ItemDto {
   body_md: string;
+  /** Revision and digest of what this answer holds: sent back with a decision or
+   * an acceptance, it says what was read. */
+  content: string;
 }
 
 export interface DocSection {
@@ -165,10 +168,29 @@ export interface CommentThreadDto {
   [k: string]: unknown;
 }
 
+/** A decision on one revision of an item. */
+export interface ApprovalDto {
+  actor: string;
+  meaning: string;
+  revision: number;
+  /** Milliseconds since 1970. */
+  at: string;
+  /** Digest of the text decided on; null before 0.2.0. */
+  content?: string | null;
+}
+
 export interface CommentsDto {
   id?: string;
   threads: CommentThreadDto[];
-  approvals?: unknown[];
+  approvals?: ApprovalDto[];
+}
+
+/** What a link is worth today. */
+export interface LinkStateDto extends LinkDto {
+  state: "accepted" | "changed" | "unrecorded" | "missing" | "obsolete";
+  accepted_revision?: number;
+  /** The target as it is now, to send back as `seen`. */
+  current?: string;
 }
 
 export interface HistoryDto {
@@ -433,6 +455,20 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }).then((r) => json<Record<string, unknown>>(r)),
+  addApproval: (payload: { item: string; actor: string; meaning: string; seen: string }) =>
+    jfetch("/approvals", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then((r) => json<{ ok: boolean }>(r)),
+  linkStates: (id: string) =>
+    jfetch(`links/state?id=${encodeURIComponent(id)}`).then((r) => json<{ id: string; rows: LinkStateDto[] }>(r)),
+  acceptLink: (payload: LinkDto & { item: string; actor: string; seen: string }) =>
+    jfetch("/links/accept", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then((r) => json<{ ok: boolean; id: string; revision: number }>(r)),
   docspec: (id: string) =>
     jfetch(`docspec/${encodeURIComponent(id)}`).then((r) => json<Record<string, unknown>>(r)),
   putDocspec: (id: string, spec: Record<string, unknown>) =>

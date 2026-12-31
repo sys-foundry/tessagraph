@@ -36,7 +36,8 @@ open an [issue](https://github.com/sys-foundry/tessagraph/issues).
 - **Inventory of the cryptography**, done with this version because accounts add
   passwords, sessions and tokens.
 
-Three defects of 0.1.0 come first, because reviews and traceability rely on them:
+Four defects of 0.1.0 came first, because reviews and traceability rely on them.
+They are fixed for 0.2.0:
 
 - A decision taken in the web interface (reviewed, approved, rejected) is stored
   as an attribute of the object. It is missing from the approvals and from the
@@ -45,7 +46,9 @@ Three defects of 0.1.0 come first, because reviews and traceability rely on them
   message after 500 objects and 200 entries of the audit trail.
 - An object is suspect when the *file* of its target was changed on a later day. A
   change on the same day goes unnoticed, and a `git clone` resets the dates, so
-  the warning disappears. The link must record the revision that was accepted.
+  the warning disappears. The link now records the content that was accepted.
+- `doc release` and `collection release` write the release into a file that the
+  baseline has just frozen, so `baseline verify` fails right after a release.
 
 ## 0.3.0: write as in a word processor
 
