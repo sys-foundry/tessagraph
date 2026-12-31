@@ -294,7 +294,9 @@ fn content(index: &Index) -> Result<Content> {
 
 fn digest_of(content: &Content) -> Result<String> {
     // JSON separates the fields, and a structure always writes them in one order.
-    Ok(format!("{:x}", Sha384::digest(serde_json::to_vec(content)?)))
+    Ok(tessagraph_core::seal::hex(&Sha384::digest(serde_json::to_vec(
+        content,
+    )?)))
 }
 
 /// Digest that a dossier made now would carry.
@@ -419,7 +421,7 @@ pub fn digest_v1(index: &Index) -> Result<String> {
         })
         .collect();
     canon.push_str(&format!("audit={}\n", serde_json::to_string(&audit)?));
-    Ok(format!("{:x}", Sha256::digest(canon.as_bytes())))
+    Ok(tessagraph_core::seal::hex(&Sha256::digest(canon.as_bytes())))
 }
 
 #[cfg(test)]
