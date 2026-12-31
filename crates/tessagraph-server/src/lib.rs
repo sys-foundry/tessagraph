@@ -3222,8 +3222,8 @@ fn save_schema(app: &App, body: &str) -> Result<String> {
     }
     // The identifiers take their prefix from the configuration: it follows the
     // types that are new or renumbered, and only those.
-    let stored = Project::load(&app.root)?;
-    let mut cfg = stored.config.clone();
+    let stored = project_to_write(app)?;
+    let mut cfg = Project::load_config(&app.root)?;
     let mut renamed = false;
     for t in &schema.types {
         if stored
@@ -3601,7 +3601,7 @@ fn settings_json(app: &App) -> Result<String> {
 /// Body: `{"name": "...", "accent": "..."}`, each one optional.
 fn save_settings(app: &App, body: &str) -> Result<String> {
     let payload: Value = serde_json::from_str(body).context("invalid settings payload")?;
-    let mut cfg = Project::load(&app.root)?.config.clone();
+    let mut cfg = Project::load_config(&app.root)?;
     if let Some(name) = payload.get("name") {
         let name = name.as_str().unwrap_or("").trim();
         if name.is_empty() || name.chars().any(char::is_control) {
