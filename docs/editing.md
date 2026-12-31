@@ -82,14 +82,14 @@ be read, it keeps serving the last valid state.
 
 | Field | Interface | File |
 |---|---|---|
-| Title | Side panel, grid | `title:` |
+| Title | Side panel, table | `title:` |
 | Owner, section, context | Side panel | `owner:`, `section:`, `context:` |
-| Status | Side panel, grid; only the allowed transitions | `status:` |
-| Text | Document view, grid | Markdown body |
-| Rationale | Document view, grid | `attrs: rationale:` |
+| Status | Side panel, table; only the allowed transitions | `status:` |
+| Text | Document, table | Markdown body |
+| Rationale | Document, table | `attrs: rationale:` |
 | Other attributes | Not yet | `attrs:` |
 | Links | Side panel | `links:` |
-| Sections of a document | Document view, or `tessagraph doc` | `.tessagraph/docs/<DOC>.yaml` |
+| Sections of a document | Document, or `tessagraph doc` | `.tessagraph/docs/<DOC>.yaml` |
 
 The document view has a rich editor for paragraphs, headings, lists, quotes,
 code, links and tables. When a text holds something else, such as an image, a

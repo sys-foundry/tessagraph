@@ -22,7 +22,7 @@ command line. **No**: absent.
 | Workflow with actions, conditions and required fields | **Partly**: transitions for each type, six fixed statuses, no condition | 0.4.0 |
 | Attachments | **No** | 0.3.0 |
 | Comments | **Partly**: on an object. Replies exist in the API; the interface does not show them | 0.2.0 for replies, 0.3.0 for a passage of text |
-| Approvals by named people | **Partly**: names are not verified, and a decision taken in the interface does not reach the review file | 0.2.0 |
+| Approvals by named people | **Partly**: names are not verified. In 0.1.0, a decision taken in the interface does not reach the review file; fixed for 0.2.0 | 0.2.0 |
 | Followed objects, notifications | **No** | 0.4.0 |
 | History of each object | **Yes** | |
 | Change of many objects at once | **Partly**: paste in the grid; status in the API | 0.3.0 |
@@ -47,7 +47,7 @@ command line. **No**: absent.
 | Typed links with rules | **Yes** | |
 | Coverage matrix | **Partly**: command line and PDF | 0.5.0 |
 | Impact analysis | **Partly**: API only | 0.5.0 |
-| Suspect links | **Partly**: command line, based on file dates | 0.2.0 for the rule, 0.5.0 for the interface |
+| Suspect links | **Partly**: command line, based on file dates | 0.2.0 for the rule and the links of the open object, 0.5.0 for the list in the interface |
 | Links to another project, to a web address, to OSLC | **No** | 0.5.0, then 0.6.0 |
 | Baselines | **Yes**, for the project, a document or a collection | |
 | Collections of documents | **Partly**: collections of objects, on the command line | 0.5.0 |

@@ -33,7 +33,8 @@ asks for ML-KEM-1024 alone, which web browsers do not offer.
 | Journal of the server | Chain of SHA-384 digests, without a key | Yes |
 | Connection to the identity provider | TLS 1.2 or later. Key exchanges in this order: `SecP384r1MLKEM1024`, `X25519MLKEM768`, P-384, X25519, P-256 | Hybrid, if the provider accepts it |
 | Identity sent by the provider (ID token) | The signature that the provider chooses: ES384, ES256, EdDSA or RSA | No, see below |
-| Seal of a review file | HMAC-SHA256 with a key of 256 bits, over a SHA-256 digest | Not yet |
+| Seal of a review file | HMAC-SHA-384 with a key of 256 bits, over a SHA-384 digest. Those of 0.1, in SHA-256, can still be verified | Yes |
+| Text accepted by a link, text of a decision | SHA-384 | Yes |
 | Connection to PostgreSQL | TLS 1.2 or later. Key exchanges in this order: `SecP384r1MLKEM1024`, `X25519MLKEM768`, P-384, P-521, X25519, P-256 | Hybrid, if [the server is set up for it](#postgresql) |
 | Web server | None: it speaks HTTP, on `127.0.0.1` by default | Depends on [the reverse proxy](#web-server) |
 | Files and databases on disk | Not encrypted by Tessagraph | Depends on [the disk](#data-on-disk) |

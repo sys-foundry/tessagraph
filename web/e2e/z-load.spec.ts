@@ -44,13 +44,13 @@ test.describe.serial("20k load", () => {
     // Only the open document is loaded, whatever the size of the project; the
     // grid of all items reads it page after page.
     expect(st.items, "rows of the open document").toBeLessThan(1000);
-    await page.getByRole("button", { name: "Grid", exact: true }).first().click();
-    await page.locator(".scope-all").click();
-    await expect(page.locator(".gridcount")).toContainText("of 20000 item(s)", { timeout: 30_000 });
+    await page.getByRole("navigation", { name: "Main menu" }).getByRole("button", { name: "All items" }).click();
+    await expect(page.locator(".gridcount")).toContainText("of 20000 items", { timeout: 30_000 });
     await page.locator(".gridmore").click();
+    // Two pages of 2,000 rows; the second reads the last row of the first again.
     await expect
       .poll(() => page.evaluate((): number => (window.__tg || {}).store?.listed?.loaded ?? 0))
-      .toBe(4000);
+      .toBe(3999);
     expect(st.total, "bootstrap total").toBe(20000);
     for (const k of ["need", "requirement", "testcase", "designdecision"]) {
       expect(st.kinds[k], `kind_counts.${k}`).toBe(5000);
@@ -73,7 +73,7 @@ test.describe.serial("20k load", () => {
   test("large document (167 items): title, table of contents, full rendering", async ({ page }) => {
     await page.goto("/");
     await waitReady(page);
-    await page.locator("header select").first().selectOption("DD-D001");
+    await page.locator(".docselect").selectOption("DD-D001");
     await expect(page.locator(".doctitle")).toContainText("Design decision", { timeout: 60_000 });
     await expect(page.locator(".docpage")).toContainText("DD-00167", { timeout: 60_000 });
     for (const s of [1, 2, 3, 4]) {
@@ -92,13 +92,15 @@ test.describe.serial("20k load", () => {
     const svgText = await svg.text();
     expect(svgText).toContain("<svg");
     expect((svgText.match(/DD-\d+/g) ?? []).length, "DD nodes in the diagram").toBeGreaterThanOrEqual(5);
-    await page.getByRole("button", { name: "Diagrams", exact: true }).first().click();
+    await page.getByRole("button", { name: "Diagram", exact: true }).first().click();
     const img = page.locator('main img[alt^="Diagrams"]').first();
     await expect(img).toBeVisible({ timeout: 60_000 });
     const handle = await img.elementHandle();
     await expect.poll(async () => page.evaluate((el) => el.complete && el.naturalWidth > 0, handle), { timeout: 60_000 }).toBe(true);
-    await expect(page.locator(".trace-sum")).toContainText("cycles:");
-    await expect(page.locator(".trace-sum")).toContainText("orphans:");
+    await page.locator(".place", { hasText: "Traceability" }).click();
+    await expect(page.locator(".trace-sum")).toContainText("circular link", { timeout: 60_000 });
+    await expect(page.locator(".trace-sum")).toContainText("without any link");
+    await expect(page.locator(".tracetable tbody tr").first()).toBeVisible();
   });
 
   test("document baseline + PATCH + JSON and PDF redline — no browser", async ({ request }) => {
@@ -192,7 +194,7 @@ test.describe.serial("20k load", () => {
   test("native redline in the editor: inline compare rendered from the baseline", async ({ page }) => {
     await page.goto("/");
     await waitReady(page);
-    await page.locator("header select").first().selectOption("DD-D001");
+    await page.locator(".docselect").selectOption("DD-D001");
     await page.waitForTimeout(800);
     // v0.1.15 — the real user path: loadCompare from the store (same code
     // as the Baselines modal "Compare" click). The raw DTO injection
@@ -209,8 +211,8 @@ test.describe.serial("20k load", () => {
   test("Tantivy search on 20k: relevant hits", async ({ page }) => {
     await page.goto("/");
     await waitReady(page);
+    await page.keyboard.press("Control+k");
     await page.getByPlaceholder(/Search/).first().fill("load");
     await expect(page.locator(".searchhit").first()).toBeVisible({ timeout: 30_000 });
-    await page.getByPlaceholder(/Search/).first().fill("");
   });
 });

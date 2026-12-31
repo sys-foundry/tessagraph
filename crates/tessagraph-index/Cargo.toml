@@ -11,7 +11,7 @@ tessagraph-core = { path = "../tessagraph-core", version = "0.1.0" }
 anyhow = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
-sha2 = "0.10"
+sha2 = "0.11"
 walkdir = "3"
 postgres = "0.19"
 postgres-openssl = "0.5"

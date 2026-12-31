@@ -55,7 +55,7 @@ test.describe.serial("multi-project", () => {
     await page.locator(".projectselect").selectOption("plant-ic");
     await waitReady(page, "plant-ic");
     await expect(page.locator(".projectselect")).toHaveValue("plant-ic");
-    await expect(page.locator(".sideproject")).toContainText("Plant IC");
+    await expect(page.locator(".projectselect option:checked")).toHaveText("Plant IC");
     const leaked = await page.evaluate((): number => {
       const s = (window.__tg || {}).store;
       return ((s?.items || []) as Array<{ id: string }>).filter((i) => i.id.startsWith("ACME")).length;
@@ -91,8 +91,10 @@ test.describe.serial("multi-project", () => {
     expect(back, `store state on failure: ${dbg}`).toBeGreaterThan(0);
   });
 
-  test("creation of \"test-proj\" via + Project, item, Ctrl+S, persisted F5", async ({ page, request }) => {
+  test("creation of \"test-proj\" from the administration, item, Ctrl+S, persisted F5", async ({ page, request }) => {
     await ensureReady(page);
+    await page.locator(".openadmin").click();
+    await page.locator(".adminpage", { hasText: "Projects" }).click();
     await page.locator(".newproject").click();
     await page.locator(".projname").fill("Test Proj");
     await expect(page.locator(".projid")).toHaveValue("test-proj");
@@ -100,12 +102,12 @@ test.describe.serial("multi-project", () => {
     await waitReady(page, "test-proj");
     await expect(page.locator(".projectselect")).toHaveValue("test-proj");
     // creation of an item in the new project
-    await page.getByRole("button", { name: "+ Item" }).first().click();
+    await page.locator(".additem").click();
     await page.locator(".objtitle").fill("Multi-Project Item");
     await page.locator(".objsubmit").click();
     await page.waitForTimeout(900);
     await page.keyboard.press("Control+s");
-    await expect(page.locator("header")).toContainText("Save (0)", { timeout: 30_000 });
+    await expect(page.locator("header")).toContainText("All changes saved", { timeout: 30_000 });
     // F5: persistence (scoped route)
     await page.reload();
     await waitReady(page);
@@ -121,19 +123,19 @@ test.describe.serial("multi-project", () => {
     await editor.waitFor({ state: "visible", timeout: 30_000 });
     await editor.click();
     await page.keyboard.type(" GARDE-PENDING");
-    await expect(page.locator("header")).toContainText("Save (1)");
+    await expect(page.locator("header")).toContainText("1 unsaved change");
     // switch attempt -> guard modal
     await page.locator(".projectselect").selectOption("plant-ic");
     await expect(page.locator(".guardmodal")).toBeVisible();
     // "Stay here": no switch, PENDING intact
     await page.locator(".guard-stay").click();
     await expect(page.locator(".projectselect")).toHaveValue("acme-aeb");
-    await expect(page.locator("header")).toContainText("Save (1)");
+    await expect(page.locator("header")).toContainText("1 unsaved change");
     // "Discard changes": clean switch, PENDING drained
     await page.locator(".projectselect").selectOption("plant-ic");
     await page.locator(".guard-discard").click();
     await waitReady(page, "plant-ic");
     await expect(page.locator(".projectselect")).toHaveValue("plant-ic");
-    await expect(page.locator("header")).toContainText("Save (0)");
+    await expect(page.locator("header")).toContainText("All changes saved");
   });
 });

@@ -8,13 +8,17 @@
  * Only what is on screen is loaded: a project can hold a million items.
  */
 import { ref, reactive, computed, toRaw } from "vue";
+import { session } from "./session";
 import { api, routing, HttpError, type PatchConflictDto, type PendingEdit, type ItemDto, type ItemFullDto, type DocView, type BootstrapDto, type LinkDto, type LinkRelDto, type CompareDto, type CompareField, type CompareSegment, type ProjectInfoDto, type ProjectsDto, type Role } from "./api";
 
 /** v0.1.8 — last opened document, restored at boot: an F5 (typical
  * after filing a document) no longer switches the current document. */
 const DOC_KEY = "tessagraph.docId";
 
+/** Views of a document. */
 export type ViewName = "document" | "grid" | "diagram";
+/** What the main panel can show. */
+export type MainView = ViewName | "home" | "trace";
 
 /** Split View secondary panel state. */
 export interface SplitState {
@@ -95,7 +99,7 @@ interface StoreState {
   bodyRevs: Record<string, number>; // revision that each statement was read at
   uidmap: Record<string, string>; // v0.1.6: id -> composite UID (type-context-number)
   doctree: { nodes: DoctreeNode[] }; // v0.1.8: nested workspaces
-  view: ViewName;
+  view: MainView;
   docId: string;
   selectedId: string | null;
   leftOpen: boolean;
@@ -114,6 +118,11 @@ interface StoreState {
   statusFilter: string;
   kindFilter: string;
   searchOpen: boolean;
+  helpOpen: boolean;
+  /** The administration takes the whole window. */
+  adminOpen: boolean;
+  /** Page of the administration on screen. */
+  adminPage: string;
   dataMenuOpen: boolean;
   redlineOpen: boolean;
   importOpen: boolean;
@@ -121,6 +130,9 @@ interface StoreState {
   gridScope: "doc" | "all";
   compare: CompareState | null;
 }
+
+/** Whether the window has at least this width (the unit tests have no window). */
+const wide = (px: number): boolean => typeof window === "undefined" || window.innerWidth >= px;
 
 export const store = reactive<StoreState>({
   boot: null,
@@ -140,8 +152,9 @@ export const store = reactive<StoreState>({
   view: "document",
   docId: "",
   selectedId: null,
-  leftOpen: true,
-  rightOpen: true,
+  // On a narrow screen, the text comes first.
+  leftOpen: wide(1024),
+  rightOpen: wide(1200),
   split: { open: false, docId: "", view: "grid", selectedId: null, doc: null, folio: 0 },
   savedSides: null,
   linkRels: [],
@@ -156,6 +169,9 @@ export const store = reactive<StoreState>({
   statusFilter: "",
   kindFilter: "",
   searchOpen: false,
+  helpOpen: false,
+  adminOpen: false,
+  adminPage: "general",
   dataMenuOpen: false,
   redlineOpen: false,
   importOpen: false,
@@ -372,6 +388,81 @@ export function removeLink(id: string, rel: string, to: string): void {
   const links = cur.filter((l) => !(l.rel === rel && l.to === to));
   if (links.length === cur.length) return;
   queueLinks(item, links, { rel, to });
+}
+
+/** Whether edits of that item are not saved yet. */
+function unsaved(id: string): boolean {
+  return [...store.pending, ...store.pendingLinks, ...store.pendingAttrs].some((e) => e.id === id);
+}
+
+/** Whether what is on screen is what the server just gave: the type, the title,
+ * the statement and the attributes, which are what a decision is about. */
+function onScreen(shown: ItemDto, read: ItemFullDto): boolean {
+  const attrs = (i: ItemDto): string => JSON.stringify(Object.entries(i.attrs ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)));
+  return (
+    shown.kind === read.kind &&
+    shown.title === read.title &&
+    store.bodies[shown.id] === read.body_md &&
+    attrs(shown) === attrs(read)
+  );
+}
+
+/** Shows an item as the server just gave it, in every view. */
+function show(read: ItemFullDto): void {
+  for (const copy of copies(read.id)) Object.assign(copy, read);
+  store.bodies[read.id] = read.body_md;
+  store.bodyRevs[read.id] = read.revision;
+}
+
+/** Records a decision on what is on screen. It goes to the server at once: a
+ * decision that waits with the edits could be lost with them. */
+export async function decide(item: ItemDto, meaning: "reviewed" | "approved" | "rejected"): Promise<boolean> {
+  const { id } = item;
+  const project = store.projectId;
+  const waits = (): boolean => {
+    if (unsaved(id)) store.status = `Save your edits of ${id} before you decide`;
+    return unsaved(id);
+  };
+  if (waits()) return false;
+  try {
+    const read = await api.item(id);
+    if (project !== store.projectId || waits()) return false;
+    const same = onScreen(copies(id)[0] ?? item, read);
+    show(read);
+    if (!same) {
+      store.status = `${id} has changed since it was shown: read it again before you decide`;
+      return false;
+    }
+    await api.addApproval({ item: id, actor: "local", meaning, seen: read.content });
+    store.status = `${id} r${read.revision}: ${meaning}`;
+    return true;
+  } catch (err) {
+    store.status = `Decision not recorded: ${messageOf(err)}`;
+    return false;
+  }
+}
+
+/** Says that a link still holds, now that its target has been read again.
+ * `target` is what was shown to the reader. */
+export async function acceptLink(item: ItemDto, link: LinkDto, target: ItemFullDto): Promise<boolean> {
+  if (unsaved(item.id)) {
+    store.status = `Save your edits of ${item.id} before you accept its links`;
+    return false;
+  }
+  const { rel, to } = link;
+  const project = store.projectId;
+  try {
+    await api.acceptLink({ item: item.id, actor: "local", rel, to, seen: target.content });
+  } catch (err) {
+    store.status = `Link not accepted: ${messageOf(err)}`;
+    return false;
+  }
+  store.status = `${item.id}: ${rel} ${to} accepted`;
+  // The new revision comes with the content it has. Without an answer the former
+  // one stays, and the server refuses what is based on it.
+  const read = await api.item(item.id).catch(() => null);
+  if (read && project === store.projectId && !unsaved(item.id)) show(read);
+  return true;
 }
 
 /** Immediate local mirror: the edit is visible in ALL views
@@ -1165,7 +1256,15 @@ export async function refreshAll(): Promise<void> {
   if (!known(store.docId)) store.docId = store.boot.docs[0]?.id ?? "";
   if (!known(store.split.docId)) store.split.docId = store.docId;
   await reload();
+  await loadLinkRels();
   await loadDoctree();
+}
+
+/** Relations that a link can have. The last ones stay when they cannot be read. */
+async function loadLinkRels(): Promise<void> {
+  const project = routing.projectId;
+  const rels = await api.linkrels().catch(() => null);
+  if (rels && project === routing.projectId) store.linkRels = rels.rows;
 }
 
 /** Opening / closing the Split View: automatic collapse of the side
@@ -1182,7 +1281,7 @@ export function toggleSplit(): void {
     }
     store.split.open = true;
     void openSplitDoc(store.split.docId);
-    store.status = "Split View: two panels, one PENDING queue";
+    store.status = "Two documents side by side";
   } else {
     store.split.open = false;
     store.split.doc = null;
@@ -1191,7 +1290,7 @@ export function toggleSplit(): void {
       store.rightOpen = store.savedSides.right;
       store.savedSides = null;
     }
-    store.status = "Split View closed";
+    store.status = "Second document closed";
   }
 }
 
@@ -1274,7 +1373,8 @@ export async function loadProjects(): Promise<ProjectsDto> {
   return prj;
 }
 
-const ROLES: Role[] = ["reader", "author", "reviewer", "admin"];
+/** From the least to the most: each includes the previous ones. */
+export const ROLES: Role[] = ["reader", "author", "reviewer", "admin"];
 
 /** The person has at least this role in the current project. Without accounts,
  * everything is allowed. The server checks it again: this only spares people
@@ -1284,10 +1384,42 @@ export function can(role: Role): boolean {
   return mine === undefined || ROLES.indexOf(mine) >= ROLES.indexOf(role);
 }
 
+/** Someone who has something to administer: this project, or the server. */
+export const administers = (): boolean => !!session.user?.server_admin || (store.projectId !== "" && can("admin"));
+
+export function openAdmin(page = "general"): void {
+  store.adminPage = page;
+  store.adminOpen = true;
+}
+
 /** v0.1.11 — synthetic document (e.g. TRC): read-only on the UI side. */
 export const docSynthetic = computed(
   () => !!store.boot?.docs.find((d) => d.id === store.docId)?.synthetic,
 );
+
+/** A document is on screen, in one of its views (or the list of all items). */
+export const inDocument = computed(() => store.view !== "home" && store.view !== "trace");
+
+/** Every item, whatever its document, narrowed to a type or a status. */
+export function showItems(kind = "", status = ""): void {
+  store.kindFilter = kind;
+  store.statusFilter = status;
+  store.gridScope = "all";
+  store.view = "grid";
+}
+
+/** Counts of the project: the changes of the others show in them too. */
+export async function refreshCounts(): Promise<void> {
+  const project = routing.projectId;
+  const info = await api.bootstrap().catch(() => null);
+  if (info && project === routing.projectId) store.boot = info;
+}
+
+/** Goes to an item in its document, and brings it into sight. */
+export async function goToItem(id: string): Promise<void> {
+  store.view = "document";
+  await openItem(id);
+}
 
 /** The document view shows a past state: nothing of it can be edited. */
 export const pastState = computed(

@@ -93,6 +93,7 @@ Add a line here in the same pull request as a new dependency.
 | `svg` | Diagrams | Produces valid SVG |
 | `calamine`, `rust_xlsxwriter` | Excel | Reading and writing, in Rust |
 | `sha2` | Hashes | RustCrypto implementation |
+| `base64` | Digests written in item files | Standard encoder, already used by other crates of this list |
 | `pbkdf2`, `getrandom`, `subtle` | Passwords and secrets | RustCrypto and its companions: password hash, random bytes of the system, comparison in constant time |
 | `openidconnect` | Sign-in with an identity provider | Checks the ID token (signature, issuer, audience, nonce), which must not be written by hand |
 | `ureq`, `rustls`, `rustls-native-certs` | HTTPS towards the identity provider | Synchronous client; the only TLS in Rust with ML-KEM-1024. Its AWS-LC provider is C and assembly |
