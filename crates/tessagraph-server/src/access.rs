@@ -77,6 +77,8 @@ pub(crate) fn needed_role(method: &Method, path: &str) -> Role {
         // A comparison that changes nothing.
         (Method::Post, p) if p.starts_with("/api/baselines/") && p.ends_with("/verify") => Role::Reader,
         (Method::Post, "/api/comments" | "/api/comments/resolve") => Role::Author,
+        // Says that a link still holds; its own object stays to be approved.
+        (Method::Post, "/api/links/accept") => Role::Author,
         (Method::Post, "/api/item" | "/api/bulk" | "/api/trash" | "/api/trash/restore") => Role::Author,
         (Method::Post, "/api/import/xlsx" | "/api/collections") => Role::Author,
         (Method::Put, "/api/doctree") => Role::Author,
@@ -407,15 +409,16 @@ fn own_change(id: &str) -> String {
     format!("`{id}`: this project does not let you approve your own change")
 }
 
-/// A decision about an object is not a change of what it says.
+/// A decision about an object is not a change of what it says, nor is the
+/// acceptance of the target of a link.
 fn is_content(field: &str) -> bool {
-    !matches!(field, "status" | "attr:review")
+    !matches!(field, "status" | "attr:review") && !field.starts_with("accepted:")
 }
 
 /// The project with the rules of now, and these objects as their files hold them.
 /// On a large project the shared state may be a minute behind the files: a rule
 /// must not be judged on that.
-fn as_written(app: &App, ids: &[&str]) -> Result<Arc<Project>> {
+pub(crate) fn as_written(app: &App, ids: &[&str]) -> Result<Arc<Project>> {
     let project = project_to_write(app)?;
     let files: Vec<_> = ids
         .iter()

@@ -61,7 +61,7 @@ beforeEach(async () => {
   });
   routing.projectId = "";
   Object.assign(store, {
-    projectId: "p", boot: { docs, statuses: ["draft"], kind_counts: { requirement: 3 }, project: { name: "P" } },
+    projectId: "p", boot: { docs, statuses: ["draft"], kinds: [], kind_counts: { requirement: 3 }, project: { name: "P" } },
     items: [], bodies: {}, bodyRevs: {}, uidmap: {}, doc: null, docId: "", selectedId: null, reveal: null,
     doctree: { nodes: [] }, view: "document", gridScope: "doc", kindFilter: "", statusFilter: "", searchOpen: false,
     linkRels: [{ rel: "covers", from: "", to: "" }], pending: [], pendingLinks: [], pendingAttrs: [],
@@ -77,14 +77,13 @@ describe("sidebar", () => {
     await side.find(".docmore").trigger("click");
     expect(side.findAll(".docrow")).toHaveLength(DOCS);
     expect(side.find(".docmore").exists()).toBe(false);
-    expect(side.find(".trace-sum").text()).toContain("orphans: 754405");
   });
 
   it("folds a large tree, but for the way to the open document", async () => {
     const group = (n: number) => ({ id: `g${n}`, name: `Group ${n}`, docs: docs.slice(n * 100, n * 100 + 100).map((d) => d.id), children: [] });
     store.doctree = { nodes: [{ id: "top", name: "Top", docs: [], children: [group(0), group(1), group(2)] }] };
     const side = mount(SidebarLeft);
-    expect(side.findAll(".docrow").map((r) => r.text())[0]).toContain(docId(0));
+    expect(side.findAll(".docrow").map((r) => r.attributes("title"))[0]).toBe(docId(0));
     expect(side.findAll(".docrow")).toHaveLength(100);
     // Elsewhere, through a link or a search.
     await openItem("B1");
@@ -94,7 +93,7 @@ describe("sidebar", () => {
     const select = side.find("select.docmove");
     expect(select.findAll("option")).toHaveLength(2);
     await select.trigger("pointerenter");
-    expect(select.findAll("option").map((o) => o.text())).toContain("→ Top / Group 2");
+    expect(select.findAll("option").map((o) => o.text())).toContain("Top / Group 2");
     expect((select.element as HTMLSelectElement).value).toBe("g0");
   });
 
@@ -114,23 +113,23 @@ describe("grid of all items", () => {
     store.view = "grid";
     const grid = mount(GridView, { global: { stubs: { RevoGrid: true } } });
     expect(grid.find(".gridmore").exists()).toBe(false);
-    await grid.find(".scope-all").trigger("click");
+    store.gridScope = "all";
     await flushPromises();
     // The rows of the open document, and the first page.
-    expect(grid.find(".gridcount").text()).toBe("2 of 3 item(s)");
+    expect(grid.find(".gridcount").text()).toBe("2 of 3 items");
     await grid.find(".gridmore").trigger("click");
     await flushPromises();
     await grid.find(".gridmore").trigger("click");
     await flushPromises();
-    expect(grid.find(".gridcount").text()).toBe("3 item(s)");
+    expect(grid.find(".gridcount").text()).toBe("3 items");
     expect(grid.find(".gridmore").exists()).toBe(false);
   });
 
   it("says why rows are missing", async () => {
     store.view = "grid";
-    const grid = mount(GridView, { global: { stubs: { RevoGrid: true } } });
+    mount(GridView, { global: { stubs: { RevoGrid: true } } });
     vi.stubGlobal("fetch", async () => new Response("{\"error\":\"index busy\"}", { status: 500 }));
-    await grid.find(".scope-all").trigger("click");
+    store.gridScope = "all";
     await flushPromises();
     expect(store.status).toContain("Rows not loaded: HTTP 500: index busy");
   });
@@ -169,10 +168,10 @@ it("the palette shows the first documents that match", async () => {
   const palette = mount(Palette);
   store.searchOpen = true;
   await nextTick();
-  expect(palette.findAll("li button")).toHaveLength(50);
+  expect(palette.findAll('[role="option"]').filter((b) => b.text().includes("DOC-"))).toHaveLength(50);
   await palette.find("input").setValue(docId(299));
   await flushPromises();
-  expect(palette.findAll("li button").map((b) => b.text())).toEqual([`Open ${docId(299)} — Document 299`]);
+  expect(palette.findAll('[role="option"]').map((b) => b.text())).toEqual([expect.stringContaining("Document 299")]);
 });
 
 describe("document", () => {

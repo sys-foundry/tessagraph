@@ -1,10 +1,11 @@
-name: Release — Debian 13 package (.deb)
+name: Release — Debian 13 package and container image
 
 # Builds the package in a Debian 13 container, installs and uses it in a
-# clean one, then attaches it to the GitHub release:
+# clean one, puts it in a container image and uses that too, then attaches the
+# package to the GitHub release and sends the image to ghcr.io:
 # - on every v* tag push;
 # - on demand ("Run workflow" in the Actions tab): publishes the version of
-#   main and creates its tag, or packages an existing tag;
+#   main and creates its tag, or completes an existing one;
 # - on a pull request, everything but the publication.
 
 on:
@@ -86,7 +87,7 @@ jobs:
           sha512sum --check --strict SHA512SUMS
 
       - name: Keep the package
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: debian-package
           path: |
@@ -107,7 +108,7 @@ jobs:
           persist-credentials: false
 
       - name: Fetch the package
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: debian-package
 
@@ -116,9 +117,57 @@ jobs:
           sha512sum --check --strict SHA512SUMS
           bash scripts/test-deb.sh tessagraph_*_amd64.deb
 
+  image:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+      # The Dockerfile of this workflow, not of the tag: an older tag that is
+      # packaged again may have none.
+      - name: Checkout the Dockerfile and the test script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch the package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: debian-package
+
+      # A new build of a published version is not the package people download.
+      - name: Take the package of the release, if it is already published
+        if: needs.prepare.outputs.tag != '' && needs.prepare.outputs.new != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          # Empty: no such release. The step stops if GitHub does not answer.
+          DRAFT="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.tag_name == env.TAG) | .draft')"
+          if [[ "$DRAFT" == *false* ]]; then
+            rm tessagraph_*_amd64.deb SHA512SUMS
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'tessagraph_*_amd64.deb' --pattern SHA512SUMS
+          fi
+
+      - name: Build the image and use it
+        run: |
+          sha512sum --check --strict SHA512SUMS
+          # `~rc.1` in a Debian version is written `-rc.1` everywhere else.
+          VERSION="$(dpkg-deb --field tessagraph_*_amd64.deb Version | tr '~' '-')"
+          docker build --provenance=false --tag tessagraph:tested \
+            --label "org.opencontainers.image.version=$VERSION" .
+          bash scripts/test-image.sh tessagraph:tested "$VERSION"
+          docker save tessagraph:tested | gzip > tessagraph-image.tar.gz
+
+      - name: Keep the image
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: container-image
+          path: tessagraph-image.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+
   publish:
     if: github.event_name != 'pull_request'
-    needs: [prepare, test]
+    needs: [prepare, test, image]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -130,7 +179,7 @@ jobs:
           persist-credentials: false
 
       - name: Fetch the package
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: debian-package
 
@@ -144,6 +193,7 @@ jobs:
           sha512sum --check --strict SHA512SUMS
           DEB="tessagraph_${TAG#v}_amd64.deb"
           [ -f "$DEB" ] || { echo "the package version does not match the tag $TAG" >&2; exit 1; }
+          FILES=("$DEB" SHA512SUMS) # what a release holds
           # A new tag goes on the commit that was tested. The creation fails if
           # the tag appeared since, or on a second attempt: the check decides.
           COMMIT="$(git rev-parse HEAD)"
@@ -152,28 +202,22 @@ jobs:
           fi
           TAGGED="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)"
           [ "$TAGGED" = "$COMMIT" ] || { echo "$TAG is on $TAGGED, the package was built from $COMMIT" >&2; exit 1; }
-          DRAFT="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2> /dev/null || true)"
-          if [ "$DRAFT" = "true" ]; then
-            # Left by an interrupted run: it gets the files of this one.
-            gh release upload "$TAG" "$DEB" SHA512SUMS --clobber --repo "$GITHUB_REPOSITORY"
-            gh release edit "$TAG" --draft=false --verify-tag --repo "$GITHUB_REPOSITORY"
-          elif [ "$DRAFT" = "false" ]; then
-            # Never delete a release: its tag could not be used again. A file
-            # it already has is the reference, only the missing ones are sent.
-            PRESENT="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
-            MISSING=()
-            for FILE in "$DEB" SHA512SUMS; do
-              if grep -qxF "$FILE" <<< "$PRESENT"; then
-                gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$FILE" --clobber
-              else
-                MISSING+=("$FILE")
-              fi
+          # Empty: no such release. The step stops if GitHub does not answer.
+          DRAFT="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.tag_name == env.TAG) | .draft')"
+          if [[ "$DRAFT" == *false* ]]; then
+            # A published release is final: it is checked, never changed.
+            mkdir published
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir published
+            for FILE in "${FILES[@]}"; do
+              [ -f "published/$FILE" ] || { echo "$TAG is published without $FILE: a new version is needed" >&2; exit 1; }
             done
-            [[ " ${MISSING[*]} " != *" SHA512SUMS "* ]] || sha512sum "$DEB" > SHA512SUMS
-            sha512sum --check --strict SHA512SUMS
-            if [ "${#MISSING[@]}" -gt 0 ]; then
-              gh release upload "$TAG" "${MISSING[@]}" --repo "$GITHUB_REPOSITORY"
-            fi
+            (cd published && sha512sum --check --strict SHA512SUMS)
+            echo "$TAG is already published: nothing to do"
+            exit 0
+          fi
+          if [ -n "$DRAFT" ]; then
+            # Left by an interrupted run: it gets the files of this one.
+            gh release upload "$TAG" "${FILES[@]}" --clobber --repo "$GITHUB_REPOSITORY"
           else
             # Without notes, those of the version in CHANGELOG.md.
             if [ -n "$NOTES" ]; then
@@ -183,6 +227,50 @@ jobs:
                 CHANGELOG.md > release-notes.md
             fi
             grep -q '[^[:space:]]' release-notes.md || { echo "no notes for $TAG in CHANGELOG.md" >&2; exit 1; }
-            gh release create "$TAG" "$DEB" SHA512SUMS --verify-tag --title "$TAG" \
+            # Without --draft, gh deletes the release when the publication
+            # returns an error, and the tag of a deleted release is lost.
+            gh release create "$TAG" "${FILES[@]}" --draft --verify-tag --title "$TAG" \
               --notes-file release-notes.md --repo "$GITHUB_REPOSITORY"
           fi
+          # The repository makes published releases immutable: the files are
+          # read back from the draft before that.
+          mkdir draft
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir draft
+          for FILE in "${FILES[@]}"; do cmp "$FILE" "draft/$FILE"; done
+          gh release edit "$TAG" --draft=false --verify-tag --repo "$GITHUB_REPOSITORY"
+
+  # After the release, which decides what the latest version is.
+  publish-image:
+    needs: [prepare, publish]
+    # One at a time: two runs could send the same version, or move `latest` back.
+    concurrency:
+      group: release-image
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout the publication script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Fetch the image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: container-image
+
+      - name: Send the image to ghcr.io
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          docker load --input tessagraph-image.tar.gz
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+          LATEST="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          ARGS=(tessagraph:tested "ghcr.io/${GITHUB_REPOSITORY,,}" "${TAG#v}")
+          [ "$LATEST" != "$TAG" ] || ARGS+=(latest)
+          PUBLISHED="$(bash scripts/publish-image.sh "${ARGS[@]}")"
+          echo "Image: $PUBLISHED" >> "$GITHUB_STEP_SUMMARY"

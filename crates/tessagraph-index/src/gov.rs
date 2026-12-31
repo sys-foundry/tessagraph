@@ -16,6 +16,7 @@
 use anyhow::Result;
 use rusqlite::{params, OptionalExtension as _};
 use serde::Serialize;
+use tessagraph_core::model::Accepted;
 
 use crate::Index;
 
@@ -53,6 +54,8 @@ pub struct Approval {
     pub meaning: String,
     pub revision: u32,
     pub at: String,
+    /// Content the decision is about. Absent before 0.2.0.
+    pub content: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -67,6 +70,11 @@ pub struct ReviewRow {
     pub last_activity: Option<String>,
     pub approvals: usize,
 }
+
+/// Order of the decisions, the last one first. Somebody who comes back to an
+/// earlier decision takes it again, under a new number. Dates are not enough:
+/// two decisions can share one, and a clock can be set back.
+pub(crate) const NEWEST_DECISION: &str = "uid DESC";
 
 impl Index {
     pub fn add_comment(&self, item: &str, author: &str, body: &str, parent: Option<i64>) -> Result<i64> {
@@ -116,7 +124,7 @@ impl Index {
                 replies: Vec::new(),
             })
         })?;
-        let flat: Vec<Comment> = rows.filter_map(|r| r.ok()).collect();
+        let flat: Vec<Comment> = rows.collect::<rusqlite::Result<_>>()?;
 
         let mut roots: Vec<Comment> = Vec::new();
         for c in flat.iter().filter(|c| c.parent.is_none()) {
@@ -137,15 +145,16 @@ impl Index {
     }
 
     pub fn approvals_for(&self, item: &str) -> Result<Vec<Approval>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT actor, meaning, revision, at FROM approvals WHERE item_id = ?1 ORDER BY uid DESC",
-        )?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT actor, meaning, revision, at, content FROM approvals WHERE item_id = ?1 ORDER BY {NEWEST_DECISION}",
+        ))?;
         let rows = stmt.query_map(params![item], |r| {
             Ok(Approval {
                 actor: r.get(0)?,
                 meaning: r.get(1)?,
                 revision: r.get::<_, i64>(2)? as u32,
                 at: r.get(3)?,
+                content: r.get(4)?,
             })
         })?;
         let mut out = Vec::new();
@@ -155,16 +164,23 @@ impl Index {
         Ok(out)
     }
 
-    pub fn approve(&self, item: &str, actor: &str, meaning: &str, revision: u32) -> Result<()> {
+    /// Record a decision on what `seen` describes. The revision also moves when a
+    /// link does; the digest says whether the text is still the one decided on.
+    pub fn approve(&self, item: &str, actor: &str, meaning: &str, seen: &Accepted) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO approvals(item_id, actor, meaning, revision, at)
-             VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(item_id, actor, revision, meaning) DO NOTHING",
-            params![item, actor, meaning, revision as i64, now_ms()],
+            "INSERT OR REPLACE INTO approvals(item_id, actor, meaning, revision, at, content)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![item, actor, meaning, seen.revision, now_ms(), seen.to_string()],
         )?;
         self.conn.execute(
             "INSERT INTO audit(at, actor, action, item_id, detail) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![now_ms(), actor, meaning, item, format!("revision {revision}")],
+            params![
+                now_ms(),
+                actor,
+                meaning,
+                item,
+                format!("revision {}", seen.revision)
+            ],
         )?;
         Ok(())
     }
@@ -258,6 +274,15 @@ fn now_ms() -> String {
         .map(|d| d.as_millis())
         .unwrap_or(0);
     format!("{d}")
+}
+
+/// Some content at `revision`, for the tests.
+#[cfg(test)]
+pub(crate) fn seen(revision: u32) -> Accepted {
+    Accepted {
+        revision,
+        digest: [revision as u8; 48],
+    }
 }
 
 #[cfg(test)]
@@ -363,28 +388,69 @@ mod tests {
     #[test]
     fn approbation_unique_par_item_acteur_revision_sens() {
         let idx = index_vide("unicite");
-        idx.approve("REQ-0001", "alice", "approved", 3).unwrap();
-        // exact duplicate: ON CONFLICT DO NOTHING, no second row
-        idx.approve("REQ-0001", "alice", "approved", 3).unwrap();
+        idx.approve("REQ-0001", "alice", "approved", &seen(3)).unwrap();
+        // The same decision again takes the place of the first: one row.
+        idx.approve("REQ-0001", "alice", "approved", &seen(3)).unwrap();
         let app = idx.approvals_for("REQ-0001").unwrap();
         assert_eq!(app.len(), 1);
         assert_eq!(app[0].actor, "alice");
         assert_eq!(app[0].meaning, "approved");
         assert_eq!(app[0].revision, 3);
+        assert_eq!(app[0].content, Some(seen(3).to_string()));
 
         // another meaning and another actor yield distinct rows
-        idx.approve("REQ-0001", "alice", "reviewed", 3).unwrap();
-        idx.approve("REQ-0001", "bob", "approved", 3).unwrap();
+        idx.approve("REQ-0001", "alice", "reviewed", &seen(3)).unwrap();
+        idx.approve("REQ-0001", "bob", "approved", &seen(3)).unwrap();
         assert_eq!(idx.approvals_for("REQ-0001").unwrap().len(), 3);
 
         // order is uid DESC: last decision first
         let app = idx.approvals_for("REQ-0001").unwrap();
         assert_eq!(app[0].actor, "bob");
 
+        // Taken again within the same millisecond, or after the clock was set
+        // back, a decision is still the last one.
+        idx.conn
+            .execute("UPDATE approvals SET at = '99999999999999'", [])
+            .unwrap();
+        idx.approve("REQ-0001", "alice", "approved", &seen(3)).unwrap();
+        let app = idx.approvals_for("REQ-0001").unwrap();
+        assert_eq!(
+            (app.len(), app[0].actor.as_str(), app[0].meaning.as_str()),
+            (3, "alice", "approved")
+        );
+
         // another requirement is not polluted
-        idx.approve("REQ-0002", "alice", "approved", 1).unwrap();
+        idx.approve("REQ-0002", "alice", "approved", &seen(1)).unwrap();
         assert_eq!(idx.approvals_for("REQ-0001").unwrap().len(), 3);
         assert_eq!(idx.approvals_for("REQ-0002").unwrap().len(), 1);
+    }
+
+    /// The decisions of 0.1.0 are kept, without a digest they never had.
+    #[test]
+    fn an_index_of_the_first_version_gets_the_content_column() {
+        let root = racine_unique("old-approvals");
+        let path = root.join("index.sqlite");
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE approvals(
+                   uid INTEGER PRIMARY KEY AUTOINCREMENT, item_id TEXT NOT NULL, actor TEXT NOT NULL,
+                   meaning TEXT NOT NULL, revision INTEGER NOT NULL, at TEXT NOT NULL,
+                   UNIQUE(item_id, actor, revision, meaning));
+                 INSERT INTO approvals(item_id, actor, meaning, revision, at)
+                   VALUES ('REQ-0001', 'alice', 'approved', 1, '1');",
+            )
+            .unwrap();
+        for _ in 0..2 {
+            let idx = Index::open(&path, &root).unwrap();
+            assert_eq!(idx.approvals_for("REQ-0001").unwrap()[0].content, None);
+        }
+        let idx = Index::open(&path, &root).unwrap();
+        idx.approve("REQ-0001", "alice", "approved", &seen(1)).unwrap();
+        let app = idx.approvals_for("REQ-0001").unwrap();
+        assert_eq!(app.len(), 1);
+        assert_eq!(app[0].content, Some(seen(1).to_string()));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -406,7 +472,7 @@ mod tests {
             .unwrap();
 
         // REQ-0003: decision without comment → in the queue, without activity
-        idx.approve("REQ-0003", "carol", "approved", 1).unwrap();
+        idx.approve("REQ-0003", "carol", "approved", &seen(1)).unwrap();
 
         let file = idx.review_queue(10).unwrap();
         assert_eq!(file.len(), 3);
@@ -433,7 +499,7 @@ mod tests {
     fn piste_audit_ordre_desc_et_limite() {
         let idx = index_vide("audit");
         idx.add_comment("REQ-0001", "alice", "premier", None).unwrap();
-        idx.approve("REQ-0001", "bob", "approved", 1).unwrap();
+        idx.approve("REQ-0001", "bob", "approved", &seen(1)).unwrap();
         idx.add_comment("REQ-0001", "carol", "latest", None).unwrap();
 
         let piste = idx.audit_trail(10).unwrap();

@@ -55,6 +55,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use tessagraph_core::config::Config;
+use tessagraph_core::digest::sha384;
 use tessagraph_core::model::{Kind, Status, WorkItem};
 use tessagraph_core::validate::{Coverage, Finding, Severity};
 
@@ -186,6 +187,8 @@ CREATE INDEX IF NOT EXISTS comments_item ON comments(item_id);
 CREATE TABLE IF NOT EXISTS approvals(
   uid INTEGER PRIMARY KEY AUTOINCREMENT, item_id TEXT NOT NULL, actor TEXT NOT NULL,
   meaning TEXT NOT NULL, revision INTEGER NOT NULL, at TEXT NOT NULL,
+  -- Content the decision is about, `r4@sha384-…`. NULL before 0.2.0.
+  content TEXT,
   UNIQUE(item_id, actor, revision, meaning)
 );
 
@@ -198,6 +201,19 @@ CREATE TABLE IF NOT EXISTS writers(
   target TEXT PRIMARY KEY, actor TEXT NOT NULL
 ) WITHOUT ROWID;
 "#;
+
+/// Column that the decisions of version 0.1.0 do not have.
+fn add_approval_content(conn: &Connection) -> Result<()> {
+    let there = || conn.prepare("SELECT content FROM approvals LIMIT 0").is_ok();
+    if there() {
+        return Ok(());
+    }
+    match conn.execute_batch("ALTER TABLE approvals ADD COLUMN content TEXT") {
+        // Another program opened the same index at the same time.
+        Err(_) if there() => Ok(()),
+        other => Ok(other?),
+    }
+}
 
 impl Index {
     pub fn open(path: &Path, root: &Path) -> Result<Index> {
@@ -231,6 +247,7 @@ impl Index {
         )?;
         harden(conn)?;
         conn.execute_batch(SCHEMA)?;
+        add_approval_content(conn)?;
         // Index written before `item_ids` existed: keep its uids, and reserve
         // those that only the history still knows.
         conn.execute_batch(
@@ -351,7 +368,7 @@ impl Index {
                 tx.execute("DELETE FROM cur WHERE path = ?1", params![path])?;
                 continue;
             };
-            upsert(&tx, &item, &path, size, mtime, &sha256(&text))?;
+            upsert(&tx, &item, &path, size, mtime, &sha384(&text))?;
             stats.parsed += 1;
         }
 
@@ -359,7 +376,7 @@ impl Index {
         // written again.
         for it in table_items.iter().flatten() {
             let path = table_path(&it.id);
-            let hash = sha256(&it.to_text()?);
+            let hash = sha384(&it.to_text()?);
             let same: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM items WHERE path = ?1 AND hash = ?2 AND size = 0)",
                 params![path, hash],
@@ -828,7 +845,7 @@ impl Index {
                 &path.to_string_lossy(),
                 meta.len() as i64,
                 mtime,
-                &sha256(&text),
+                &sha384(&text),
             )?;
         }
         tx.commit()?;
@@ -1022,14 +1039,7 @@ fn tables_stamp(root: &Path) -> String {
         })
         .collect();
     seen.sort();
-    sha256(&seen.join("\n"))
-}
-
-fn sha256(text: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let mut h = Sha256::new();
-    h.update(text.as_bytes());
-    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    sha384(&seen.join("\n"))
 }
 
 fn esc(s: &str) -> String {
@@ -1240,7 +1250,7 @@ mod tests {
         idx.sync().unwrap();
         idx.add_comment("REQ-0001", "ana", "check the unit", None)
             .unwrap();
-        idx.approve("REQ-0001", "ben", "reviewed", 1).unwrap();
+        idx.approve("REQ-0001", "ben", "reviewed", &gov::seen(1)).unwrap();
         let audit = idx.audit_trail(100).unwrap().len();
         assert!(audit > 0);
 

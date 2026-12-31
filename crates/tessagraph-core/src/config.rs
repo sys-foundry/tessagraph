@@ -108,11 +108,18 @@ pub struct Config {
     pub required_attrs: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub docs: Vec<DocDef>,
+    /// Main colour of the interface: one of `ACCENTS`, the first when empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub accent: String,
     /// Refuse an approval by the author of the last change. It needs a server
     /// with accounts: without them, names prove nothing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub forbid_own_approval: bool,
 }
+
+/// Main colours of the interface. A closed list: each one is readable on white
+/// and under white text.
+pub const ACCENTS: [&str; 4] = ["blue", "green", "plum", "slate"];
 
 fn four() -> usize {
     4
@@ -355,6 +362,7 @@ pub fn default_config(project: &str, key: &str) -> Config {
         links,
         required_attrs,
         docs,
+        accent: String::new(),
     }
 }
 
@@ -368,9 +376,88 @@ pub fn dump_yaml(cfg: &Config) -> Result<String> {
     Ok(format!("{header}{}", crate::yaml::to_string(cfg)?))
 }
 
+/// The lines of a top-level key: its own, and those of its value, which go on
+/// until the next line that starts at the margin.
+fn key_lines(lines: &[String], key: &str) -> Option<std::ops::Range<usize>> {
+    let start = lines
+        .iter()
+        .position(|l| l.strip_prefix(key).is_some_and(|rest| rest.starts_with(':')))?;
+    let inner = |l: &&String| l.starts_with([' ', '\t', '-']) || l.trim().is_empty();
+    let mut end = start + 1 + lines.iter().skip(start + 1).take_while(inner).count();
+    while end > start + 1 && lines.get(end - 1).is_some_and(|l| l.trim().is_empty()) {
+        end -= 1;
+    }
+    Some(start..end)
+}
+
+/// Writes the values of `keys` from `cfg` into `text`, the configuration file as
+/// it is: comments, order and settings that this version does not know all stay.
+pub fn with_keys(text: &str, cfg: &Config, keys: &[&str]) -> Result<String> {
+    let refused = "config.yaml cannot be changed from here, edit the file";
+    let split = |text: &str| -> Vec<String> { text.lines().map(str::to_string).collect() };
+    let former: Config = crate::yaml::from_str(text)?;
+    let (before, after) = (serde_json::to_value(&former)?, serde_json::to_value(cfg)?);
+    let mut lines = split(text);
+    let written = split(&crate::yaml::to_string(cfg)?);
+    for key in keys.iter().filter(|key| before.get(**key) != after.get(**key)) {
+        let block = key_lines(&written, key)
+            .and_then(|range| written.get(range))
+            .unwrap_or_default()
+            .to_vec();
+        match key_lines(&lines, key) {
+            Some(range) => drop(lines.splice(range, block)),
+            None => lines.extend(block),
+        }
+    }
+    let out = lines.join("\n") + "\n";
+    // A file written in another style (all on one line, quoted keys) is not
+    // understood above: rather refuse than write something else than asked.
+    let back: Config = crate::yaml::from_str(&out).map_err(|e| anyhow::anyhow!("{refused}: {e}"))?;
+    if serde_json::to_value(&back)? != after {
+        bail!("{refused}");
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn with_keys_changes_only_what_is_asked() {
+        let text = "# Our project\nproject: Old name\nkey: TST\n\n# Agreed with quality\nworkflow:\n  draft:\n  - in_review\n\ndocs:\n- id: SRS\n  title: Spec\n\ndisplay:\n  template: \"{kind}\"\n";
+        let mut cfg: Config = crate::yaml::from_str(text).unwrap();
+        cfg.project = "New: name".into();
+        cfg.accent = "plum".into();
+        cfg.workflow.insert(Status::InReview, vec![Status::Draft]);
+        let out = with_keys(text, &cfg, &["project", "accent", "workflow", "workflows"]).unwrap();
+        for kept in [
+            "# Our project",
+            "# Agreed with quality",
+            "display:\n  template: \"{kind}\"",
+            "- id: SRS",
+        ] {
+            assert!(out.contains(kept), "{kept} lost in:\n{out}");
+        }
+        let back: Config = crate::yaml::from_str(&out).unwrap();
+        assert_eq!(back.project, "New: name");
+        assert_eq!(back.accent, "plum");
+        assert_eq!(back.workflow.len(), 2);
+        // The statuses keep the order of the life cycle, and nothing is added.
+        assert!(out.find("  draft:") < out.find("  in_review:\n"), "{out}");
+        assert!(!out.contains("workflows"));
+        // An empty value takes its line away.
+        cfg.accent.clear();
+        assert!(!with_keys(&out, &cfg, &["accent"]).unwrap().contains("accent"));
+    }
+
+    #[test]
+    fn with_keys_refuses_a_layout_that_it_does_not_understand() {
+        let text = "{project: Old, key: TST}\n";
+        let mut cfg: Config = crate::yaml::from_str(text).unwrap();
+        cfg.project = "New".into();
+        assert!(with_keys(text, &cfg, &["project"]).is_err());
+    }
 
     #[test]
     fn docstate_lit_les_variantes_et_refuse_le_reste() {

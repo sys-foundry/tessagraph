@@ -366,17 +366,17 @@ pub fn default_attr_defs() -> Vec<DocAttr> {
         ),
         mk(
             "export_control",
-            "Mention export control",
+            "Export control notice",
             "Left footer, e.g. EU dual-use — unclassified",
         ),
         mk(
             "confidentiality",
             "Confidentiality level",
-            "Pied de page centre, ex. Interne / Confidentiel",
+            "Centre footer, e.g. Internal / Confidential",
         ),
         mk(
             "footer_right",
-            "Pied de page droit",
+            "Right footer",
             "Free field, e.g. contract reference",
         ),
         mk(
@@ -386,7 +386,7 @@ pub fn default_attr_defs() -> Vec<DocAttr> {
         ),
         mk(
             "context",
-            "Contexte / trigramme",
+            "Context / short code",
             "Identifier segment of this document's items, e.g. AEB → REQ-AEB-0001",
         ),
         mk(

@@ -56,6 +56,18 @@ enum AcrCmd {
 enum LinksCmd {
     /// Check pair, cardinality and obligation rules of every relation
     Check,
+    /// Accept what the targets of an object say now: it is no longer suspect
+    Accept {
+        /// Object that holds the links
+        #[arg(required_unless_present = "missing")]
+        from: Option<String>,
+        /// Only the links to this object
+        to: Option<String>,
+        /// Only the links that have no accepted content yet, in the whole
+        /// project unless an object is given
+        #[arg(long)]
+        missing: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -158,7 +170,7 @@ enum Cmd {
         #[command(subcommand)]
         action: LinksCmd,
     },
-    /// List suspect artefacts (failed evidence, broken links)
+    /// List suspect artefacts (failed evidence, broken links, changed targets)
     Suspects {
         #[arg(long)]
         json: bool,
@@ -759,15 +771,18 @@ fn run(cli: Cli) -> Result<()> {
         }
 
         Cmd::Link { from, rel, to } => {
-            let mut project = Project::load(&cli.root)?;
+            let project = Project::load(&cli.root)?;
             let (source, target) = (project.get(&from)?.kind, project.get(&to)?.kind);
             check_relation(&project, &rel, source, target)
                 .with_context(|| format!("cannot link `{from}` to `{to}`"))?;
-            let item = project.get_mut(&from)?;
-            item.add_link(&rel, &to);
+            let mut item = project.get(&from)?.clone();
+            if item.has_link(&rel, &to) {
+                println!("{from} --{rel}--> {to} exists already");
+                return Ok(());
+            }
+            item.link_to(&rel, project.get(&to)?);
             item.revision += 1;
-            let snapshot = item.clone();
-            project.save(&snapshot)?;
+            project.save(&item)?;
             println!("{from} --{rel}--> {to}");
             Ok(())
         }
@@ -1678,6 +1693,9 @@ fn run(cli: Cli) -> Result<()> {
                     tessagraph_core::seal::fingerprint(&key)
                 );
             }
+            if let Some(expected) = verify {
+                return verify_dossier(&index, &key, expected.trim(), seal.as_deref());
+            }
             let data = tessagraph_index::dossier::build(
                 &index,
                 &project.config.project,
@@ -1687,49 +1705,37 @@ fn run(cli: Cli) -> Result<()> {
                 &role,
                 Some(&key),
             )?;
-            let digest = data["digest"].as_str().unwrap_or("").to_string();
-            match verify {
-                Some(expected) => {
-                    if expected.eq_ignore_ascii_case(&digest) {
-                        println!("dossier intact — identical fingerprint ({digest})");
-                        match &seal {
-                            Some(want) => {
-                                let got = data["seal"].as_str().unwrap_or("");
-                                if want.eq_ignore_ascii_case(got) {
-                                    println!("seal valid — key {}", tessagraph_core::seal::fingerprint(&key));
-                                } else {
-                                    println!("INVALID SEAL — expected {}", &want[..want.len().min(16)]);
-                                    println!("                  recomputed {}", &got[..got.len().min(16)]);
-                                    std::process::exit(3);
-                                }
-                            }
-                            None => println!("seal: {}", data["seal"].as_str().unwrap_or("—")),
-                        }
-                    } else {
-                        println!("DRIFT — expected {expected}");
-                        println!("         recomputed {digest}");
-                        std::process::exit(2);
-                    }
-                }
-                None => {
-                    println!(
-                        "{} artefact(s) · {} decision(s) · fingerprint SHA-256 {digest}",
-                        data["counts"]["items"], data["counts"]["decided"]
-                    );
-                    println!(
-                        "seal HMAC-SHA256 {} · key {}",
-                        data["seal"].as_str().unwrap_or("—"),
-                        data["key_fingerprint"].as_str().unwrap_or("—")
-                    );
-                    // Append-only ledger: the digest of every dossier ever issued.
-                    // It comes first: no dossier leaves without its entry.
-                    record_dossier(&project.root, &data)?;
-                    let path = tessagraph_core::render::render_template_json(
-                        &project, "dossier", "dossier", &data, &out,
-                    )?;
-                    println!("{}", path.display());
-                }
-            };
+            let count = |name: &str| data["counts"][name].as_u64().unwrap_or(0);
+            println!(
+                "{} artefact(s) · {} with a decision · {} message(s) · {} journal entries",
+                count("items"),
+                count("decided"),
+                count("messages"),
+                count("audit")
+            );
+            println!("fingerprint SHA-384 {}", data["digest"].as_str().unwrap_or(""));
+            println!(
+                "seal HMAC-SHA-384 {} · key {}",
+                data["seal"].as_str().unwrap_or("—"),
+                data["key_fingerprint"].as_str().unwrap_or("—")
+            );
+            let old = data["attributes"].as_array().map_or(0, Vec::len);
+            if old > 0 {
+                println!(
+                    "{old} decision(s) of version 0.1.0 are only an attribute `review`, without a name: \
+                     listed, not counted. Take them again in the web interface"
+                );
+            }
+            // Append-only ledger: the digest of every dossier ever issued.
+            // It comes first: no dossier leaves without its entry.
+            record_dossier(&project.root, &data)?;
+            if !tessagraph_core::render::render_dossier(&project, &data, &out)? {
+                eprintln!(
+                    "templates/dossier.typ does not know this format: the built-in template was used. \
+                     Delete yours, or adapt it from templates/dossier.typ of this version"
+                );
+            }
+            println!("{}", out.display());
             Ok(())
         }
         Cmd::Pid { cmd } => {
@@ -1857,11 +1863,52 @@ fn check_relation(project: &Project, rel: &str, from: Kind, to: Kind) -> Result<
     Ok(())
 }
 
+/// Exit code 2 when the content has changed, 3 when the seal is not ours.
+fn verify_dossier(index: &Index, key: &[u8], expected: &str, seal: Option<&str>) -> Result<()> {
+    use tessagraph_core::seal;
+    // The length tells the format: SHA-256 for version 0.1.0, SHA-384 since.
+    let old = expected.len() == 64;
+    let digest = if old {
+        tessagraph_index::dossier::digest_v1(index)?
+    } else {
+        tessagraph_index::dossier::digest(index)?
+    };
+    if !expected.eq_ignore_ascii_case(&digest) {
+        println!("DRIFT — expected {expected}");
+        println!("         recomputed {digest}");
+        std::process::exit(2);
+    }
+    println!("dossier intact — identical fingerprint ({digest})");
+    if old {
+        println!(
+            "made by version 0.1.0, with SHA-256: it leaves out the replies to comments, and what \
+             comes after 500 objects and 200 journal entries"
+        );
+    }
+    let (got, name) = if old {
+        (seal::seal_v1(key, &digest), seal::fingerprint_v1(key))
+    } else {
+        (seal::seal(key, &digest), seal::fingerprint(key))
+    };
+    match seal.map(str::trim) {
+        Some(want) if want.eq_ignore_ascii_case(&got) => println!("seal valid — key {name}"),
+        Some(want) => {
+            let start = |text: &str| text.chars().take(16).collect::<String>();
+            println!("INVALID SEAL — expected {}", start(want));
+            println!("                  recomputed {}", start(&got));
+            std::process::exit(3);
+        }
+        None => println!("seal: {got}"),
+    }
+    Ok(())
+}
+
 fn record_dossier(root: &Path, data: &serde_json::Value) -> Result<()> {
     use std::io::Write;
     let ledger = tessagraph_core::store::config_dir(root).join("dossier-ledger.jsonl");
     let entry = serde_json::json!({
         "at": data["generated_at"],
+        "format": data["format"],
         "digest": data["digest"],
         "seal": data["seal"],
         "items": data["counts"]["items"],
@@ -2232,7 +2279,7 @@ fn cmd_testrun(root: &std::path::Path, action: TestrunCmd) -> anyhow::Result<()>
                     run.attrs.insert(key.to_string(), value);
                 }
             }
-            run.add_link("executes", &target.id);
+            run.link_to("executes", &target);
             run.body = if notes.trim().is_empty() {
                 format!("Run of `{}`: **{verdict}**.", target.id)
             } else {
@@ -2275,10 +2322,12 @@ fn cmd_suspects(root: &std::path::Path, as_json: bool) -> anyhow::Result<()> {
             .map(|s| serde_json::json!({"id": s.id, "kind": s.kind, "title": s.title, "reasons": s.reasons}))
             .collect();
         println!("{}", serde_json::to_string_pretty(&out)?);
+        report_unrecorded(&p);
         return Ok(());
     }
     if rows.is_empty() {
         println!("no suspect artefact");
+        report_unrecorded(&p);
         return Ok(());
     }
     for s in &rows {
@@ -2291,13 +2340,72 @@ fn cmd_suspects(root: &std::path::Path, as_json: bool) -> anyhow::Result<()> {
         );
     }
     println!("\n{} suspect artefact(s)", rows.len());
+    report_unrecorded(&p);
+    Ok(())
+}
+
+/// Links that the answer says nothing about. On the error output: the JSON of
+/// the standard output stays readable by a program.
+fn report_unrecorded(p: &tessagraph_core::store::Project) {
+    let open = tessagraph_core::suspect::unrecorded(p);
+    if open.files > 0 {
+        eprintln!(
+            "{} link(s) not checked: nothing says which content of the target was accepted. \
+             Review them, then run `tessagraph links accept --missing`",
+            open.files
+        );
+    }
+    if open.tables > 0 {
+        eprintln!(
+            "{} link(s) of tables/ not checked: a table has no place for the accepted content",
+            open.tables
+        );
+    }
+}
+
+fn accept_links(
+    root: &std::path::Path,
+    from: Option<&str>,
+    to: Option<&str>,
+    missing: bool,
+) -> anyhow::Result<()> {
+    let _lock = Project::lock(root)?;
+    let p = Project::load(root)?;
+    let sources: Vec<&ac::WorkItem> = match from {
+        Some(id) => vec![p.get(id)?],
+        None => p.items.values().filter(|i| !i.table).collect(),
+    };
+    if let (Some(from), Some(to)) = (from, to) {
+        if !p.get(from)?.links.iter().any(|l| l.to == to) {
+            bail!("`{from}` has no link to `{to}`");
+        }
+    }
+    let (mut links, mut objects) = (0, 0);
+    for source in sources {
+        let mut item = source.clone();
+        let changed = tessagraph_core::suspect::accept(&p, &mut item, |l| {
+            to.is_none_or(|to| l.to == to) && !(missing && l.accepted.is_some())
+        });
+        if changed == 0 {
+            continue;
+        }
+        // The first record completes the file; a later one is a decision.
+        if !missing {
+            item.revision += 1;
+        }
+        p.save(&item)?;
+        links += changed;
+        objects += 1;
+    }
+    println!("{links} link(s) accepted in {objects} object(s)");
     Ok(())
 }
 
 fn cmd_links(root: &std::path::Path, action: LinksCmd) -> anyhow::Result<()> {
-    let p = tessagraph_core::store::Project::load(root)?;
     match action {
+        LinksCmd::Accept { from, to, missing } => accept_links(root, from.as_deref(), to.as_deref(), missing),
         LinksCmd::Check => {
+            let p = tessagraph_core::store::Project::load(root)?;
             let rows = tessagraph_core::validate::check_links(&p);
             for (id, msg) in &rows {
                 println!("{:<12} {}", id, msg);
