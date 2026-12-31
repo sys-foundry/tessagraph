@@ -19,7 +19,8 @@ release, and the details are published with it.
 
 ## Scope
 
-In scope: the `tessagraph-*` crates, the web interface and the Debian package.
+In scope: the `tessagraph-*` crates, the web interface, the Debian package
+and the container image.
 
 `crates/tiny_http` is a copy of a third-party library. Report a flaw there too if
 it affects Tessagraph.

@@ -33,6 +33,10 @@ The package is built and tested on Debian 13 (trixie), amd64. It installs
 `/usr/bin/tessagraph` and its own copy of Typst in `/usr/lib/tessagraph/typst`,
 so PDF documents work right away. To remove it: `sudo apt remove tessagraph`.
 
+### Container image
+
+See [Docker](docker.md).
+
 ### From source
 
 You need git, a C compiler, `pkg-config`, the OpenSSL headers, current stable

@@ -10,6 +10,7 @@ New here? Read [Getting started](getting-started.md), then keep the
 | [Getting started](getting-started.md) | From an empty folder to a baseline and a printed specification |
 | [User manual](user-manual.md) | Commands, web interface, PDF, Excel, PostgreSQL, troubleshooting |
 | [Configuration](configuration.md) | Project files, workflow, link rules, tables, environment variables |
+| [Docker](docker.md) | Run Tessagraph in a container, or build the image |
 | [Editing](editing.md) | How a change reaches the file, and what happens when two people edit |
 | [Acronyms](acronyms.md) | Declare acronyms, expand them in documents, audit them |
 
