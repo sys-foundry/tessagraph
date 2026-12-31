@@ -6,18 +6,55 @@ export function keepRefs(md: string): string {
   return md.replace(/\\?\[\\?\[((?:[\w.:-]|\\_)+)\\?\]\\?\]/g, (_, id: string) => `[[${id.replace(/\\_/g, "_")}]]`);
 }
 
-/** An escaped character, a fenced block or an inline code: read as they are. */
-const VERBATIM = /\\[\s\S]|^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[`~]*[ \t]*$|(?![\s\S]))|(`+)(?!`)[\s\S]*?[^`]\2(?!`)/gm;
+type Change = (text: string) => string;
 
-/** Applies `change` to the text outside of code. */
-function outsideCode(md: string, change: (text: string) => string): string {
+/** Applies `change` to the text outside of escaped characters and of inline
+ * code, which a run of as many backquotes as the first one ends. */
+function outsideInlineCode(text: string, change: Change): string {
+  const runs = new Map<number, number[]>();
+  for (const m of text.matchAll(/`+/g)) {
+    const starts = runs.get(m[0].length);
+    if (starts) starts.push(m.index);
+    else runs.set(m[0].length, [m.index]);
+  }
+  // From the last to the first, so that `pop` gives the next one.
+  for (const starts of runs.values()) starts.reverse();
   let out = "";
   let at = 0;
-  for (const m of md.matchAll(VERBATIM)) {
-    out += change(md.slice(at, m.index)) + m[0];
-    at = m.index + m[0].length;
+  for (const m of text.matchAll(/\\[\s\S]|`+/g)) {
+    if (m.index < at) continue;
+    let end = m.index + m[0].length;
+    if (m[0].startsWith("`")) {
+      const starts = runs.get(m[0].length) ?? [];
+      while ((starts.at(-1) ?? end) < end) starts.pop();
+      const close = starts.at(-1);
+      if (close === undefined) continue;
+      end = close + m[0].length;
+    }
+    out += change(text.slice(at, m.index)) + text.slice(m.index, end);
+    at = end;
   }
-  return out + change(md.slice(at));
+  return out + change(text.slice(at));
+}
+
+/** Applies `change` to the text outside of code: blocks between fences, and
+ * inline code. */
+function outsideCode(md: string, change: Change): string {
+  let out = "";
+  let text = "";
+  let fence = "";
+  for (const line of md.split(/(?<=\n)/)) {
+    const [, mark = "", rest = ""] = /^ {0,3}(`{3,}|~{3,})(.*)/.exec(line) ?? [];
+    if (fence) {
+      out += line;
+      if (mark.startsWith(fence) && !rest.trim()) fence = "";
+    } else if (mark && !(mark.startsWith("`") && rest.includes("`"))) {
+      out += outsideInlineCode(text, change) + line;
+      text = "";
+      fence = mark;
+    } else text += line;
+  }
+  return out + outsideInlineCode(text, change);
 }
 
 /** `<`, `>` and `&` as typed: the editor writes them as HTML entities, which

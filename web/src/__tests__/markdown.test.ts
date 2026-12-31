@@ -39,6 +39,24 @@ describe("statement through the editor", () => {
     expect(out).toMatch(/\|\s*\[\[SIG-0001\]\]\s*\|\s*0 to 5 V\s*\|/);
   });
 
+  it.each([
+    ["``a ` &lt;`` &lt;", "``a ` &lt;`` <"],
+    ["one ` alone &lt;", "one ` alone <"],
+    ["\\`&lt;` &lt;", "\\`<` <"],
+    ["```` md\n```\n&lt;\n````\n&lt;", "```` md\n```\n&lt;\n````\n<"],
+    ["```a``` &lt;", "```a``` <"],
+    ["~~~\n&lt;", "~~~\n&lt;"],
+  ])("changes the signs outside of code only: %j", (written, saved) => {
+    expect(savedMarkdown(written)).toBe(saved);
+  });
+
+  it("stays fast on a text full of backquotes", () => {
+    const text = Array.from({ length: 2000 }, (_, i) => "`".repeat((i % 700) + 1)).join(" ");
+    const start = performance.now();
+    savedMarkdown(text);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
   it("does not turn a typed > into a quote", () => {
     expect(savedMarkdown("&gt; 5 V\n\na &gt; b")).toBe("\\> 5 V\n\na > b");
   });
