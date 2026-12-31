@@ -372,6 +372,12 @@ where
                 Header::from_bytes(&b"Connection"[..], &b"upgrade"[..]).unwrap(),
             );
             transfer_encoding = None;
+        } else {
+            // VENDORED PATCH (Tessagraph 0.2.0): every connection is closed after
+            // its response (see `client.rs`). Without a word about it, a client
+            // sends its next request on a socket that is closing, and loses it.
+            self.headers
+                .push(Header::from_bytes(&b"Connection"[..], &b"close"[..]).unwrap());
         }
 
         // if the transfer encoding is identity, the content length must be known ; therefore if

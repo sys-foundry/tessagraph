@@ -71,7 +71,12 @@ fn corpus() -> (PathBuf, String) {
 
 fn app_for(root: &Path) -> App {
     let project = Project::load(root).unwrap();
-    App::new(Index::open_memory(&project.root).unwrap(), project, 0).expect("app state")
+    App::new(
+        Index::open_memory(&project.root).unwrap(),
+        project,
+        Default::default(),
+    )
+    .expect("app state")
 }
 
 #[test]

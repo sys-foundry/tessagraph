@@ -456,7 +456,7 @@ mod tests {
             schema: crate::schema::Schema::default(),
             root: std::path::PathBuf::from("/tmp/tessagraph-test"),
             config: default_config("Test", "TST"),
-            items: map,
+            items: map.into_iter().collect(),
         }
     }
 
@@ -760,7 +760,7 @@ mod tests {
             schema,
             root: std::path::PathBuf::from("/tmp/tessagraph-test"),
             config: default_config("Test", "TST"),
-            items: map,
+            items: map.into_iter().collect(),
         };
         let out = check_links(&p);
         // a finding exists for ARC-1 (target of the wrong kind); the

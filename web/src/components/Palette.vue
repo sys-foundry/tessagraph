@@ -29,10 +29,12 @@ const cmds = computed<Cmd[]>(() => {
   return out;
 });
 
+/** Commands shown at once: a large project has thousands of documents. */
+const SHOWN = 50;
+
 const filtered = computed<Cmd[]>(() => {
   const needle = q.value.trim().toLowerCase();
-  if (!needle) return cmds.value;
-  return cmds.value.filter((c) => c.label.toLowerCase().includes(needle));
+  return cmds.value.filter((c) => c.label.toLowerCase().includes(needle)).slice(0, SHOWN);
 });
 
 // Only the answer to the last question is shown.
