@@ -296,6 +296,32 @@ fn a_token_is_bound_to_a_project_a_role_and_its_owner() {
 }
 
 #[test]
+fn a_token_loses_the_groups_of_an_owner_who_stays_away() {
+    let a = accounts();
+    a.set_role(
+        "root",
+        SubjectKind::Group,
+        "quality",
+        "brakes",
+        Some(Role::Reviewer),
+    )
+    .unwrap();
+    let enter = || {
+        let groups = ["quality".to_string()];
+        a.sign_in_external("https://id.example", "s-1", "zoe", "", &groups)
+            .unwrap()
+    };
+    let who = a.session(&enter().secret).unwrap().unwrap();
+    let value = a.create_token(&who, "ci", "brakes", Role::Reader, 366).unwrap();
+    let role = || a.role_in(&a.token(&value).unwrap().unwrap(), "brakes").unwrap();
+    assert_eq!(role(), Some(Role::Reader));
+    wait(&a, TOKEN_GROUPS_LIFE);
+    assert_eq!(role(), None);
+    enter();
+    assert_eq!(role(), Some(Role::Reader));
+}
+
+#[test]
 fn a_token_expires() {
     let a = accounts();
     a.set_role("root", SubjectKind::User, "anna", "brakes", Some(Role::Author))

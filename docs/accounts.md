@@ -136,6 +136,10 @@ the token, shown once. The script sends it with each request:
 curl -H "Authorization: Bearer $TOKEN" https://alm.example.org/api/p/brakes/items
 ```
 
+A role that its owner has through a group of the identity provider works in a
+token for 7 days after the owner last signed in. For a script that runs without
+them, give the role to the person directly.
+
 ## Journal
 
 The journal records sign-ins, failed sign-ins, changes to accounts and roles, each

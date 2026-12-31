@@ -16,8 +16,12 @@ const MINUTE: i64 = 60 * SECOND;
 const HOUR: i64 = 60 * MINUTE;
 
 /// A working day. Groups are read at sign-in, so this is also the longest time a
-/// group removed at the identity provider keeps its effect.
+/// group removed at the identity provider keeps its effect in a session.
 const SESSION_LIFE: i64 = 8 * HOUR;
+/// How long a token keeps the rights of the groups of its owner, after the owner
+/// last signed in through the identity provider: someone who left the group, or
+/// the organisation, does not keep them through a script.
+const TOKEN_GROUPS_LIFE: i64 = 7 * 24 * HOUR;
 const INVITE_LIFE: i64 = 72 * HOUR;
 /// Longest life of an API token.
 const MAX_TOKEN_DAYS: u32 = 366;
@@ -70,7 +74,8 @@ CREATE TABLE IF NOT EXISTS tokens(
   project    TEXT NOT NULL,
   role       TEXT NOT NULL,
   expires_at INTEGER NOT NULL,
-  groups     TEXT NOT NULL
+  groups     TEXT NOT NULL,
+  groups_at  INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS grants(
   kind    TEXT NOT NULL,
@@ -618,8 +623,8 @@ impl Accounts {
             tx.execute("UPDATE users SET name = ?2 WHERE id = ?1", params![id, user.name])?;
             // A token acts with the groups of its owner, as last seen.
             tx.execute(
-                "UPDATE tokens SET groups = ?2 WHERE user_id = ?1",
-                params![id, serde_json::to_string(groups)?],
+                "UPDATE tokens SET groups = ?2, groups_at = ?3 WHERE user_id = ?1",
+                params![id, serde_json::to_string(groups)?, now],
             )?;
             open_session(tx, id, user, groups, now)
         })
@@ -692,8 +697,8 @@ impl Accounts {
             let (id, _) = known_user(tx, who.login())?;
             let life = i64::from(days).saturating_mul(24 * HOUR);
             tx.execute(
-                "INSERT INTO tokens(hash, user_id, name, project, role, expires_at, groups)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO tokens(hash, user_id, name, project, role, expires_at, groups, groups_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![
                     secret::digest(&value),
                     id,
@@ -701,7 +706,8 @@ impl Accounts {
                     project,
                     role.as_str(),
                     now.saturating_add(life),
-                    serde_json::to_string(&who.groups)?
+                    serde_json::to_string(&who.groups)?,
+                    now
                 ],
             )?;
             Ok(())
@@ -752,7 +758,7 @@ impl Accounts {
             .conn()
             .query_row(
                 &format!(
-                    "SELECT {USER_COLUMNS}, t.groups, t.project, t.role FROM tokens t
+                    "SELECT {USER_COLUMNS}, t.groups, t.project, t.role, t.groups_at FROM tokens t
                      JOIN users u ON u.id = t.user_id
                      WHERE t.hash = ?1 AND t.expires_at > ?2 AND u.active = 1"
                 ),
@@ -763,16 +769,21 @@ impl Accounts {
                         r.get::<_, String>(7)?,
                         r.get::<_, String>(8)?,
                         r.get::<_, String>(9)?,
+                        r.get::<_, i64>(10)?,
                     ))
                 },
             )
             .optional()?;
-        let Some((user, groups, project, role)) = found else {
+        let Some((user, groups, project, role, groups_at)) = found else {
             return Ok(None);
         };
         Ok(Some(Identity {
             user,
-            groups: serde_json::from_str(&groups)?,
+            groups: if self.now() < groups_at.saturating_add(TOKEN_GROUPS_LIFE) {
+                serde_json::from_str(&groups)?
+            } else {
+                Vec::new()
+            },
             limit: Some((project, role.parse()?)),
         }))
     }
