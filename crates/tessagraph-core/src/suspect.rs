@@ -3,36 +3,24 @@
 //! is modified after the link was accepted; we derive the same signal from the
 //! data we actually version — execution records and link targets.
 //!
-//! Two rules today, both conservative (no false positives, some false negatives):
+//! Three rules:
 //!   1. a test case whose last execution in the journal failed makes every
 //!      requirement it covers suspect — the evidence no longer supports the claim;
-//!   2. a link pointing at a missing or obsolete artefact makes the source suspect.
+//!   2. a link pointing at a missing or obsolete artefact makes the source suspect;
+//!   3. a link whose target no longer has the content that was accepted makes the
+//!      source suspect, until somebody accepts the new content.
+//!
+//! The third compares contents, never dates: a link keeps the digest of what its
+//! target said when it was made (`model::Accepted`), in the file of its source.
+//! The answer is therefore the same after a `git clone`, a restored backup or a
+//! checkout. A link without that record can be neither cleared nor blamed: it is
+//! counted apart (`unrecorded`), so that nobody reads silence as a clean result.
 //!
 //! Suspicion never blocks anything: it is a review flag, exactly like Polarion's.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::model::{Status, WorkItem};
-
-/// Date of the last write to an item's file, as a civil date. Used to detect a
-/// link that predates a change to its target — Polarion's "suspect link".
-fn modified_day(p: &Project, id: &str) -> Option<String> {
-    let meta = std::fs::metadata(p.item_path(id)).ok()?;
-    let t = meta.modified().ok()?;
-    let secs = i64::try_from(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs()).ok()?;
-    let days = secs / 86_400;
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-    Some(format!("{y:04}-{m:02}-{d:02}"))
-}
+use crate::model::{Accepted, Link, Status, WorkItem};
 use crate::store::Project;
 
 #[derive(Debug, Clone)]
@@ -41,6 +29,113 @@ pub struct Suspect {
     pub kind: String,
     pub title: String,
     pub reasons: Vec<String>,
+}
+
+/// What a link is worth today.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkState {
+    /// The target still says what was accepted.
+    Accepted,
+    /// It says something else.
+    Changed,
+    /// Nobody recorded what was accepted.
+    Unrecorded,
+    Missing,
+    Obsolete,
+}
+
+impl LinkState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LinkState::Accepted => "accepted",
+            LinkState::Changed => "changed",
+            LinkState::Unrecorded => "unrecorded",
+            LinkState::Missing => "missing",
+            LinkState::Obsolete => "obsolete",
+        }
+    }
+}
+
+/// Reads each target once, however many links lead to it.
+struct Targets<'a> {
+    project: &'a Project,
+    digests: HashMap<&'a str, [u8; 48]>,
+}
+
+impl<'a> Targets<'a> {
+    fn new(project: &'a Project) -> Self {
+        Self {
+            project,
+            digests: HashMap::new(),
+        }
+    }
+
+    fn state(&mut self, link: &'a Link) -> LinkState {
+        let Some(target) = self.project.items.get(&link.to) else {
+            return LinkState::Missing;
+        };
+        if target.status == Status::Obsolete {
+            return LinkState::Obsolete;
+        }
+        let Some(accepted) = link.accepted else {
+            return LinkState::Unrecorded;
+        };
+        let digest = self
+            .digests
+            .entry(link.to.as_str())
+            .or_insert_with(|| target.content_digest());
+        if *digest == accepted.digest {
+            LinkState::Accepted
+        } else {
+            LinkState::Changed
+        }
+    }
+}
+
+pub fn link_state(p: &Project, link: &Link) -> LinkState {
+    Targets::new(p).state(link)
+}
+
+/// Links whose accepted content is unknown: those of item files, which
+/// `accept` can record, and those of `tables/`, which have no place for it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Unrecorded {
+    pub files: usize,
+    pub tables: usize,
+}
+
+pub fn unrecorded(p: &Project) -> Unrecorded {
+    let mut count = Unrecorded::default();
+    for item in p.items.values().filter(|i| i.status != Status::Obsolete) {
+        // Only links that lead somewhere: the others are suspect already.
+        let open = |l: &&Link| {
+            l.accepted.is_none() && p.items.get(&l.to).is_some_and(|t| t.status != Status::Obsolete)
+        };
+        let links = item.links.iter().filter(open).count();
+        if item.table {
+            count.tables += links;
+        } else {
+            count.files += links;
+        }
+    }
+    count
+}
+
+/// Accept the present content of the targets of `item`, for the links that
+/// `chosen` keeps. Returns how many links this changes.
+pub fn accept(p: &Project, item: &mut WorkItem, chosen: impl Fn(&Link) -> bool) -> usize {
+    let mut changed = 0;
+    for link in item.links.iter_mut().filter(|l| chosen(l)) {
+        let Some(target) = p.items.get(&link.to) else {
+            continue;
+        };
+        let now = Accepted::of(target);
+        if link.accepted.is_none_or(|old| old.digest != now.digest) {
+            link.accepted = Some(now);
+            changed += 1;
+        }
+    }
+    changed
 }
 
 /// Seconds since the epoch, then the digits of the fraction, of an ISO 8601 date, with an optional time and
@@ -183,6 +278,8 @@ fn propagated(p: &Project, failed: &BTreeMap<String, String>) -> BTreeMap<String
 pub fn suspects(p: &Project) -> Vec<Suspect> {
     let failed = failed_cases(p);
     let propagated = propagated(p, &failed);
+    let runs = latest_runs(p);
+    let mut targets = Targets::new(p);
     let mut out: Vec<Suspect> = Vec::new();
 
     for item in p.items.values() {
@@ -197,20 +294,23 @@ pub fn suspects(p: &Project) -> Vec<Suspect> {
             reasons.push(format!("failing proof: {}", list.join(", ")));
         }
 
-        // A target written after its source means the evidence moved under the
-        // claim. File mtimes are a proxy for link creation time: we do not
-        // timestamp links, so a link added *after* an edit stays silent.
-        let own_day = modified_day(p, &item.id);
+        // Earlier runs of a case report on what it said then: only the last one
+        // has to match what it says now.
+        let superseded = |l: &Link| {
+            item.kind.as_str() == "testrun"
+                && l.rel == "executes"
+                && runs.get(&l.to).is_some_and(|run| run.id != item.id)
+        };
         for l in &item.links {
-            if let (Some(own), Some(target_day)) = (own_day.as_deref(), modified_day(p, &l.to).as_deref()) {
-                if target_day > own {
-                    reasons.push(format!("target modified after the source: {} ({})", l.to, l.rel));
-                }
-            }
-            match p.items.get(&l.to) {
-                None => reasons.push(format!("missing target: {} ({})", l.to, l.rel)),
-                Some(t) if t.status == Status::Obsolete => {
-                    reasons.push(format!("obsolete target: {} ({})", l.to, l.rel))
+            match targets.state(l) {
+                LinkState::Missing => reasons.push(format!("missing target: {} ({})", l.to, l.rel)),
+                LinkState::Obsolete => reasons.push(format!("obsolete target: {} ({})", l.to, l.rel)),
+                LinkState::Changed if !superseded(l) => {
+                    let revision = l.accepted.map_or(0, |a| a.revision);
+                    reasons.push(format!(
+                        "target changed since revision {revision} was accepted: {} ({})",
+                        l.to, l.rel
+                    ));
                 }
                 _ => {}
             }
@@ -251,9 +351,7 @@ mod tests {
     use crate::config::default_config;
     use crate::model::Kind;
 
-    /// In-memory project with a fileless root: `modified_day` finds
-    /// no mtime, so the "target modified after the source" detection
-    /// stays silent and the tests depend on no clock.
+    /// In-memory project: nothing is read from its root.
     fn projet(items: Vec<WorkItem>) -> Project {
         let mut map = BTreeMap::new();
         for item in items {
@@ -431,5 +529,130 @@ mod tests {
         assert!(reason_for(&map, &saine).is_empty());
         let fautive = WorkItem::new("REQ-0001", Kind::Requirement(), "Fautive");
         assert_eq!(reason_for(&map, &fautive), map.get("REQ-0001").unwrap().clone());
+    }
+
+    /// A requirement that relies on a test case, and accepted what it says.
+    fn linked() -> Project {
+        let mut case = WorkItem::new("TC-0001", Kind::Testcase(), "Case");
+        case.body = "Press the pedal.".into();
+        let mut req = WorkItem::new("REQ-0001", Kind::Requirement(), "Need");
+        req.link_to("verified_by", &case);
+        projet(vec![req, case])
+    }
+
+    fn reasons(p: &Project, id: &str) -> Vec<String> {
+        suspect_ids(p).remove(id).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_target_that_says_something_else_makes_its_source_suspect() {
+        type Edit = fn(&mut WorkItem);
+        let suspect: [(&str, Edit); 4] = [
+            ("title", |t| t.title = "Other".into()),
+            ("text", |t| t.body = "Release the pedal.".into()),
+            ("attribute", |t| {
+                t.attrs.insert("steps".into(), "1".into());
+            }),
+            ("type", |t| t.kind = Kind::Risk()),
+        ];
+        for (what, edit) in suspect {
+            let mut p = linked();
+            assert!(suspects(&p).is_empty());
+            // The revision stays the same, as after an edit in a text editor.
+            edit(p.items.get_mut("TC-0001").unwrap());
+            assert_eq!(
+                reasons(&p, "REQ-0001"),
+                ["target changed since revision 1 was accepted: TC-0001 (verified_by)"],
+                "{what}"
+            );
+        }
+        let harmless: [(&str, Edit); 6] = [
+            ("status", |t| t.status = Status::Approved),
+            ("revision", |t| t.revision = 9),
+            ("owner", |t| t.owner = "zoe".into()),
+            ("section", |t| t.section = "4".into()),
+            ("order", |t| {
+                t.attrs.insert("ord".into(), "7".into());
+            }),
+            ("line endings and links", |t| {
+                t.body = "Press the pedal.\r\n".into();
+                t.add_link("covers", "REQ-0001");
+            }),
+        ];
+        for (what, edit) in harmless {
+            let mut p = linked();
+            edit(p.items.get_mut("TC-0001").unwrap());
+            assert!(suspects(&p).is_empty(), "{what}");
+        }
+    }
+
+    #[test]
+    fn only_an_acceptance_clears_the_warning() {
+        let mut p = linked();
+        let case = p.items.get_mut("TC-0001").unwrap();
+        case.body = "Release the pedal.".into();
+        case.revision = 2;
+        let mut req = p.items.get("REQ-0001").unwrap().clone();
+        req.title = "Edited".into();
+        p.items.insert(req.id.clone(), req.clone());
+        assert_eq!(
+            reasons(&p, "REQ-0001").len(),
+            1,
+            "an edit of the source is not one"
+        );
+
+        assert_eq!(accept(&p, &mut req, |l| l.to == "OTHER"), 0);
+        assert_eq!(accept(&p, &mut req, |_| true), 1);
+        assert_eq!(accept(&p, &mut req, |_| true), 0, "nothing left to accept");
+        assert_eq!(req.links[0].accepted.unwrap().revision, 2);
+        p.items.insert(req.id.clone(), req);
+        assert!(suspects(&p).is_empty());
+    }
+
+    #[test]
+    fn links_without_a_record_are_counted_not_cleared() {
+        let mut p = linked();
+        let mut by_hand = WorkItem::new("REQ-0002", Kind::Requirement(), "By hand");
+        by_hand.add_link("verified_by", "TC-0001");
+        by_hand.add_link("verified_by", "GHOST");
+        let mut row = WorkItem::new("REQ-0003", Kind::Requirement(), "Row");
+        row.add_link("verified_by", "TC-0001");
+        row.table = true;
+        for item in [by_hand, row] {
+            p.items.insert(item.id.clone(), item);
+        }
+        assert_eq!(unrecorded(&p), Unrecorded { files: 1, tables: 1 });
+        let link = &p.items["REQ-0002"].links[0];
+        assert_eq!(link_state(&p, link), LinkState::Unrecorded);
+    }
+
+    #[test]
+    fn only_the_last_run_has_to_match_the_case() {
+        let case = WorkItem::new("TC-0001", Kind::Testcase(), "Case");
+        let mut old = run("TR-0001", "2026-01-01", "TC-0001", "passed");
+        let mut last = run("TR-0002", "2026-01-02", "TC-0001", "passed");
+        old.link_to("executes", &case);
+        last.link_to("executes", &case);
+        let mut p = projet(vec![case, old, last]);
+        p.items.get_mut("TC-0001").unwrap().body = "New steps".into();
+        let ids: Vec<String> = suspects(&p).into_iter().map(|s| s.id).collect();
+        assert_eq!(ids, ["TR-0002"]);
+    }
+
+    #[test]
+    fn the_record_survives_the_file() {
+        let p = linked();
+        let req = &p.items["REQ-0001"];
+        let text = req.to_text().unwrap();
+        assert!(text.contains("accepted: r1@sha384-"), "{text}");
+        assert_eq!(WorkItem::parse(&text).unwrap().links, req.links);
+        for bad in ["r1", "1@sha384-AAAA", "r1@sha256-AAAA", "r1@sha384-00"] {
+            assert!(bad.parse::<Accepted>().is_err(), "{bad}");
+        }
+        // A file of version 0.1.0.
+        let old = "---\nid: A-1\nkind: requirement\ntitle: T\nlinks:\n- rel: x\n  to: B-1\n---\n";
+        let old = WorkItem::parse(old).unwrap();
+        assert_eq!(old.links, [Link::new("x", "B-1")]);
+        assert!(!old.to_text().unwrap().contains("accepted"));
     }
 }

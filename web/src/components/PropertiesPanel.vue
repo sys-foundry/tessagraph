@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { watch, reactive, computed, ref, type Ref } from "vue";
-import { store, selectedItem, pastState, editField, pushAttr, removeLink, pushLinks } from "../store";
-import { api, type HistoryDto, type CommentsDto } from "../api";
+import { store, selectedItem, pastState, editField, removeLink, pushLinks, decide, acceptLink } from "../store";
+import { api, type ApprovalDto, type HistoryDto, type CommentsDto, type LinkDto, type LinkStateDto } from "../api";
 
 /** Right panel with tabs — v0.1.5: Properties / Review / History,
  * actually fed (outgoing links, comments, history). */
@@ -60,9 +60,59 @@ const newComment = computed({
 
 const loadComments = (): Promise<void> => forSelection(comments, api.comments);
 
-function decide(decision: "reviewed" | "approved" | "rejected"): void {
+const busy = ref(false);
+
+/** One request at a time: a second click waits for the answer to the first. */
+async function once(run: () => Promise<boolean>, reload: () => Promise<void>): Promise<void> {
+  if (busy.value) return;
+  busy.value = true;
+  try {
+    await run();
+    // After a refusal too: what is on screen may be out of date.
+    await reload();
+  } finally {
+    busy.value = false;
+  }
+}
+
+function decideOn(meaning: "reviewed" | "approved" | "rejected"): void {
   const it = selectedItem.value;
-  if (it && !frozen.value && pushAttr(it.id, { review: decision })) store.status = `Decision "${decision}" queued`;
+  if (it && !pastState.value) void once(() => decide(it, meaning), loadComments);
+}
+
+const when = (a: ApprovalDto): string => {
+  const at = new Date(Number(a.at));
+  return Number.isNaN(at.getTime()) ? a.at : at.toLocaleString();
+};
+
+// ---- Links: what each one is worth ---------------------------------------
+const linkStates = ref<{ rows: LinkStateDto[] } | null>(null);
+
+const loadLinkStates = (): Promise<void> => forSelection(linkStates, api.linkStates);
+
+const LINK_NOTES: Partial<Record<LinkStateDto["state"], string>> = {
+  changed: "The target has changed since",
+  unrecorded: "Never checked",
+  missing: "The target does not exist",
+  obsolete: "The target is obsolete",
+};
+
+const stateOf = (l: LinkDto): LinkStateDto | undefined =>
+  linkStates.value?.rows.find((s) => s.rel === l.rel && s.to === l.to);
+
+function noteOf(l: LinkDto): string {
+  const s = stateOf(l);
+  const note = s && LINK_NOTES[s.state];
+  return note ? `${note}${s.state === "changed" ? ` revision ${s.accepted_revision}` : ""}` : "";
+}
+
+const canAccept = (l: LinkDto): boolean =>
+  !frozen.value && ["changed", "unrecorded"].includes(stateOf(l)?.state ?? "");
+
+function accept(l: LinkDto): void {
+  const it = selectedItem.value;
+  const state = stateOf(l);
+  if (it && state && canAccept(l)) void once(() => acceptLink(it, state), loadLinkStates);
 }
 
 async function sendComment(): Promise<void> {
@@ -90,9 +140,11 @@ const loadHistory = (): Promise<void> => forSelection(history, api.history);
 watch(
   () => [store.projectId, store.selectedId, selectedItem.value?.revision, tab.value],
   () => {
+    if (tab.value === "props") void loadLinkStates();
     if (tab.value === "review") void loadComments();
     if (tab.value === "hist") void loadHistory();
   },
+  { immediate: true },
 );
 
 const links = computed(() => selectedItem.value?.links ?? []);
@@ -173,7 +225,7 @@ function applyEditLink(id: string, oldRel: string, oldTo: string): void {
           <h3 class="mt-3 text-xs font-semibold uppercase tracking-wide text-ink-soft">Attributes</h3>
           <p v-for="[k, v] in attrs" :key="k" class="mt-0.5 break-all text-ink-soft"><b class="text-ink">{{ k }}</b>: {{ v }}</p>
           <h3 class="mt-3 text-xs font-semibold uppercase tracking-wide text-ink-soft">Outgoing links</h3>
-          <div v-for="l in links" :key="l.rel + l.to" class="mt-0.5 flex items-center gap-1">
+          <div v-for="l in links" :key="l.rel + l.to" class="mt-0.5 flex flex-wrap items-center gap-1">
             <template v-if="!frozen && editing === l.rel + '|' + l.to">
               <select v-model="editRel" class="linkeditrel h-5 rounded border border-line bg-surface text-[11px]" :aria-label="'Edited relation of ' + selectedItem.id">
                 <option v-for="r in store.linkRels" :key="r.rel" :value="r.rel">{{ r.rel }}</option>
@@ -185,6 +237,10 @@ function applyEditLink(id: string, oldRel: string, oldTo: string): void {
               <button class="linkgo flex-1 truncate rounded px-1 text-left text-accent hover:bg-accent-soft" :title="'Open ' + l.to" @click="store.selectedId = l.to">{{ l.rel }} → {{ l.to }}</button>
               <button v-if="!frozen" class="h-5 w-5 rounded text-ink-soft hover:bg-accent-soft" :title="'Edit ' + l.rel + ' → ' + l.to" @click="startEditLink(l.rel, l.to)">✎</button>
               <button v-if="!frozen" class="h-5 w-5 rounded text-ink-soft hover:bg-accent-soft" :title="'Remove ' + l.rel" @click="removeLink(selectedItem!.id, l.rel, l.to)">×</button>
+              <p v-if="noteOf(l)" class="linknote flex w-full items-center gap-1 pl-1 text-warn">
+                <span class="flex-1">{{ noteOf(l) }}</span>
+                <button v-if="canAccept(l)" class="linkaccept subbtn" :disabled="busy" :title="'I have read ' + l.to + ' again: the link still holds'" @click="accept(l)">Accept</button>
+              </p>
             </template>
           </div>
           <p v-if="links.length === 0" class="text-ink-soft">no links</p>
@@ -207,10 +263,16 @@ function applyEditLink(id: string, oldRel: string, oldTo: string): void {
         <template v-else-if="tab === 'review'">
           <h2 class="text-sm font-semibold">{{ selectedItem.id }}</h2>
           <div class="mt-2 flex gap-1">
-            <button class="dec-relu subbtn flex-1" :disabled="frozen" @click="decide('reviewed')">Reviewed</button>
-            <button class="dec-approve subbtn flex-1 text-accent" :disabled="frozen" @click="decide('approved')">Approve</button>
-            <button class="dec-refuse subbtn flex-1 text-warn" :disabled="frozen" @click="decide('rejected')">Reject</button>
+            <button class="dec-relu subbtn flex-1" :disabled="pastState || busy" @click="decideOn('reviewed')">Reviewed</button>
+            <button class="dec-approve subbtn flex-1 text-accent" :disabled="pastState || busy" @click="decideOn('approved')">Approve</button>
+            <button class="dec-refuse subbtn flex-1 text-warn" :disabled="pastState || busy" @click="decideOn('rejected')">Reject</button>
           </div>
+          <h3 class="mt-3 text-xs font-semibold uppercase tracking-wide text-ink-soft">Decisions</h3>
+          <p v-for="a in comments?.approvals ?? []" :key="a.actor + a.meaning + a.revision" class="decision mt-1" :class="{ 'text-ink-soft': a.revision !== selectedItem.revision }">
+            <b>{{ a.meaning }}</b> by {{ a.actor }} on revision {{ a.revision }}<template v-if="a.revision !== selectedItem.revision"> (now {{ selectedItem.revision }})</template>
+            <span class="block text-ink-soft">{{ when(a) }}</span>
+          </p>
+          <p v-if="(comments?.approvals ?? []).length === 0" class="text-ink-soft">no decision</p>
           <h3 class="mt-3 text-xs font-semibold uppercase tracking-wide text-ink-soft">Comments</h3>
           <div v-for="t in comments?.threads ?? []" :key="String(t.uid ?? t.body)" class="cmt mt-1 rounded border border-line bg-canvas px-2 py-1">
             <span class="font-medium">{{ t.author ?? "?" }}</span>

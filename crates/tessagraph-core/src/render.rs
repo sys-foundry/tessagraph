@@ -617,16 +617,42 @@ pub fn render_template_json(
     data: &Value,
     out: &Path,
 ) -> Result<PathBuf> {
-    let _render = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let build = p.build_dir();
-    fs::create_dir_all(&build)?;
-    let json_path = build.join(format!("{data_id}.json"));
-    fs::write(&json_path, serde_json::to_string_pretty(data)?)?;
-
     let tpl = p.templates_dir().join(format!("{template}.typ"));
     if !tpl.is_file() {
         bail!("missing template `{}`", tpl.display());
     }
+    let _render = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    compile_json(p, &tpl, data_id, data, out)
+}
+
+/// In a comment of the template that knows every field of the review dossier.
+const DOSSIER_FORMAT: &str = "review-dossier-format: 2";
+
+/// Print the review dossier. A project has its own copy of the template: one
+/// that dates from an older version would leave out what it does not know, so
+/// the built-in template takes its place, and the answer is `false`.
+pub fn render_dossier(p: &Project, data: &Value, out: &Path) -> Result<bool> {
+    let own = p.templates_dir().join("dossier.typ");
+    let current = fs::read_to_string(&own).is_ok_and(|text| text.contains(DOSSIER_FORMAT));
+    let _render = RENDER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let tpl = if current {
+        own
+    } else {
+        fs::create_dir_all(p.build_dir())?;
+        let built_in = p.build_dir().join("dossier.typ");
+        fs::write(&built_in, crate::store::TPL_DOSSIER)?;
+        built_in
+    };
+    compile_json(p, &tpl, "dossier", data, out)?;
+    Ok(current)
+}
+
+/// Hold `RENDER_LOCK` around it: the model goes through a file.
+fn compile_json(p: &Project, tpl: &Path, data_id: &str, data: &Value, out: &Path) -> Result<PathBuf> {
+    let build = p.build_dir();
+    fs::create_dir_all(&build)?;
+    let json_path = build.join(format!("{data_id}.json"));
+    fs::write(&json_path, serde_json::to_string_pretty(data)?)?;
     if let Some(dir) = out.parent() {
         if !dir.as_os_str().is_empty() {
             fs::create_dir_all(dir)?;
@@ -639,7 +665,7 @@ pub fn render_template_json(
         .arg("--input")
         .arg(format!("data={data_id}"));
     push_branding(&mut cmd, &p.schema.branding);
-    let output = cmd.arg(&tpl).arg(out).output().with_context(|| {
+    let output = cmd.arg(tpl).arg(out).output().with_context(|| {
         format!(
             "cannot run `{}` — install Typst or set TESSAGRAPH_TYPST",
             typst_bin()
@@ -648,7 +674,7 @@ pub fn render_template_json(
     if !output.status.success() {
         bail!(
             "typst failed on {}:\n{}",
-            template,
+            tpl.display(),
             String::from_utf8_lossy(&output.stderr)
         );
     }

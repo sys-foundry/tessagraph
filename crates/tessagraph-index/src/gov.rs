@@ -52,6 +52,10 @@ pub struct ReviewRow {
     pub approvals: usize,
 }
 
+/// Order of the decisions, the last one first. Somebody who comes back to an
+/// earlier decision takes it again: its date moves, not its number.
+pub(crate) const NEWEST_DECISION: &str = "CAST(at AS INTEGER) DESC, uid DESC";
+
 impl Index {
     pub fn add_comment(&self, item: &str, author: &str, body: &str, parent: Option<i64>) -> Result<i64> {
         if body.trim().is_empty() {
@@ -100,7 +104,7 @@ impl Index {
                 replies: Vec::new(),
             })
         })?;
-        let flat: Vec<Comment> = rows.filter_map(|r| r.ok()).collect();
+        let flat: Vec<Comment> = rows.collect::<rusqlite::Result<_>>()?;
 
         let mut roots: Vec<Comment> = Vec::new();
         for c in flat.iter().filter(|c| c.parent.is_none()) {
@@ -121,9 +125,9 @@ impl Index {
     }
 
     pub fn approvals_for(&self, item: &str) -> Result<Vec<Approval>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT actor, meaning, revision, at FROM approvals WHERE item_id = ?1 ORDER BY uid DESC",
-        )?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT actor, meaning, revision, at FROM approvals WHERE item_id = ?1 ORDER BY {NEWEST_DECISION}",
+        ))?;
         let rows = stmt.query_map(params![item], |r| {
             Ok(Approval {
                 actor: r.get(0)?,
@@ -143,7 +147,7 @@ impl Index {
         self.conn.execute(
             "INSERT INTO approvals(item_id, actor, meaning, revision, at)
              VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(item_id, actor, revision, meaning) DO NOTHING",
+             ON CONFLICT(item_id, actor, revision, meaning) DO UPDATE SET at = excluded.at",
             params![item, actor, meaning, revision as i64, now_ms()],
         )?;
         self.conn.execute(

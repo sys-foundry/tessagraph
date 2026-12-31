@@ -139,13 +139,47 @@ pub struct PatchOutcomeDto {
     pub note: Option<String>,
 }
 
-/// Demande d'approbation (`POST /api/approvals`).
+/// Links of an item and what they are worth (`GET /api/links/state`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LinkStatesDto {
+    pub id: String,
+    pub rows: Vec<LinkStateDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LinkStateDto {
+    pub rel: String,
+    pub to: String,
+    /// `accepted`, `changed`, `unrecorded`, `missing` or `obsolete`.
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_revision: Option<u32>,
+    /// Revision and digest of the target now, to send back as `seen`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<String>,
+}
+
+/// The target of a link was read again and the link still holds
+/// (`POST /api/links/accept`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AcceptLinkDto {
+    pub item: String,
+    pub rel: String,
+    pub to: String,
+    /// `current` of `LinkStateDto`, as it was read.
+    pub seen: String,
+    #[serde(default)]
+    pub actor: String,
+}
+
+/// A decision on a revision of an item (`POST /api/approvals`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ApprovalRequestDto {
     pub item: String,
     pub meaning: String,
     #[serde(default)]
     pub actor: String,
+    /// The revision that was read. Refused when it is not the present one.
     #[serde(default)]
     pub revision: u32,
 }

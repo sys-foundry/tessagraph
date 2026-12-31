@@ -31,7 +31,7 @@ These are documented limits of version 0.1, not vulnerabilities:
 - The web server has no authentication and no access rights. It listens on
   `127.0.0.1` by default and refuses requests from other sites. See
   [Exposing the server](docs/user-manual.md#exposing-the-server).
-- The seal of a review file relies on a key kept on disk (HMAC-SHA256). It is not
+- The seal of a review file relies on a key kept on disk (HMAC-SHA-384). It is not
   a qualified electronic signature.
 - The cryptography has not been aligned with CNSA 2.0 yet: see the
   [roadmap](ROADMAP.md).

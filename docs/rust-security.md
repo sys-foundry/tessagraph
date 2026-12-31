@@ -66,7 +66,8 @@ copy of `tiny_http` is outside the workspace.
 | PostgreSQL | Encrypted, with certificate verification. `sslmode=disable` and `TESSAGRAPH_PG_VERIFY=0` print a warning |
 | SQLite | `trusted_schema=OFF`, `foreign_keys=ON`, `cell_size_check=ON` |
 
-The cryptography in use is SHA-256 for hashes, HMAC-SHA256 for the seal, and the
+The cryptography in use is SHA-256 for hashes, SHA-384 for the review file and the
+content accepted by a link, HMAC-SHA-384 for the seal, and the
 TLS of OpenSSL for PostgreSQL. Its review against CNSA 2.0 is on the
 [roadmap](../ROADMAP.md).
 
@@ -89,6 +90,7 @@ Add a line here in the same pull request as a new dependency.
 | `svg` | Diagrams | Produces valid SVG |
 | `calamine`, `rust_xlsxwriter` | Excel | Reading and writing, in Rust |
 | `sha2` | Hashes | RustCrypto implementation |
+| `base64` | Digests written in item files | Standard encoder, already used by other crates of this list |
 | `walkdir` | Project files | Walks through folders |
 | `craft-atomic`, `craft-jsonrpc` | Safe writes, automation messages | From `storytold/craft-libs`, at a fixed revision; MIT or Apache-2.0 |
 

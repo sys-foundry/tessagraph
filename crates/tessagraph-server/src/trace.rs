@@ -190,10 +190,7 @@ mod tests {
             id: id.into(),
             links: to
                 .iter()
-                .map(|t| tessagraph_core::model::Link {
-                    rel: "covers".into(),
-                    to: t.to_string(),
-                })
+                .map(|t| tessagraph_core::model::Link::new("covers", *t))
                 .collect(),
             ..WorkItem::new("base", tessagraph_core::model::Kind::requirement(), "base")
         };
@@ -252,10 +249,7 @@ mod tests {
         // manual construction, kept via the D -> A edge below.
         let d_item = WorkItem {
             id: "D".into(),
-            links: vec![tessagraph_core::model::Link {
-                rel: "covers".into(),
-                to: "A".into(),
-            }],
+            links: vec![tessagraph_core::model::Link::new("covers", "A")],
             ..WorkItem::new("base", tessagraph_core::model::Kind::requirement(), "base")
         };
         st.refresh_item(&d_item);
@@ -278,10 +272,7 @@ mod tests {
         }
         let mk = |to: &str| WorkItem {
             id: "A".into(),
-            links: vec![tessagraph_core::model::Link {
-                rel: "covers".into(),
-                to: to.to_string(),
-            }],
+            links: vec![tessagraph_core::model::Link::new("covers", to)],
             ..WorkItem::new("base", tessagraph_core::model::Kind::requirement(), "base")
         };
         st.refresh_item(&mk("B"));

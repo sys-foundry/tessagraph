@@ -117,7 +117,14 @@ fn hash_text(text: &str) -> String {
     hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// What the links rely on is left out: recording it for the first time must not
+/// make a project drift from the baselines it already has. Accepting a change
+/// raises the revision of the item, and that is seen.
 fn hash_item(item: &WorkItem) -> Result<String> {
+    let mut item = item.clone();
+    for link in &mut item.links {
+        link.accepted = None;
+    }
     Ok(hash_text(&item.to_text()?))
 }
 

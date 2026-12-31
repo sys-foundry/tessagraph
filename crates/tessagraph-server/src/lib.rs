@@ -38,7 +38,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tiny_http::{Method, Request, Response, Server};
 
-use tessagraph_core::model::{Kind, Link, Status, WorkItem};
+use tessagraph_core::model::{Accepted, Kind, Link, Status, WorkItem};
 use tessagraph_core::store::{write_atomic, Project};
 
 // SPIKE-17: timestamped instrumentation (ms since server start).
@@ -48,6 +48,7 @@ fn el() -> u128 {
 }
 use tessagraph_index::{Index, Query};
 
+mod link_state;
 mod origin;
 mod state;
 pub use origin::public_origin;
@@ -262,6 +263,8 @@ impl Hub {
     }
 }
 
+#[cfg(test)]
+mod review_tests;
 #[cfg(test)]
 mod tests_routes;
 #[cfg(test)]
@@ -1331,6 +1334,20 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
                 Err(e) => (400, error_json(&e.to_string()), "application/json"),
             }
         }
+        (Method::Get, "/api/links/state") => {
+            let id = param(query, "id").unwrap_or_default();
+            match link_state::states(app, &id) {
+                Ok(v) => (200, v, "application/json"),
+                Err(e) => (400, error_json(&e.to_string()), "application/json"),
+            }
+        }
+        (Method::Post, "/api/links/accept") => {
+            let body = text_body(&bytes)?;
+            match link_state::accept(app, &body) {
+                Ok(v) => (200, v, "application/json"),
+                Err(e) => (400, error_json(&e.to_string()), "application/json"),
+            }
+        }
         (Method::Get, "/api/suspects") => (200, suspects_json(app)?, "application/json"),
         // SPIKE-46: document tree (workspaces) — persisted in
         // .tessagraph/doctree.json; named folders (needs, requirements,
@@ -2276,7 +2293,14 @@ fn patch_item(app: &App, id: &str, patch: &Value) -> Result<String> {
                             continue;
                         }
                         if !next.iter().any(|x| x.rel == rel && x.to == to) {
-                            next.push(Link { rel, to });
+                            // What was accepted stays with a link that stays. A
+                            // new one accepts its target as it is.
+                            let link = item.links.iter().find(|l| l.is(&rel, &to)).cloned();
+                            next.push(link.unwrap_or_else(|| Link {
+                                accepted: project.items.get(&to).map(Accepted::of),
+                                rel,
+                                to,
+                            }));
                         }
                     }
                 }
@@ -2477,18 +2501,28 @@ fn add_comment(app: &App, payload: &Value) -> Result<String> {
 
 fn add_approval(app: &App, payload: &Value) -> Result<String> {
     // MIGRATION-TESSAGRAPH: typed input by the shared contract — item and
-    // meaning required, actor/revision defaulted; historical behaviour
-    // preserved (empty actor -> ACTOR_DEFAULT, missing revision -> 0).
+    // meaning required, empty actor -> ACTOR_DEFAULT.
     let req: tessagraph_dto::ApprovalRequestDto =
         serde_json::from_value(payload.clone()).context("invalid approval")?;
     let item = req.item;
-    let meaning = req.meaning;
+    let meaning = req.meaning.trim().to_ascii_lowercase();
+    if !["reviewed", "approved", "rejected"].contains(&meaning.as_str()) {
+        bail!("unknown decision `{meaning}`: reviewed, approved or rejected");
+    }
     let actor = if req.actor.is_empty() {
         ACTOR_DEFAULT.to_string()
     } else {
         req.actor
     };
+    // A decision is worth something only on a revision that its author has seen.
     let revision = req.revision;
+    let current = cached_project(app)?.get(&item)?.revision;
+    if revision != current {
+        bail!(
+            "`{item}` is at revision {current}, and the decision is about revision {revision}: \
+             read it again before you decide"
+        );
+    }
     {
         let index = app.index.lock().unwrap_or_else(|e| e.into_inner());
         index.approve(&item, &actor, &meaning, revision)?;
@@ -2848,7 +2882,7 @@ fn dossier_pdf(app: &App, request: Request) -> Result<()> {
     };
     let dir = ScratchDir::new(&project)?;
     let out = dir.0.join("review-dossier.pdf");
-    tessagraph_core::render::render_template_json(&project, "dossier", "dossier", &data, &out)?;
+    tessagraph_core::render::render_dossier(&project, &data, &out)?;
     let len = std::fs::metadata(&out)?.len() as usize;
     let file = std::fs::File::open(&out)?;
     let headers = vec![
@@ -3295,8 +3329,11 @@ fn save_presentation(app: &App, body: &str) -> Result<String> {
 fn suspects_json(app: &App) -> Result<String> {
     let project = cached_project(app)?;
     let rows = tessagraph_core::suspect::suspects(&project);
+    let unrecorded = tessagraph_core::suspect::unrecorded(&project);
     Ok(json!({
         "total": rows.len(),
+        // Links that `rows` says nothing about.
+        "unrecorded": { "files": unrecorded.files, "tables": unrecorded.tables },
         "rows": rows.iter().map(|s| json!({
             "id": s.id, "kind": s.kind, "title": s.title, "reasons": s.reasons,
         })).collect::<Vec<_>>(),

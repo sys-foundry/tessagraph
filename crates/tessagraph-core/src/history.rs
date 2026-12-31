@@ -57,6 +57,13 @@ pub enum Delta {
         to: String,
         added: bool,
     },
+    /// Somebody vouched for a link after its target changed.
+    Accepted {
+        rel: String,
+        to: String,
+        from: Option<u32>,
+        revision: u32,
+    },
     Body {
         added: usize,
         removed: usize,
@@ -75,6 +82,7 @@ impl Delta {
             Delta::Context { .. } => "context".into(),
             Delta::Attr { key, .. } => format!("attr:{key}"),
             Delta::Link { rel, to, .. } => format!("link:{rel}->{to}"),
+            Delta::Accepted { rel, to, .. } => format!("accepted:{rel}->{to}"),
             Delta::Body { .. } => "body".into(),
         }
     }
@@ -91,6 +99,11 @@ impl Delta {
             Delta::Link { rel, to, added } => {
                 format!("lien {rel} {} {to}", if *added { "+" } else { "−" })
             }
+            Delta::Accepted {
+                rel, to, revision, ..
+            } => {
+                format!("{rel} {to}: revision {revision} accepted")
+            }
             Delta::Body { added, removed } => format!("corps (+{added} / −{removed})"),
         }
     }
@@ -106,6 +119,7 @@ impl Delta {
             Delta::Attr { from, .. } => from.clone().unwrap_or_default(),
             Delta::Link { added: false, .. } => "present".into(),
             Delta::Link { .. } => String::new(),
+            Delta::Accepted { from, .. } => from.map(|r| format!("r{r}")).unwrap_or_default(),
             Delta::Body { .. } => String::new(),
         }
     }
@@ -123,6 +137,7 @@ impl Delta {
             Delta::Attr { to, .. } => to.clone().unwrap_or_default(),
             Delta::Link { added: true, .. } => "present".into(),
             Delta::Link { .. } => String::new(),
+            Delta::Accepted { revision, .. } => format!("r{revision}"),
             Delta::Body { .. } => String::new(),
         }
     }
@@ -182,11 +197,20 @@ pub fn deltas(before: &WorkItem, after: &WorkItem) -> Vec<Delta> {
     }
 
     for link in &after.links {
-        if !before.has_link(&link.rel, &link.to) {
+        let Some(old) = before.links.iter().find(|l| l.is(&link.rel, &link.to)) else {
             out.push(Delta::Link {
                 rel: link.rel.clone(),
                 to: link.to.clone(),
                 added: true,
+            });
+            continue;
+        };
+        if let Some(new) = link.accepted.filter(|new| old.accepted != Some(*new)) {
+            out.push(Delta::Accepted {
+                rel: link.rel.clone(),
+                to: link.to.clone(),
+                from: old.accepted.map(|a| a.revision),
+                revision: new.revision,
             });
         }
     }
