@@ -36,14 +36,16 @@ open an [issue](https://github.com/sys-foundry/tessagraph/issues).
 - **Inventory of the cryptography**, done with this version because accounts add
   passwords, sessions and tokens.
 
-Two defects of 0.1.0 come first, because reviews and traceability rely on them:
+Three defects of 0.1.0 come first, because reviews and traceability rely on them:
 
 - A decision taken in the web interface (reviewed, approved, rejected) is stored
   as an attribute of the object. It is missing from the approvals and from the
   sealed review file.
-- An object is suspect when the *file* of its target is more recent. A `git clone`
-  resets these dates and the warning disappears. The link must record the
-  revision that was accepted.
+- The sealed review file leaves out the replies to comments, and stops without a
+  message after 500 objects and 200 entries of the audit trail.
+- An object is suspect when the *file* of its target was changed on a later day. A
+  change on the same day goes unnoticed, and a `git clone` resets the dates, so
+  the warning disappears. The link must record the revision that was accepted.
 
 ## 0.3.0: write as in a word processor
 
@@ -58,7 +60,7 @@ Two defects of 0.1.0 come first, because reviews and traceability rely on them:
 
 ## 0.4.0: test and approve
 
-- Test cases with steps and expected results.
+- Test steps and expected results as real fields, edited in the interface.
 - Test runs executed in the browser, step by step, with evidence attached and a
   defect created from a failure.
 - Import of automated results in the JUnit XML format.

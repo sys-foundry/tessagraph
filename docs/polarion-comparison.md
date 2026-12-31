@@ -21,7 +21,7 @@ command line. **No**: absent.
 | Lists of values, for each project or for all | **Partly**: for each project | 0.2.0, in the administration pages |
 | Workflow with actions, conditions and required fields | **Partly**: transitions for each type, six fixed statuses, no condition | 0.4.0 |
 | Attachments | **No** | 0.3.0 |
-| Comments | **Yes**, on an object, with replies | 0.3.0 for a passage of text |
+| Comments | **Partly**: on an object. Replies exist in the API; the interface does not show them | 0.2.0 for replies, 0.3.0 for a passage of text |
 | Approvals by named people | **Partly**: names are not verified, and a decision taken in the interface does not reach the review file | 0.2.0 |
 | Followed objects, notifications | **No** | 0.4.0 |
 | History of each object | **Yes** | |
@@ -38,7 +38,7 @@ command line. **No**: absent.
 | Comparison of two states | **Yes**, on screen and as PDF | |
 | Branch, reuse and merge of documents | **No** in the tool; git can do it on the files | 0.5.0 |
 | Variants chosen by features | **No** | Later |
-| Document signature | **Partly**: a seal proves the content, not the person | 0.4.0 |
+| Document signature | **Partly**: a seal proves that the review file is unchanged; it covers neither the text of the document nor the identity of the person | 0.4.0 |
 
 ## Traceability
 
@@ -56,8 +56,8 @@ command line. **No**: absent.
 
 | Polarion | Tessagraph 0.1.0 | Planned |
 |---|---|---|
-| Test cases | **Yes**, as objects without steps | 0.4.0 |
-| Test steps and their results | **No**: free lines of results | 0.4.0 |
+| Test cases | **Yes** | |
+| Test steps and their results | **Partly**: steps are lines of the attribute `steps`, results are given by step number on the command line, and the PDF joins them. The interface does not know them | 0.4.0 |
 | Test runs, templates, campaigns | **Partly**: one run for each case, on the command line | 0.4.0 |
 | Test parameters | **No** | 0.4.0 |
 | Import of xUnit and Excel results | **No** | 0.4.0 for xUnit |
