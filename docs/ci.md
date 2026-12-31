@@ -15,7 +15,7 @@ workflow does not call this script: change both together.
 | Tests | `cargo test --workspace` | Regressions, with the real program on temporary projects, real PDF output and a PostgreSQL 16 server |
 | Security audit | `cargo audit` (RustSec) | Known flaws in the dependencies |
 | Licences and dependencies | `cargo-deny` (EmbarkStudios action) | Licences that are not accepted, unknown sources, versions left open |
-| Coverage | `cargo llvm-cov --workspace --lcov --output-path lcov.info` | Lines that no test runs; the report goes to SonarCloud |
+| Coverage | `cargo llvm-cov --workspace --lcov --output-path lcov.info`, and `npm test -- --coverage` in `web/` | Lines that no test runs; the reports go to SonarCloud |
 | SonarCloud | `SonarSource/sonarqube-scan-action` | Static analysis. The quality gate appears on the pull request, and the job does not wait for it |
 
 A pull request is merged by squash, once its checks are green and its review

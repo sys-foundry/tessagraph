@@ -6,6 +6,7 @@
 #   docker build --platform linux/amd64 -t tessagraph .
 #
 # How to run it: docs/docker.md
+
 # Unpack the packages: nothing is installed, no maintainer script runs.
 FROM debian:13-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS files
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]

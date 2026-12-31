@@ -11,6 +11,14 @@ minor version may change file formats or commands.
 - Container image `ghcr.io/sys-foundry/tessagraph`, published with each release,
   and its `Dockerfile`. See [Docker](docs/docker.md).
 
+### Fixed
+
+- Editing a text in the document view no longer removes its images, check boxes
+  and footnotes. When the rich editor cannot keep a part of a text, the card
+  shows its Markdown instead.
+- `<`, `>` and `&` typed in the document view are saved as typed, no longer as
+  `&lt;`, `&gt;` and `&amp;`, which appeared in the PDF.
+
 ## [0.1.0] - 2026-12-31
 
 First public release.
