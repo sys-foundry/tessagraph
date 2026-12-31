@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { store, editField, pushAttr, moveItem, uidOf, type CmpInfo, trashItem, copyItem } from "../store";
+import { can, store, editField, pushAttr, moveItem, uidOf, type CmpInfo, trashItem, copyItem } from "../store";
 import { useEditor, EditorContent, type Editor } from "@tiptap/vue-3";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
@@ -19,7 +19,7 @@ const props = defineProps<{
 }>();
 
 /** Rows of a table and past states are read, not edited. */
-const readonly = computed(() => !!props.item.readonly || !!props.locked);
+const readonly = computed(() => !!props.item.readonly || !!props.locked || !can("author"));
 
 const isSelected = computed(
   () => props.item.id === (props.side === "second" ? store.split.selectedId : store.selectedId),
@@ -138,10 +138,10 @@ const statusClass = computed(() => {
         @click.stop
       />
       <span v-if="!locked && !cmp" class="ordtools shrink-0 gap-1">
-        <button v-if="!item.readonly" class="h-6 w-6 rounded text-ink-soft hover:bg-accent-soft" title="Move up" @click.stop="moveItem(item.id, -1)">↑</button>
-        <button v-if="!item.readonly" class="h-6 w-6 rounded text-ink-soft hover:bg-accent-soft" title="Move down" @click.stop="moveItem(item.id, 1)">↓</button>
+        <button v-if="!item.readonly && can('author')" class="h-6 w-6 rounded text-ink-soft hover:bg-accent-soft" title="Move up" @click.stop="moveItem(item.id, -1)">↑</button>
+        <button v-if="!item.readonly && can('author')" class="h-6 w-6 rounded text-ink-soft hover:bg-accent-soft" title="Move down" @click.stop="moveItem(item.id, 1)">↓</button>
         <button class="h-6 w-6 rounded text-ink-soft hover:bg-accent-soft" title="Copy item (Paste duplicates it)" @click.stop="copyItem(item.id)">⧉</button>
-        <button v-if="!item.readonly" class="h-6 w-6 rounded text-ink-soft hover:bg-accent-soft" title="Move to trash (restorable)" @click.stop="trashConfirm(item.id)">🗑</button>
+        <button v-if="!item.readonly && can('author')" class="h-6 w-6 rounded text-ink-soft hover:bg-accent-soft" title="Move to trash (restorable)" @click.stop="trashConfirm(item.id)">🗑</button>
       </span>
       <span class="ml-auto flex shrink-0 items-center gap-1">
         <span class="pill-rev rounded bg-canvas px-1.5 py-0.5 text-[10px] text-ink-soft">Rev. {{ item.revision }}</span>

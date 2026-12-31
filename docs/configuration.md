@@ -60,6 +60,8 @@ docs:                     # printed documents
   title: Software Requirements Specification
   kinds: [requirement, arch]
   template: spec
+
+forbid_own_approval: true # optional, with accounts: approve only what others wrote
 ```
 
 The statuses are fixed: `draft`, `in_review`, `approved`, `implemented`,

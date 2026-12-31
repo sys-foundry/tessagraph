@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { store, saveNow, pendingCount, loadAllBodies, staleBodies } from "../store";
+import { can, store, saveNow, pendingCount, loadAllBodies, staleBodies } from "../store";
 import { gridRows, gridAfterEdit, type GridEdit, type GridRow } from "../grid";
 
 const props = defineProps<{ side?: "main" | "second" | undefined }>();
@@ -8,7 +8,7 @@ const props = defineProps<{ side?: "main" | "second" | undefined }>();
 const docId = computed(() => (props.side === "second" ? store.split.docId : store.docId));
 
 /** The rows of a table are read-only: the file is their source. */
-const readonly = (cell: { model?: { readonly?: boolean } }): boolean => cell.model?.readonly ?? false;
+const readonly = (cell: { model?: { readonly?: boolean } }): boolean => (cell.model?.readonly ?? false) || !can("author");
 
 const columns = [
   { name: "uid", prop: "uid", size: 150, readonly: true },

@@ -34,6 +34,7 @@ everything that can be computed from them is only a cache.
 | `tessagraph-core` | Object model, configuration, validation, Markdown to Typst, document rendering, baselines, Excel, seal |
 | `tessagraph-index` | SQLite index with queries, validation and coverage; experimental PostgreSQL backend in `pg.rs` |
 | `tessagraph-server` | HTTP API on `tiny_http`, full-text search with Tantivy, live events, several projects, embedded files |
+| `tessagraph-auth` | Accounts, roles per project, sessions, journal, sign-in through OpenID Connect; knows nothing of the projects |
 | `tessagraph-cli` | The `tessagraph` command, on the same core as the server |
 | `tessagraph-layout` | Traceability graphs cut into sheets, with cross-references; same input, same drawing |
 | `tessagraph-typst` | Title block, sheets and redlines, compiled by the `typst` program |
@@ -87,8 +88,11 @@ frame (ISO 5457) and the title block (ISO 7200) for the PDF.
 
 ## Security
 
-- The server listens on `127.0.0.1` unless `--host` says otherwise. It has no
-  authentication: see [Exposing the server](user-manual.md#exposing-the-server).
+- The server listens on `127.0.0.1` unless `--host` says otherwise. Shared, it
+  needs [accounts](accounts.md): the role is checked before the project is opened,
+  so its cost does not depend on the size of the project.
+- Accounts, roles, sessions and the journal are in one SQLite file of the server.
+  They are not project data: they are neither in git nor in PostgreSQL.
 - Requests for an unknown host name, and changes sent by a page of another site,
   are refused. This stops DNS rebinding and cross-site requests.
 - The page is served with a strict content security policy: scripts come only
