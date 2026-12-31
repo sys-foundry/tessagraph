@@ -57,7 +57,7 @@ It also provides:
 - **Excel exchange**: export a document to `.xlsx`, import rows from `.xlsx`.
 - **Several projects in one server**, with `--projects-dir`.
 
-No account, no telemetry, and no external request from the web interface.
+No telemetry, and no external request from the web interface.
 
 ## Install
 
