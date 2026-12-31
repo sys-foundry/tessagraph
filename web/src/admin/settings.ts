@@ -69,15 +69,19 @@ async function read(): Promise<Pick<AdminState, "info" | "counts" | "doctypes"> 
   };
 }
 
+let loads = 0;
+
 export async function loadSettings(): Promise<void> {
   const project = store.projectId;
+  // A slow answer to an earlier call would replace what is typed since.
+  const mine = ++loads;
   admin.error = "";
   try {
     const { draft, ...rest } = await read();
-    if (project !== store.projectId) return;
+    if (mine !== loads || project !== store.projectId) return;
     Object.assign(admin, rest, { former: draft, draft: copy(draft) });
   } catch (err) {
-    admin.error = `The settings cannot be read: ${messageOf(err)}`;
+    if (mine === loads) admin.error = `The settings cannot be read: ${messageOf(err)}`;
   }
 }
 
@@ -155,6 +159,7 @@ export async function applySettings(): Promise<void> {
   const from = base();
   const written: (keyof Draft)[] = [];
   const docs: string[] = [];
+  let done = false;
   admin.busy = true;
   admin.error = "";
   try {
@@ -180,6 +185,7 @@ export async function applySettings(): Promise<void> {
       await api.putSettings({ name: draft.name.trim(), accent: draft.accent }, from);
       written.push("name", "accent");
     }
+    done = true;
     if (project !== store.projectId) return;
     await Promise.all([refreshAll(), loadProjects()]);
     await loadSettings();
@@ -195,7 +201,9 @@ export async function applySettings(): Promise<void> {
       Object.assign(side, copy(Object.fromEntries(written.map((part) => [part, now?.[part]]))));
       for (const doc of docs) side.templates[doc] = now?.templates[doc] ?? "";
     }
-    admin.error = `Not everything was saved: ${messageOf(err)}`;
+    admin.error = done
+      ? `Everything was saved, but the page could not be updated: ${messageOf(err)}`
+      : `Not everything was saved: ${messageOf(err)}`;
   } finally {
     admin.busy = false;
   }

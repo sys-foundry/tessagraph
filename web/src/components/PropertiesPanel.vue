@@ -178,13 +178,21 @@ watch(
 const links = computed(() => selectedItem.value?.links ?? []);
 /** Titles of the linked items that no open document holds. */
 const titles = reactive<Record<string, string>>({});
+/** Titles asked for, whatever the answer: once for each selection. */
+const askedTitles = new Set<string>();
+watch(() => [store.projectId, store.selectedId], () => askedTitles.clear());
 /** Title of a linked item, or its number when it is not in the project. */
 const titleOf = (id: string): string => store.items.find((i) => i.id === id)?.title ?? titles[`${store.projectId}\n${id}`] ?? id;
 watch(
   () => links.value.map((l) => l.to).filter((id) => titleOf(id) === id),
   (ids) => {
     const project = store.projectId;
-    for (const id of ids) void api.item(id).then((i) => (titles[`${project}\n${id}`] = i.title), () => undefined);
+    for (const id of ids) {
+      const key = `${project}\n${id}`;
+      if (askedTitles.has(key)) continue;
+      askedTitles.add(key);
+      void api.item(id).then((i) => (titles[key] = i.title), () => undefined);
+    }
   },
   { immediate: true },
 );

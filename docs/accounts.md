@@ -36,7 +36,8 @@ You can run `tessagraph account` while the server is running.
 ## In the web interface
 
 Once the first administrator exists, the rest can be done in **Administration**, at
-the bottom of the menu:
+the bottom of the menu. Without the right to administer, open the account menu, at the
+top right, then **Access tokens for scripts…**:
 
 | Page | Who sees it | What it does |
 |---|---|---|
@@ -45,8 +46,8 @@ the bottom of the menu:
 | Journal | Server administrators | Read, filter, export as CSV, check that nothing was altered |
 | My access tokens | Everyone who has a role | Create and delete [tokens for scripts](#scripts) |
 
-These pages apply each change at once. An invitation link or a token is shown once:
-copy it before you leave the page.
+These pages apply each change at once. An invitation link or a token is shown once,
+until you press `Done` or reload the page: copy it first.
 
 ![Roles of a project, in the administration](images/roles.png)
 
@@ -146,8 +147,8 @@ authority, name its file in the `SSL_CERT_FILE` environment variable.
 ## Scripts
 
 Someone who signed in can create a token for a script: one project, a role that is
-never higher than their own, and at most 366 days: in **Administration**, page `My
-access tokens`, or with the API. `POST /api/auth/tokens` with
+never higher than their own, and at most 366 days: in the account menu, **Access tokens for scripts…**, or with the
+API. `POST /api/auth/tokens` with
 `{"name": "ci", "project": "brakes", "role": "reader", "days": 90}` answers with
 the token, shown once. The script sends it with each request:
 

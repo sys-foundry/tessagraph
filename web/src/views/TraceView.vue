@@ -16,9 +16,15 @@ const columns = computed(() => traceColumns(kind.value, store.linkRels));
 const table = ref<LinkedDto | null>(null);
 const failed = ref("");
 const reading = ref(false);
+/** What the rows on screen answer to. */
+let asked = "";
 /** The server finds the rows: the project may be too large to be loaded. */
 async function read(next = false): Promise<void> {
   const mine = ++run;
+  const query = JSON.stringify([store.projectId, kind.value, columns.value, onlyMissing.value]);
+  // Rows of another question are never shown, nor continued, under this one.
+  if (query !== asked) table.value = null;
+  asked = query;
   const former = next ? table.value : null;
   reading.value = true;
   failed.value = "";
@@ -60,7 +66,7 @@ watch(
     </div>
     <div class="flex flex-wrap items-center gap-4 text-sm">
       <label class="flex items-center gap-2">Show <select v-model="chosen" class="tracekind field w-auto"><option v-for="k in kinds" :key="k.kind" :value="k.kind">{{ k.label }}</option></select></label>
-      <label class="flex items-center gap-2"><input v-model="onlyMissing" type="checkbox" class="onlymissing h-4 w-4 accent-accent" /> Only what has a gap ({{ table?.missing ?? 0 }})</label>
+      <label class="flex items-center gap-2"><input v-model="onlyMissing" type="checkbox" class="onlymissing h-4 w-4 accent-accent" /> Only what has a gap<template v-if="table"> ({{ table.missing }})</template></label>
       <p v-if="analysis" class="trace-sum text-ink-soft sm:ml-auto">{{ analysis.cycles ? count(analysis.cycles, "circular link") : "No circular link" }}, {{ count(analysis.orphans, "item") }} without any link</p>
     </div>
     <div class="overflow-x-auto rounded-md border border-line bg-surface">

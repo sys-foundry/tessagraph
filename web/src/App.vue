@@ -32,6 +32,8 @@ function onKeydown(e: KeyboardEvent): void {
     void saveNow();
   } else if (store.adminOpen) {
     return;
+  } else if (e.key === "Escape") {
+    store.redlineOpen = store.importOpen = false;
   } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
     e.preventDefault();
     store.searchOpen = true;

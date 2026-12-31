@@ -1,6 +1,11 @@
 /** One request at a time, and in words why the server refused it. */
 import { reactive } from "vue";
+import type { InvitationDto } from "../api";
 import { message } from "../session";
+
+/** What the server says once. It stays until it is closed, even when another
+ * page was opened before the answer came. */
+export const once = reactive({ invitation: null as InvitationDto | null, token: "" });
 
 export function attempts() {
   const state = reactive({ busy: false, why: "" });

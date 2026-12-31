@@ -228,6 +228,9 @@ describe("navigation", () => {
     await app.find(".onlymissing").setValue(true);
     await settle();
     expect(app.find('main [role="alert"]').text()).toContain("index busy");
+    // The rows of the former question are gone: nothing can be added to them.
+    expect(texts(".tracetable tbody tr")).toEqual([]);
+    expect(app.find(".tracemore").exists()).toBe(false);
   });
 
   it("closes the menu once a choice is made on a phone", async () => {
@@ -372,11 +375,13 @@ describe("document bar and top bar", () => {
     await click(".exportmenu");
     await click(".menulink", "Changes between");
     expect(store.redlineOpen).toBe(true);
-    store.redlineOpen = false;
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(store.redlineOpen).toBe(false);
     await click(".exportmenu");
     await click(".menulink", "Import");
     expect(store.importOpen).toBe(true);
-    store.importOpen = false;
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(store.importOpen).toBe(false);
   });
 
   it("counts what is not saved, and drops it on request", async () => {

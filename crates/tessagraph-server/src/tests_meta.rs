@@ -318,3 +318,35 @@ fn a_relation_added_to_the_types_can_be_chosen() {
         assert!(after.contains(&row), "{row} in {after:?}");
     }
 }
+
+#[test]
+fn a_relation_seen_in_the_files_is_declared_only_when_it_is_changed() {
+    let app = app_for("observed");
+    let item = std::fs::read_dir(app.root.join("items"))
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "md"))
+        .unwrap();
+    let text = std::fs::read_to_string(&item).unwrap();
+    let text = text.replacen("links: []", "links:\n- rel: whispers_to\n  to: NOBODY-1", 1);
+    assert!(text.contains("whispers_to"));
+    std::fs::write(&item, text).unwrap();
+    crate::state::look(&app).unwrap();
+    let declared = || {
+        let project = Project::load(&app.root).unwrap();
+        assert!(project.schema.link("whispers_to").is_some());
+        !project.schema.adopted.contains("whispers_to")
+    };
+    let mut schema: Value = serde_json::from_str(&crate::schema_json(&app)).unwrap();
+    assert!(schema["links"].to_string().contains("whispers_to"));
+    schema["branding"]["footer"] = json!("Internal");
+    crate::save_schema(&app, &schema.to_string()).unwrap();
+    assert!(!declared(), "a new footer declares no relation");
+    for link in schema["links"].as_array_mut().unwrap() {
+        if link["id"] == "whispers_to" {
+            link["label"] = json!("Tells quietly");
+        }
+    }
+    crate::save_schema(&app, &schema.to_string()).unwrap();
+    assert!(declared());
+}

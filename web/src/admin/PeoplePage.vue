@@ -1,15 +1,14 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from "vue";
-import { accountsApi, type AccountDto, type InvitationDto } from "../api";
+import { accountsApi, type AccountDto } from "../api";
 import { session } from "../session";
-import { attempts } from "./attempt";
+import { attempts, once } from "./attempt";
 import Icon from "../components/Icon.vue";
 import Secret from "./Secret.vue";
 
 const people = ref<AccountDto[]>([]);
 const loaded = ref(false);
 const open = ref("");
-const invitation = ref<InvitationDto | null>(null);
 const { state, attempt } = attempts();
 
 const read = async (): Promise<void> => {
@@ -25,14 +24,16 @@ const myself = (p: AccountDto): boolean => p.login === session.user?.login;
 const person = reactive({ login: "", name: "", server_admin: false });
 const add = (): Promise<boolean> =>
   attempt(async () => {
-    invitation.value = await accountsApi.addUser({ ...person, login: person.login.trim(), name: person.name.trim() });
-    Object.assign(person, { login: "", name: "", server_admin: false });
+    const sent = { ...person };
+    once.invitation = await accountsApi.addUser({ ...sent, login: sent.login.trim(), name: sent.name.trim() });
+    // Someone else may be typed in already.
+    if (person.login === sent.login) Object.assign(person, { login: "", name: "", server_admin: false });
     await read();
   });
 
 const invite = (p: AccountDto): Promise<boolean> =>
   attempt(async () => {
-    invitation.value = await accountsApi.invite(p.login);
+    once.invitation = await accountsApi.invite(p.login);
     await read();
   });
 
@@ -51,7 +52,7 @@ function endSessions(p: AccountDto): void {
 
 <template>
   <div class="flex flex-col gap-6">
-    <Secret v-if="invitation" :key="invitation.invitation" :label="`Link for ${invitation.login}.`" :value="link(invitation.invitation)" @close="invitation = null">Send it to them: they choose their password there. It works once, for 72 hours, and is not shown again.</Secret>
+    <Secret v-if="once.invitation" :key="once.invitation.invitation" :label="`Link for ${once.invitation.login}.`" :value="link(once.invitation.invitation)" @close="once.invitation = null">Send it to them: they choose their password there. It works once, for 72 hours, and is not shown again.</Secret>
     <p v-if="state.why" class="text-sm text-warn" role="alert">{{ state.why }}</p>
     <div v-if="loaded" class="divide-y divide-line rounded-md border border-line bg-surface">
       <section v-for="p in people" :key="p.login" class="personrow" :data-login="p.login">

@@ -12,5 +12,7 @@ describe("traceability", () => {
     // Nothing leaves a test case: what leads to it is shown.
     expect(traceColumns("testcase", rels)).toEqual(["requirement"]);
     expect(traceColumns("acronym", rels)).toEqual([]);
+    // An end open to any type hides nothing.
+    expect(traceColumns("requirement", [rel("risk", "requirement"), rel("requirement", "")])).toEqual(["risk"]);
   });
 });

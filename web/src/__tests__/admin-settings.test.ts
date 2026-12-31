@@ -1,7 +1,7 @@
 /** Administration: the changes in words, what is refused, and what is written. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api, routing } from "../api";
-import { store } from "../store";
+import { refreshAll, store } from "../store";
 import { admin, applySettings, cancelSettings, changes, differences, idFrom, loadSettings, newAttr, refusal, type Draft } from "../admin/settings";
 
 const server = vi.hoisted(() => ({
@@ -127,6 +127,26 @@ describe("administration settings", () => {
     expect(admin.applied).toBe(false);
     store.projectId = "p1";
     routing.projectId = "";
+  });
+
+  it("ignores a slow answer to an earlier reading", async () => {
+    let late: (v: never) => void = () => {};
+    vi.mocked(api.settings).mockImplementationOnce(() => new Promise((done) => (late = done)));
+    const first = loadSettings();
+    await loadSettings();
+    draft().name = "Typed since";
+    late(clone(server.settings) as never);
+    await first;
+    expect(draft().name).toBe("Typed since");
+  });
+
+  it("does not take a page that cannot be updated for a save that failed", async () => {
+    draft().accent = "plum";
+    vi.mocked(api.putSettings).mockImplementationOnce(async (body) => void Object.assign(server.settings, body) as never);
+    vi.mocked(refreshAll).mockRejectedValueOnce(new Error("no answer"));
+    await applySettings();
+    expect(changes.value).toEqual([]);
+    expect(admin.error).toBe("Everything was saved, but the page could not be updated: no answer");
   });
 
   it("makes an identifier from a name", () => {

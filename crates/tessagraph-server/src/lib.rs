@@ -3252,7 +3252,7 @@ fn check_prefix(prefix: &str) -> Result<()> {
 }
 
 fn save_schema(app: &App, body: &str) -> Result<String> {
-    let schema: tessagraph_core::schema::Schema =
+    let mut schema: tessagraph_core::schema::Schema =
         serde_json::from_str(body).context("invalid metamodel payload")?;
     schema.verify().map_err(|e| anyhow::anyhow!("{e}"))?;
     let mut warnings: Vec<String> = Vec::new();
@@ -3266,6 +3266,11 @@ fn save_schema(app: &App, body: &str) -> Result<String> {
     // The identifiers take their prefix from the configuration: it follows the
     // types that are new or renumbered, and only those.
     let stored = project_to_write(app)?;
+    // A relation only seen in the files comes back with the others. It is not
+    // declared unless someone gave it a name or a rule.
+    schema
+        .links
+        .retain(|l| !stored.schema.adopted.contains(&l.id) || stored.schema.link(&l.id) != Some(l));
     let mut cfg = Project::load_config(&app.root)?;
     let mut renamed = false;
     for t in &schema.types {

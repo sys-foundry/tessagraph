@@ -105,6 +105,7 @@ function leave(): void {
       <button class="canceladmin btn" :disabled="admin.busy" @click="cancelSettings">Cancel</button>
       <button class="applyadmin btn btn-main" :disabled="admin.busy || !!refusal" @click="applySettings">{{ admin.busy ? "Saving…" : "Apply" }}</button>
     </div>
+    <p v-else-if="admin.error && admin.draft" class="readerror flex shrink-0 items-center gap-2 border-t border-line bg-surface px-5 py-3 text-sm text-warn" role="alert">{{ admin.error }} <button class="readagain btn ml-auto h-8" :disabled="admin.busy" @click="loadSettings">Read again</button></p>
     <p v-else-if="admin.applied" class="applied flex shrink-0 items-center gap-2 border-t border-line bg-surface px-5 py-3 text-sm" role="status">Applied, and written in the files of the project. Commit them with git to keep the history. <button class="btn ml-auto h-8 px-2" aria-label="Close this message" @click="admin.applied = false"><Icon name="close" :size="16" /></button></p>
   </div>
 </template>

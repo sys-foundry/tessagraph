@@ -190,8 +190,8 @@ The changes of the project are listed in words at the bottom of the page. Nothin
 is written before `Apply`. If somebody else changed the settings since you opened them, they
 are not overwritten: `Cancel` shows theirs.
 
-The settings are written in `.tessagraph/config.yaml`, `schema.yaml` and `docs/`,
-and your comments in `config.yaml` stay. Commit these files with git, like any
+The settings are written in `.tessagraph/config.yaml`, `.tessagraph/schema.yaml` and
+`.tessagraph/docs/`, and your comments in `config.yaml` stay. Commit these files with git, like any
 other change. Removing a type or a relation is done
 [in the files](configuration.md).
 

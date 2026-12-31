@@ -4,13 +4,12 @@ import { accountsApi, type Role, type TokenDto } from "../api";
 import { session } from "../session";
 import { ROLES, store } from "../store";
 import { humanise } from "../labels";
-import { attempts, day } from "./attempt";
+import { attempts, day, once } from "./attempt";
 import Icon from "../components/Icon.vue";
 import Secret from "./Secret.vue";
 
 const tokens = ref<TokenDto[]>([]);
 const loaded = ref(false);
-const secret = ref("");
 const { state, attempt } = attempts();
 const read = async (): Promise<void> => {
   tokens.value = await accountsApi.tokens();
@@ -27,8 +26,9 @@ const allowed = computed(() => {
 const add = (): Promise<boolean> =>
   attempt(async () => {
     const role = allowed.value.includes(fresh.role) ? fresh.role : "reader";
-    secret.value = (await accountsApi.addToken({ name: fresh.name.trim(), project: fresh.project, role, days: fresh.days })).token;
-    fresh.name = "";
+    const name = fresh.name;
+    once.token = (await accountsApi.addToken({ name: name.trim(), project: fresh.project, role, days: fresh.days })).token;
+    if (fresh.name === name) fresh.name = "";
     await read();
   });
 function revoke(t: TokenDto): void {
@@ -43,7 +43,7 @@ const projectName = (id: string): string => store.projects.find((p) => p.id === 
 
 <template>
   <div class="flex flex-col gap-6">
-    <Secret v-if="secret" :key="secret" label="Your new token." :value="secret" @close="secret = ''">Copy it now: it is not shown again. Whoever holds it can do the same as the script.</Secret>
+    <Secret v-if="once.token" :key="once.token" label="Your new token." :value="once.token" @close="once.token = ''">Copy it now: it is not shown again. Whoever holds it can do the same as the script.</Secret>
     <p v-if="state.why" class="text-sm text-warn" role="alert">{{ state.why }}</p>
     <ul v-if="loaded" class="divide-y divide-line rounded-md border border-line bg-surface text-sm">
       <li v-for="t in tokens" :key="t.id" class="tokenrow flex items-center gap-3 px-4 py-3">

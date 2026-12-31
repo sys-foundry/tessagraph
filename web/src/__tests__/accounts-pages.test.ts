@@ -4,6 +4,8 @@ import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from "@vue/t
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminConsole from "../admin/AdminConsole.vue";
 import type { AccountDto, GrantDto, JournalRowDto, Role, TokenDto } from "../api";
+import { once } from "../admin/attempt";
+import { admin } from "../admin/settings";
 import { session } from "../session";
 import { administers, openAdmin, store } from "../store";
 
@@ -14,6 +16,9 @@ let tokens: TokenDto[];
 let journal: JournalRowDto[];
 let refused: string;
 let broken: number | null;
+/** While set, the answers to the requests it accepts wait for `release`. */
+let held: ((method: string, url: string) => boolean) | null;
+let release: (() => void)[] = [];
 const calls: { method: string; url: string; body: unknown }[] = [];
 
 function answer(method: string, url: string, body: Record<string, unknown>): unknown {
@@ -36,7 +41,7 @@ function answer(method: string, url: string, body: Record<string, unknown>): unk
     if (method === "GET") return { rows: tokens };
     if (method === "DELETE") tokens = tokens.filter((t) => String(t.id) !== login);
     else {
-      tokens.push({ id: 7, name: String(body.name), project: String(body.project), role: body.role as Role, expires_at: Date.UTC(2027, 2, 1) });
+      tokens.push({ id: 7, name: String(body.name), project: String(body.project), role: body.role as Role, expires_at: new Date(2027, 2, 1).getTime() });
       return { token: "tgp_once" };
     }
   } else if (login === "verification") return { entries: journal.length, last_hash: "ab12", broken_at: broken };
@@ -62,13 +67,18 @@ beforeEach(() => {
   refused = "";
   broken = null;
   calls.length = 0;
+  held = null;
+  release = [];
+  Object.assign(once, { invitation: null, token: "" });
   vi.stubGlobal("confirm", vi.fn(() => true));
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
     if (method !== "GET") calls.push({ method, url, body });
     if (refused && method !== "GET") return new Response(JSON.stringify({ error: refused }), { status: 400 });
-    return new Response(JSON.stringify(answer(method, url, body)), { status: 200 });
+    const reply = JSON.stringify(answer(method, url, body));
+    if (held?.(method, url)) await new Promise<void>((done) => release.push(done));
+    return new Response(reply, { status: 200 });
   }));
   Object.assign(session, { accounts: true, provider: false, user: { ...anna }, expired: false });
   Object.assign(store, { projects: [{ id: "brakes", name: "Brakes", role: "reviewer" }, { id: "doors", name: "Doors", role: "admin" }], projectId: "brakes", multiProjectMode: true, boot: { project: { name: "Brakes" }, docs: [] }, adminOpen: true });
@@ -274,5 +284,66 @@ describe("access tokens", () => {
     expect(app.get(".tokenrow").text()).toContain("Reader in Brakes, until 1 Mar 2027");
     await click(".revoke");
     expect(app.find(".tokenrow").exists()).toBe(false);
+  });
+});
+
+describe("an answer that takes its time", () => {
+  const posts = (method: string): boolean => method === "POST" || method === "PUT";
+  const answered = async (n = 0): Promise<void> => {
+    release[n]?.();
+    await flushPromises();
+  };
+
+  it("keeps what is typed meanwhile", async () => {
+    held = posts;
+    await open("people");
+    await app.get(".personlogin").setValue("dee");
+    await submit("main form");
+    await app.get(".personlogin").setValue("eve");
+    await answered();
+    expect(app.get(".secret").text()).toContain("Link for dee");
+    expect((app.get(".personlogin").element as HTMLInputElement).value).toBe("eve");
+  });
+
+  it("still shows a secret when another page was opened before it came", async () => {
+    held = posts;
+    await open("tokens");
+    await app.get(".tokenname").setValue("Nightly export");
+    await submit("main form");
+    store.adminPage = "roles";
+    await flushPromises();
+    await answered();
+    store.adminPage = "tokens";
+    await flushPromises();
+    expect((app.get(".secretvalue").element as HTMLInputElement).value).toBe("tgp_once");
+    await click(".closesecret");
+    expect(app.find(".secret").exists()).toBe(false);
+  });
+
+  it("shows the roles of the last question only", async () => {
+    await open("roles");
+    held = (_, url) => url.includes("project=brakes");
+    await app.get(".roleproject").setValue("doors");
+    await app.get(".roleproject").setValue("brakes");
+    grants.brakes = [];
+    await app.get(".roleproject").setValue("doors");
+    await app.get(".roleproject").setValue("brakes");
+    await answered(1);
+    expect(app.find("[data-subject=bo]").exists()).toBe(false);
+    await answered(0);
+    expect(app.get(".roletable").text()).toContain("Nobody has a role");
+  });
+});
+
+describe("an error without anything left to apply", () => {
+  it("is shown, and the settings can be read again", async () => {
+    await open("tokens");
+    const nothing = { name: "", accent: "", schema: { types: [], links: [], branding: {} }, workflow: {}, own: {}, templates: {} };
+    Object.assign(admin, { former: nothing, draft: structuredClone(nothing), error: "Everything was saved, but…" });
+    await flushPromises();
+    expect(app.get(".readerror").text()).toContain("Everything was saved");
+    await click(".readagain");
+    expect(admin.error).not.toContain("Everything was saved");
+    Object.assign(admin, { former: null, draft: null, error: "" });
   });
 });

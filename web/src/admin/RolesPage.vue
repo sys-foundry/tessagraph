@@ -22,10 +22,19 @@ const grants = ref<GrantDto[]>([]);
 const shown = ref("");
 const { state, attempt } = attempts();
 
+let reads = 0;
 async function read(): Promise<void> {
   const asked = project.value;
-  const rows = asked ? await accountsApi.grants(asked) : [];
-  if (asked !== project.value) return;
+  const mine = ++reads;
+  let rows: GrantDto[];
+  try {
+    rows = asked ? await accountsApi.grants(asked) : [];
+  } catch (err) {
+    // The answer to an earlier question says nothing about this one.
+    if (mine === reads) throw err;
+    return;
+  }
+  if (mine !== reads) return;
   grants.value = rows;
   shown.value = asked;
 }
@@ -60,7 +69,8 @@ function takeBack(g: GrantDto): void {
 
 const fresh = reactive({ kind: "user" as GrantDto["kind"], subject: "", role: "author" as Role });
 async function add(): Promise<void> {
-  if (await give({ kind: fresh.kind, subject: fresh.subject.trim() }, fresh.role)) fresh.subject = "";
+  const subject = fresh.subject;
+  if ((await give({ kind: fresh.kind, subject: subject.trim() }, fresh.role)) && fresh.subject === subject) fresh.subject = "";
 }
 </script>
 

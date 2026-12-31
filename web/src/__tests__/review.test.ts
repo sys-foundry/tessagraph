@@ -232,3 +232,22 @@ describe("roles", () => {
     expect(await offered("reviewer")).toEqual([true, true]);
   });
 });
+
+describe("titles of the linked objects", () => {
+  it("are asked for once each", async () => {
+    const ids = ["TC-1", "TC-2", "TC-3", "GONE"];
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      const id = url.split("/item/")[1];
+      if (!id) return json({ rows: [] });
+      asked.push(id);
+      if (id === "GONE") return json({ error: "no item" }, 404);
+      await new Promise((done) => setTimeout(done, 5 * asked.length));
+      return json({ ...item({ id }), title: `Title of ${id}` });
+    });
+    store.items = [item({ links: [...ids, "TC-1"].map((to, n) => ({ rel: n < 4 ? "verified_by" : "covers", to })) })];
+    const view = mount(PropertiesPanel);
+    await vi.waitFor(() => expect(view.text()).toContain("Title of TC-3"));
+    expect(asked.sort()).toEqual([...ids].sort());
+  });
+});
