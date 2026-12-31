@@ -217,7 +217,7 @@ tessagraph render-diagram SAD -o out/SAD-diagram.pdf --format a3
 > The layout is automatic: blocks are sorted by section, then by number, and a new
 > sheet starts when one is full. You cannot place a block by hand, put a block
 > inside another, or name what travels on an arrow.
-> The [roadmap](../ROADMAP.md) plans this for 0.4.0. In a document that holds
+> The [roadmap](../ROADMAP.md) plans richer diagrams for 0.4.0. In a document that holds
 > requirements, the same view draws the links between them.
 
 ## Printed documents

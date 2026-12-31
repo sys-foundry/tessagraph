@@ -19,11 +19,11 @@ command line. **No**: absent.
 |---|---|---|
 | Work items with types and custom fields | **Yes**, in `schema.yaml`. The interface edits the rationale but no other attribute | 0.3.0 |
 | Lists of values, for each project or for all | **Partly**: for each project | 0.2.0, in the administration pages |
-| Workflow with actions, conditions and required fields | **Partly**: transitions for each type, six fixed statuses, no condition | 0.4.0 |
+| Workflow with actions, conditions and required fields | **Partly**: transitions for each type, six fixed statuses, no condition | 0.5.0 |
 | Attachments | **No** | 0.3.0 |
 | Comments | **Partly**: on an object. Replies exist in the API; the interface does not show them | 0.2.0 for replies, 0.3.0 for a passage of text |
 | Approvals by named people | **Partly**: names are not verified, and a decision taken in the interface does not reach the review file | 0.2.0 |
-| Followed objects, notifications | **No** | 0.4.0 |
+| Followed objects, notifications | **No** | 0.5.0 |
 | History of each object | **Yes** | |
 | Change of many objects at once | **Partly**: paste in the grid; status in the API | 0.3.0 |
 
@@ -38,7 +38,7 @@ command line. **No**: absent.
 | Comparison of two states | **Yes**, on screen and as PDF | |
 | Branch, reuse and merge of documents | **No** in the tool; git can do it on the files | 0.6.0 |
 | Variants chosen by features | **No** | Later |
-| Document signature | **Partly**: a seal proves that the review file is unchanged; it covers neither the text of the document nor the identity of the person | 0.4.0 |
+| Document signature | **Partly**: a seal proves that the review file is unchanged; it covers neither the text of the document nor the identity of the person | 0.5.0 |
 
 ## Traceability
 

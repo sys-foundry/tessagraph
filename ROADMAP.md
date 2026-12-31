@@ -49,6 +49,12 @@ Three defects of 0.1.0 come first, because reviews and traceability rely on them
   change on the same day goes unnoticed, and a `git clone` resets the dates, so
   the warning disappears. The link must record the revision that was accepted.
 
+The printed sheets are corrected in the same version. Measured on a PDF of 0.1.0,
+their frame and title block do not follow ISO 5457 and ISO 7200 closely enough: the thickness of the lines, the
+place of the centring marks and of the grid, the height of the characters, the
+missing trimming marks, A4 sheets in landscape, and an author and an approver
+always left empty.
+
 ## 0.3.0: write as in a word processor
 
 - One continuous page to type in, instead of one editor for each object, with
@@ -60,30 +66,32 @@ Three defects of 0.1.0 come first, because reviews and traceability rely on them
 - Import of a Word document, with its headings turned into sections and its
   paragraphs into objects.
 
-## 0.4.0: draw and approve
+## 0.4.0: draw, link and approve
 
-- **System architectures drawn by hand**, over several A3 or A4 sheets. Today the
-  program places the blocks itself. What is missing:
-  - an editor in the web interface to place, nest and connect the blocks, and to
-    name what travels on a connection;
-  - blocks that are objects of the project, linked to their requirements;
-  - cross-references between sheets that follow each change, and lead to the
-    other sheet with a click;
-  - one small text file for each sheet, so that git shows what moved.
-- **Links made in two clicks**, in a document or in a table: click the padlock in
-  the margin of an object, then the padlock of another one, even in another
-  document. A menu asks for the type of link when several are possible. A list
-  shows the links of each object, and those to check again.
-- **Contents frozen by the workflow.** An object that is in review, or further, no
-  longer accepts a change of its text or of its links; it must go back to draft
-  first. The states that allow changes are set for each object type, and the
-  server and the command line apply them too. Today nothing is frozen.
+- **Diagrams generated from the data.** A diagram is a view of the objects of the
+  project, placed automatically, not a drawing kept beside them. Today it can only
+  show the objects of one document. What is missing:
+  - blocks of any object type, such as a system or an equipment, so that the same
+    project has a functional view and an equipment view, with the function (`=`),
+    product (`-`) and location (`+`) aspects of IEC 81346;
+  - a palette with a search: drag an object onto the sheet and it takes its place
+    with the links it already has, or create it if it does not exist;
+  - links made on the diagram, with the same rules as everywhere else;
+  - a better automatic layout, with nested blocks and named flows, that keeps the
+    order you choose and does not shuffle a sheet when one block is added;
+  - cross-references that follow each change, and lead to the other sheet with a
+    click;
+  - one small text file for each sheet, which says what to show and in which order.
+- **Links made in two clicks**, in a document, a table or a diagram: click the
+  padlock of an object, then the padlock of another one, even in another document.
+  A menu asks for the type of link when several are possible.
+- **Links reviewed apart from the text.** A link is proposed by one person and
+  approved by another, one by one or many at once, without a new revision of the
+  objects it joins. The approval records who, when, and the exact content at both
+  ends; a change at either end asks for a new check. The text of an approved object
+  no longer changes unless the object goes back to draft. Today nothing prevents
+  it, and a new link raises the revision of the object.
 - Review campaigns for a document or a baseline: reviewers, due date, progress.
-- Statuses of your own, and conditions on a transition, such as "all links are
-  checked" or "two approvals".
-- Electronic signature: the person signs in again to sign a given revision, and
-  the meaning of the signature is kept.
-- Notifications by e-mail for the objects and documents that you follow.
 - **Collections of documents.** A baseline says what the project was at one
   moment. A collection says what goes together for a purpose: the specification,
   the test plan and the risk file of a release or of an audit, each at the
@@ -97,12 +105,17 @@ Three defects of 0.1.0 come first, because reviews and traceability rely on them
   - a review campaign on a whole collection, and a new collection started from
     a former one for the next release.
 
-## 0.5.0: test
+## 0.5.0: test and sign
 
 - Test steps and expected results as real fields, edited in the interface.
 - Test runs executed in the browser, step by step, with evidence attached and a
   defect created from a failure.
 - Import of automated results in the JUnit XML format.
+- Statuses of your own, and conditions on a transition, such as "all links are
+  checked" or "two approvals".
+- Electronic signature: the person signs in again to sign a given revision, and
+  the meaning of the signature is kept.
+- Notifications by e-mail for the objects and documents that you follow.
 
 ## 0.6.0: trace and reuse
 
@@ -140,6 +153,10 @@ Three defects of 0.1.0 come first, because reviews and traceability rely on them
 - Product variants, chosen by features.
 - An idea, not decided: icons for the statuses and for the values of a field.
 - Risk analysis tables such as FMEA, with their computed levels.
+- Ideas for instrumentation and control, not decided: lists of inputs and outputs,
+  cables and terminals; cause and effect matrices; safety attributes of IEC 61511;
+  equipment models of ISA-88; exchange with PLCopen XML, AutomationML, DEXPI and
+  electrical CAD.
 - Faster or optional engines for search and storage. The current search engine,
   Tantivy, is a solid base; no change is planned.
 
