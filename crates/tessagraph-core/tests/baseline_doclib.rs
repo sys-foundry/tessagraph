@@ -63,3 +63,19 @@ fn safe_name_refuse_les_traversees() {
         assert_ne!(safe, "..");
     }
 }
+
+/// The example project is what a newcomer opens first: its documents and
+/// collections name objects and baselines that exist.
+#[test]
+fn the_example_project_is_consistent() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/acme-aeb");
+    let p = Project::load(&root).expect("load");
+    let findings = tessagraph_core::doclib::check(&p).expect("check");
+    assert!(findings.is_empty(), "{findings:?}");
+    for doc in tessagraph_core::doclib::list_documents(&root).expect("documents") {
+        assert_eq!(doc.release, None, "{}: the example has no baseline", doc.id);
+    }
+    for c in tessagraph_core::doclib::list_collections(&root).expect("collections") {
+        assert_eq!(c.release, None, "{}: the example has no baseline", c.id);
+    }
+}

@@ -204,3 +204,149 @@ fn linkrels_baselines_creation_verification() {
     let liste: Value = serde_json::from_str(&crate::baselines_json(&app).expect("list")).expect("json");
     assert!(liste["rows"].as_array().expect("rows").iter().count() >= 1);
 }
+
+#[test]
+fn settings_change_the_name_and_the_colour_and_nothing_else() {
+    let app = app_for("settings");
+    let path = Project::config_path(&app.root);
+    let before = format!(
+        "# Kept\n{}\nunknown_setting: 1\n",
+        std::fs::read_to_string(&path).unwrap()
+    );
+    std::fs::write(&path, &before).unwrap();
+    let read = |app: &App| -> Value { serde_json::from_str(&crate::settings_json(app).unwrap()).unwrap() };
+    assert_eq!(read(&app)["accent"], "blue");
+    crate::save_settings(&app, &json!({"name": "Braking", "accent": "plum"}).to_string()).unwrap();
+    crate::invalidate_project(&app);
+    let now = read(&app);
+    assert_eq!(
+        (now["name"].as_str(), now["accent"].as_str()),
+        (Some("Braking"), Some("plum"))
+    );
+    let after = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        after.contains("# Kept") && after.contains("unknown_setting: 1"),
+        "{after}"
+    );
+    for bad in [
+        json!({"name": " "}),
+        json!({"name": "a\nb"}),
+        json!({"accent": "red;}"}),
+        json!({"accent": 3}),
+    ] {
+        assert!(crate::save_settings(&app, &bad.to_string()).is_err(), "{bad}");
+    }
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), after);
+}
+
+#[test]
+fn the_types_added_by_a_project_can_be_created() {
+    let app = app_for("types");
+    let mut schema: Value = serde_json::from_str(&crate::schema_json(&app)).unwrap();
+    schema["types"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id": "need", "label": "Need", "prefix": "BES"}));
+    crate::save_schema(&app, &schema.to_string()).unwrap();
+    crate::invalidate_project(&app);
+    let boot: Value = serde_json::from_str(&crate::bootstrap(&app).unwrap()).unwrap();
+    let kinds = boot["kinds"].as_array().unwrap();
+    assert!(
+        kinds.iter().any(|k| k["kind"] == "need" && k["prefix"] == "BES"),
+        "{kinds:?}"
+    );
+    let config = Project::load(&app.root).unwrap().config;
+    assert_eq!(config.prefix(tessagraph_core::model::Kind::new("need")), "BES");
+}
+
+fn edited_schema(app: &App, edit: impl FnOnce(&mut Value)) -> anyhow::Result<String> {
+    let mut schema: Value = serde_json::from_str(&crate::schema_json(app)).unwrap();
+    edit(&mut schema);
+    let saved = crate::save_schema(app, &schema.to_string());
+    crate::invalidate_project(app);
+    saved
+}
+
+#[test]
+fn saving_the_types_leaves_the_prefixes_nobody_changed() {
+    let app = app_for("prefix");
+    edited_schema(&app, |_| ()).unwrap();
+    let path = Project::config_path(&app.root);
+    let config = std::fs::read_to_string(&path).unwrap();
+    let by_hand = config.replace("requirement: REQ", "requirement: SYS");
+    assert_ne!(config, by_hand);
+    std::fs::write(&path, &by_hand).unwrap();
+    crate::invalidate_project(&app);
+    edited_schema(&app, |s| s["branding"]["footer"] = json!("Internal")).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), by_hand);
+}
+
+#[test]
+fn a_prefix_never_leads_out_of_the_project() {
+    let app = app_for("escape");
+    let path = Project::config_path(&app.root);
+    let before = std::fs::read_to_string(&path).unwrap();
+    for bad in ["/tmp/out", "../out", "a/b", "a\\b", ".hidden", "A B", "A\nB"] {
+        let saved = edited_schema(&app, |s| s["types"][0]["prefix"] = json!(bad));
+        assert!(saved.is_err(), "{bad:?}");
+    }
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    edited_schema(&app, |s| s["types"][0]["prefix"] = json!("SYS-É_1.a")).unwrap();
+}
+
+#[test]
+fn a_relation_added_to_the_types_can_be_chosen() {
+    let app = app_for("rels");
+    let rows = |app: &App| -> Vec<Value> {
+        let v: Value = serde_json::from_str(&crate::linkrels_json(app).unwrap()).unwrap();
+        v["rows"].as_array().unwrap().clone()
+    };
+    let before = rows(&app);
+    edited_schema(&app, |s| {
+        let links = s["links"].as_array_mut().unwrap();
+        links.push(json!({"id": "refined_by", "label": "Refined by", "from": ["requirement", "arch"], "to": ["testcase"]}));
+        links.push(json!({"id": "see", "label": "See", "from": ["risk"], "to": []}));
+    })
+    .unwrap();
+    let after = rows(&app);
+    assert_eq!(after.len(), before.len() + 3);
+    for row in [
+        json!({"rel": "refined_by", "label": "Refined by", "from": "requirement", "to": "testcase"}),
+        json!({"rel": "refined_by", "label": "Refined by", "from": "arch", "to": "testcase"}),
+        json!({"rel": "see", "label": "See", "from": "risk", "to": ""}),
+    ] {
+        assert!(after.contains(&row), "{row} in {after:?}");
+    }
+}
+
+#[test]
+fn a_relation_seen_in_the_files_is_declared_only_when_it_is_changed() {
+    let app = app_for("observed");
+    let item = std::fs::read_dir(app.root.join("items"))
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "md"))
+        .unwrap();
+    let text = std::fs::read_to_string(&item).unwrap();
+    let text = text.replacen("links: []", "links:\n- rel: whispers_to\n  to: NOBODY-1", 1);
+    assert!(text.contains("whispers_to"));
+    std::fs::write(&item, text).unwrap();
+    crate::state::look(&app).unwrap();
+    let declared = || {
+        let project = Project::load(&app.root).unwrap();
+        assert!(project.schema.link("whispers_to").is_some());
+        !project.schema.adopted.contains("whispers_to")
+    };
+    let mut schema: Value = serde_json::from_str(&crate::schema_json(&app)).unwrap();
+    assert!(schema["links"].to_string().contains("whispers_to"));
+    schema["branding"]["footer"] = json!("Internal");
+    crate::save_schema(&app, &schema.to_string()).unwrap();
+    assert!(!declared(), "a new footer declares no relation");
+    for link in schema["links"].as_array_mut().unwrap() {
+        if link["id"] == "whispers_to" {
+            link["label"] = json!("Tells quietly");
+        }
+    }
+    crate::save_schema(&app, &schema.to_string()).unwrap();
+    assert!(declared());
+}

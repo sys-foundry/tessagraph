@@ -1,21 +1,43 @@
 @import "tailwindcss";
 
 /*
- * Sober Oxynote-style tokens (Apache-2.0): light neutral background, thin
- * 1 px borders, readable type, zero decoration. All in Tailwind v4 (@theme).
+ * Colours of the interface: white panels on a very light blue, thin borders,
+ * one main colour. All in Tailwind v4 (@theme).
  */
 @theme {
-  --color-canvas: #fafaf9; /* app background */
+  --color-canvas: #f5f7fd; /* app background */
   --color-surface: #ffffff; /* cards / panels */
-  --color-ink: #1c2321; /* primary text */
-  --color-ink-soft: #5c6b66; /* secondary text */
-  --color-line: #e4e7e5; /* thin borders */
-  --color-accent: #2f6f5e; /* sober accent (deep green) */
-  --color-accent-soft: #e7f0ed; /* light accent backgrounds */
-  --color-warn: #b4531f; /* CSV badges / sensitive states */
+  --color-ink: #1a2036; /* primary text */
+  --color-ink-soft: #525b78; /* secondary text */
+  --color-line: #d6ddf0; /* thin borders */
+  --color-accent: #2743b0; /* main colour, see :root[data-accent] */
+  --color-accent-soft: #e9eefb; /* light accent backgrounds */
+  --color-warn: #a8480f; /* read-only badges / sensitive states */
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI",
     sans-serif;
   --font-reading: "Source Serif 4", ui-serif, Georgia, serif;
+}
+
+/* Main colour chosen for the project (administration, General). */
+:root[data-accent="green"] {
+  --color-accent: #2c6e5c;
+  --color-accent-soft: #e5f1ed;
+}
+:root[data-accent="plum"] {
+  --color-accent: #7a2e6d;
+  --color-accent-soft: #f6eaf3;
+}
+:root[data-accent="slate"] {
+  --color-accent: #3a4358;
+  --color-accent-soft: #eaedf3;
+}
+
+@layer base {
+  /* The keyboard always shows where it is. */
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
 }
 
 html,
@@ -71,4 +93,26 @@ body {
 }
 .tiptap-body th {
   @apply bg-canvas font-semibold;
+}
+
+@layer components {
+  /* Shared controls. */
+  .btn {
+    @apply inline-flex h-9 items-center justify-center gap-2 rounded-md border border-line bg-surface px-3 text-sm hover:bg-accent-soft disabled:cursor-default disabled:opacity-50;
+  }
+  .btn-main {
+    @apply border-accent bg-accent font-medium text-white hover:bg-accent hover:brightness-110;
+  }
+  .field {
+    @apply h-9 w-full rounded-md border border-line bg-surface px-3 text-sm outline-none focus:border-accent;
+  }
+  .menulink {
+    @apply block w-full px-3 py-2 text-left text-sm hover:bg-accent-soft;
+  }
+  .subbtn {
+    @apply rounded px-2 py-0.5 text-xs hover:bg-accent-soft disabled:opacity-50;
+  }
+  .propin {
+    @apply h-8 w-full rounded-md border border-line bg-surface px-2 text-sm outline-none focus:border-accent;
+  }
 }

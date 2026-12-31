@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Icon from "./Icon.vue";
 import { ref, watch } from "vue";
 import { store, refreshAll } from "../store";
 import { api, type BaselineRowDto } from "../api";
@@ -97,7 +98,7 @@ async function doImport(): Promise<void> {
     <div class="mx-auto mt-24 w-[440px] rounded border border-line bg-surface p-4 shadow-xl">
       <div class="flex items-center justify-between">
         <h2 class="text-sm font-semibold">PDF Redline — {{ store.docId }}</h2>
-        <button class="redline-close h-6 w-6 rounded text-ink-soft hover:bg-accent-soft" @click="store.redlineOpen = false">×</button>
+        <button aria-label="Close" class="redline-close flex h-6 w-6 items-center justify-center rounded text-ink-soft hover:bg-accent-soft" @click="store.redlineOpen = false"><Icon name="close" :size="15" /></button>
       </div>
       <label for="redline-from" class="mt-3 block text-xs text-ink-soft">From (baseline)</label>
       <select id="redline-from" v-model="from" class="redline-from mt-1 h-8 w-full rounded border border-line bg-surface px-2 text-sm">
@@ -125,7 +126,7 @@ async function doImport(): Promise<void> {
     <div class="mx-auto mt-24 w-[440px] rounded border border-line bg-surface p-4 shadow-xl">
       <div class="flex items-center justify-between">
         <h2 class="text-sm font-semibold">Import Excel (.xlsx)</h2>
-        <button class="h-6 w-6 rounded text-ink-soft hover:bg-accent-soft" @click="store.importOpen = false">×</button>
+        <button aria-label="Close" class="flex h-6 w-6 items-center justify-center rounded text-ink-soft hover:bg-accent-soft" @click="store.importOpen = false"><Icon name="close" :size="15" /></button>
       </div>
       <input
         type="file"

@@ -19,7 +19,8 @@ release, and the details are published with it.
 
 ## Scope
 
-In scope: the `tessagraph-*` crates, the web interface and the Debian package.
+In scope: the `tessagraph-*` crates, the web interface, the Debian package
+and the container image.
 
 `crates/tiny_http` is a copy of a third-party library. Report a flaw there too if
 it affects Tessagraph.
@@ -32,10 +33,10 @@ These are documented limits, not vulnerabilities:
   Without `--accounts`, the server has no authentication: it then listens on
   `127.0.0.1` only, unless `--no-auth` accepts the risk. See
   [Accounts, roles and journal](docs/accounts.md).
-- The seal of a review file relies on a key kept on disk (HMAC-SHA256). It is not
+- The seal of a review file relies on a key kept on disk (HMAC-SHA-384). It is not
   a qualified electronic signature.
-- The cryptography has not been aligned with CNSA 2.0 yet: see the
-  [roadmap](ROADMAP.md).
+- Some of the cryptography is not aligned with CNSA 2.0 yet:
+  [Cryptography](docs/cryptography.md) says what, and why.
 
 [Rust code security](docs/rust-security.md) describes the rules that the code
 follows.
