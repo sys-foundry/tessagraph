@@ -28,7 +28,6 @@ minor version may change file formats or commands.
 - A single project opens in the web interface when its folder name holds capitals,
   spaces or underscores.
 - Item types added to a project can be chosen when creating an item.
-
 - Editing a text in the document view no longer removes its images, check boxes
   and footnotes. When the rich editor cannot keep a part of a text, the card
   shows its Markdown instead.
