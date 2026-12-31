@@ -33,6 +33,26 @@ The package is built and tested on Debian 13 (trixie), amd64. It installs
 `/usr/bin/tessagraph` and its own copy of Typst in `/usr/lib/tessagraph/typst`,
 so PDF documents work right away. To remove it: `sudo apt remove tessagraph`.
 
+### Check a download
+
+`SHA512SUMS` shows that the package arrived intact. From version 0.2.0, two
+signatures also show that it comes from this project: `SHA512SUMS.mldsa87.sig`,
+which resists quantum computers, and `SHA512SUMS.p384.sig`, a classical one.
+Check both. You need them, the two public keys of
+[`docs/release-keys`](release-keys), and OpenSSL 3.5 or later, as in Debian 13:
+
+```bash
+openssl pkeyutl -verify -rawin -pubin -inkey mldsa87.pub.pem \
+  -in SHA512SUMS -sigfile SHA512SUMS.mldsa87.sig
+openssl dgst -sha384 -verify p384.pub.pem \
+  -signature SHA512SUMS.p384.sig SHA512SUMS
+sha512sum --check SHA512SUMS
+```
+
+The first two commands answer `Signature Verified Successfully` and `Verified OK`.
+Take the public keys once and keep them: a key that changes without a word in the
+[changelog](../CHANGELOG.md) is a reason not to install.
+
 ### Container image
 
 See [Docker](docker.md).

@@ -1,8 +1,9 @@
 name: Release — Debian 13 package and container image
 
 # Builds the package in a Debian 13 container, installs and uses it in a
-# clean one, puts it in a container image and uses that too, then attaches the
-# package to the GitHub release and sends the image to ghcr.io:
+# clean one, puts it in a container image and uses that too, signs the
+# checksums, then attaches the package to the GitHub release and sends the
+# image to ghcr.io:
 # - on every v* tag push;
 # - on demand ("Run workflow" in the Actions tab): publishes the version of
 #   main and creates its tag, or completes an existing one;
@@ -165,9 +166,53 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  # The private keys are in the environment `release`, which only `main` and the
+  # version tags can use. A key that is missing, or that is not the published
+  # one, fails here: nothing is released.
+  sign:
+    if: github.event_name != 'pull_request'
+    needs: [prepare, test]
+    runs-on: ubuntu-latest
+    container: debian:13 # OpenSSL 3.5, the first with ML-DSA
+    environment: release
+    steps:
+      - name: Install OpenSSL
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates openssl
+
+      # Those of this workflow, not of the tag: an older tag has none.
+      - name: Checkout the script and the public keys
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            scripts
+            docs/release-keys
+          persist-credentials: false
+
+      - name: Fetch the package
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: debian-package
+
+      - name: Sign the checksums and check the signatures
+        env:
+          MLDSA87_KEY: ${{ secrets.MLDSA87_KEY }}
+          P384_KEY: ${{ secrets.P384_KEY }}
+        run: |
+          sha512sum --check --strict SHA512SUMS
+          bash scripts/sign-release.sh SHA512SUMS
+
+      - name: Keep the signatures
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: signatures
+          path: SHA512SUMS.*.sig
+          if-no-files-found: error
+
   publish:
     if: github.event_name != 'pull_request'
-    needs: [prepare, test, image]
+    needs: [prepare, test, image, sign]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -183,7 +228,12 @@ jobs:
         with:
           name: debian-package
 
-      - name: Attach the package and checksums to the GitHub release
+      - name: Fetch the signatures
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: signatures
+
+      - name: Attach the package, checksums and signatures to the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare.outputs.tag }}
@@ -193,7 +243,7 @@ jobs:
           sha512sum --check --strict SHA512SUMS
           DEB="tessagraph_${TAG#v}_amd64.deb"
           [ -f "$DEB" ] || { echo "the package version does not match the tag $TAG" >&2; exit 1; }
-          FILES=("$DEB" SHA512SUMS) # what a release holds
+          FILES=("$DEB" SHA512SUMS SHA512SUMS.mldsa87.sig SHA512SUMS.p384.sig) # what a release holds
           # A new tag goes on the commit that was tested. The creation fails if
           # the tag appeared since, or on a second attempt: the check decides.
           COMMIT="$(git rev-parse HEAD)"

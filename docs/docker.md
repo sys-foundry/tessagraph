@@ -27,7 +27,8 @@ sha512sum --check SHA512SUMS
 docker build --platform linux/amd64 -t tessagraph .
 ```
 
-The commands below use this name, `tessagraph`.
+From 0.2.0, you can also [check the signatures](user-manual.md#check-a-download) of
+the package. The commands below use this name, `tessagraph`.
 
 ## Work alone
 
