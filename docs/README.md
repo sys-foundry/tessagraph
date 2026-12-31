@@ -23,6 +23,7 @@ New here? Read [Getting started](getting-started.md), then keep the
 | [Scaling](scale.md) | What changes between ten thousand and a million objects |
 | [Benchmark](benchmark.md) | Measured numbers, and how to reproduce them |
 | [Comparison with Polarion](polarion-comparison.md) | Feature by feature: what exists, what is planned, what is left out |
+| [Cryptography](cryptography.md) | Algorithms in use, CNSA 2.0, and TLS for PostgreSQL and the reverse proxy |
 | [ADR-005: storage](adr-005-storage.md) | Files in git, and what belongs in a database |
 | [ADR-006: jj-lib](adr-006-jj-lib.md) | Why git and jj are called as programs |
 

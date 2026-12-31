@@ -169,7 +169,8 @@ tessagraph serve --accounts /srv/tessagraph/accounts.sqlite --allow-host alm.exa
 ```
 
 `--host <address>` makes the server listen elsewhere, and `--allow-host` names the
-public address of the reverse proxy that provides HTTPS. Both need `--accounts`.
+public address of the reverse proxy that provides HTTPS: see the
+[example for nginx](cryptography.md#web-server). Both need `--accounts`.
 If your proxy already authenticates every user, `--no-auth` accepts a server
 without accounts: whoever reaches the port can then read and change the projects,
 so block direct access to it with a firewall. Names in comments and approvals are
@@ -339,7 +340,8 @@ tessagraph pg-query --url 'postgres://user@db.example.org/tessagraph' --kind req
 
 The connection is encrypted and the server certificate is verified. For a server
 on the same machine, add `?sslmode=disable` to the address. For a test server
-with a self-signed certificate, set `TESSAGRAPH_PG_VERIFY=0`.
+with a self-signed certificate, set `TESSAGRAPH_PG_VERIFY=0`. For a key exchange
+that resists quantum computers, see [Cryptography](cryptography.md#postgresql).
 
 > [!CAUTION]
 > `pg-govern` is a demonstration: it writes sample accounts, a comment and an
