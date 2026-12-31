@@ -176,15 +176,58 @@ pub struct PatchOutcomeDto {
     pub note: Option<String>,
 }
 
-/// Demande d'approbation (`POST /api/approvals`).
+/// Links of an item and what they are worth (`GET /api/links/state`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LinkStatesDto {
+    pub id: String,
+    pub rows: Vec<LinkStateDto>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LinkStateKind {
+    Accepted,
+    Changed,
+    Unrecorded,
+    Missing,
+    Obsolete,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LinkStateDto {
+    pub rel: String,
+    pub to: String,
+    pub state: LinkStateKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_revision: Option<u32>,
+    /// Revision and digest of the target now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<String>,
+}
+
+/// The target of a link was read again and the link still holds
+/// (`POST /api/links/accept`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AcceptLinkDto {
+    pub item: String,
+    pub rel: String,
+    pub to: String,
+    /// `content` of the target (`ItemFullDto`), as it was read.
+    pub seen: String,
+    #[serde(default)]
+    pub actor: String,
+}
+
+/// A decision on an item as it was read (`POST /api/approvals`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ApprovalRequestDto {
     pub item: String,
     pub meaning: String,
     #[serde(default)]
     pub actor: String,
-    #[serde(default)]
-    pub revision: u32,
+    /// `content` of the item (`ItemFullDto`), as it was read. Refused when it is
+    /// not the present one.
+    pub seen: String,
 }
 
 /// Baseline list row (`GET /api/baselines`).
@@ -376,6 +419,10 @@ pub struct ItemFullDto {
     pub readonly: bool,
     pub body_md: String,
     pub body_html: String,
+    /// Revision and digest of this content, to send back as `seen` with a
+    /// decision or the acceptance of a link.
+    #[serde(default)]
+    pub content: String,
 }
 
 /// Response to `POST /api/comments` (adding a comment).
@@ -454,6 +501,9 @@ pub struct ApprovalDto {
     pub meaning: String,
     pub revision: u32,
     pub at: String,
+    /// Revision and digest of the text decided on, `r4@sha384-…`.
+    #[serde(default)]
+    pub content: Option<String>,
 }
 
 /// Comments/approvals view of an item (`GET /api/comments/{id}`).

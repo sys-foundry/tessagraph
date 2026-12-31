@@ -91,7 +91,8 @@ The built-in kinds are `requirement`, `arch`, `testcase`, `risk`, `defect`,
 | `links check` | Check the types and the number of links of each relation. Exit code 1 on a deviation |
 | `acr check`, `acr list` | Audit [acronyms](acronyms.md); list them |
 | `matrix [--from kind] [--to kind] [--format csv]` | Print the traceability matrix |
-| `suspects [--json]` | List objects whose evidence failed or whose links are broken |
+| `suspects [--json]` | List [suspect objects](#suspect-objects): failed evidence, broken links, changed targets |
+| `links accept <from> [to]` | Accept what the targets of an object say now. `--missing` records the links that never were |
 | `stats` | Count objects by status, and show coverage |
 | `gate [--baseline name]` | Release decision: rules, coverage, and drift from a baseline |
 
@@ -269,6 +270,10 @@ stores the hash of each object and the current git or jj revision. Restoring
 reads the files from that revision, so commit before you create a baseline.
 `restore` refuses to discard uncommitted changes unless you add `--force`.
 
+`doc release` and `collection release` write the name of the baseline into the
+file of the document or collection. The baseline ignores this mark, so `verify`
+still succeeds after a release.
+
 `gate` fails, with exit code 1, when a rule reports an error, when a requirement
 with `priority: must` is not verified, or when the project has moved since the
 given baseline. In a CI job:
@@ -276,6 +281,45 @@ given baseline. In a CI job:
 ```bash
 tessagraph check --strict && tessagraph gate
 ```
+
+## Suspect objects
+
+An object is suspect when what it relies on no longer holds: the last run of its
+test failed, the target of a link is missing or obsolete, or the target no longer
+says what it said when the link was accepted.
+
+A link accepts its target when you create it. Its file then keeps the revision and
+the SHA-384 digest of the target:
+
+```yaml
+links:
+- rel: verified_by
+  to: TC-0001
+  accepted: r1@sha384-Hxq//zCq3o69IPuYsrY8/g7gYnIg0s4yJD3TSOwFEpMJWQg3YwK4Y5Gc8n2qkR/R
+```
+
+The digest covers the type, the title, the text and the attributes of the target.
+Its status, its owner, its place and its links can change without a warning. Dates
+play no part, so the answer is the same after a `git clone`.
+
+Only an acceptance clears the warning. In the web interface, **Read** next to the
+link shows what the target says now, and **Accept** says that the link still holds.
+If the target changes in between, the acceptance is refused. Or:
+
+```bash
+tessagraph suspects
+tessagraph links accept REQ-0001 TC-0001
+```
+
+A link written by hand, or before version 0.2.0, has no `accepted` line: nothing
+can be said about it. `suspects` counts these links apart. Once you have checked
+them, `tessagraph links accept --missing` records them all, without a new revision
+of the objects.
+
+> [!NOTE]
+> The links of [tables](configuration.md#tables) are not followed, since a table
+> has no place for the digest. A baseline ignores the `accepted` line: a change
+> made to it by hand does not appear in `baseline verify`, only in git.
 
 ## Reviews
 
@@ -287,13 +331,31 @@ tessagraph review --signer "A. Reviewer" --role "Quality manager"
 tessagraph review --verify <digest> --seal <seal>
 ```
 
-> [!WARNING]
-> In 0.1.0, a decision taken in the web interface is stored in the object, as the
-> attribute `review`. The sealed file does not show it. That file holds the first
-> comment of each thread, without its replies, and the approvals sent through the
-> API. It stops, without a message, at the 500 objects with the latest comments
-> and at the last 200 entries of the audit trail. See the
-> [roadmap](../ROADMAP.md).
+A decision is recorded at once, with the date, the name and the revision that is
+on screen. Save your edits first: a decision on a revision that is no longer the
+current one is refused. Changing your mind adds a decision, the earlier one stays.
+The decision also keeps the SHA-384 digest of the text, computed as for a
+[link](#suspect-objects): it shows later whether the text is still the one that was
+approved, even when a new link has raised the revision.
+
+The review file holds every comment with its replies, every decision and the whole
+audit trail, without a limit. What was said about a deleted object is kept, and
+marked. If an entry of the index cannot be placed in it, the file is not made. A
+project with 100,000 comments gives a very long PDF, which takes about a minute.
+
+`--verify` recomputes the digest from the project. It is a SHA-384 digest, and the
+seal an HMAC-SHA-384. A later comment or decision, or a new revision of a reviewed
+object, gives another digest. The digests of version 0.1.0 (64 characters, SHA-256)
+are still verified; the command then reminds you of what those files leave out.
+
+> [!NOTE]
+> Version 0.1.0 kept the decisions of the web interface in the attribute `review`
+> of the object, without a name. The review file lists them apart and does not
+> count them. Take them again in the interface.
+
+Each project has a copy of the templates. If its `templates/dossier.typ` comes from
+0.1.0, the built-in template is used in its place, because the old one does not
+show everything. Copy the new one to adapt it.
 
 The seal uses a key kept in `.tessagraph/signing.key`. Git ignores this file.
 Back it up: without it, old seals can no longer be verified. The seal shows that

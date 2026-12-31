@@ -11,7 +11,4 @@ selection:
   - ACME-00017
   - ACME-00013
   locked: true
-release:
-  revision: 1
-  baseline: v1.0
-  date: 2026-11-29
+release: null

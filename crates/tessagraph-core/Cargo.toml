@@ -12,6 +12,7 @@ anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+base64 = "0.23"
 csv = "1"
 # Ordered map whose copy is immediate: the server publishes a new version of a
 # project of a million items after each edit, without copying it.

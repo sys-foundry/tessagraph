@@ -108,6 +108,7 @@ function answer(method: string, path: string, body: Record<string, unknown>): un
     "/trace/analysis": { cycles: 0, orphans: 1 },
     "/search": { rows: s.items.filter((i) => i.title.toLowerCase().includes(decodeURIComponent(query.slice(2)).toLowerCase())).map((i) => ({ id: i.id, title: i.title, snippet: "" })) },
     "/comments": { threads: [] },
+    "/links/state": { rows: [] },
     "/history": { id: "", fields: {}, revisions: [] },
   };
   return routes[route];

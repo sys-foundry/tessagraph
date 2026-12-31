@@ -58,7 +58,7 @@ previous ones; with several, the highest counts.
 | Role | May |
 |---|---|
 | `reader` | Read, search, compare and export |
-| `author` | Comment, create and change objects and documents, import Excel, use the trash |
+| `author` | Comment, create and change objects and documents, accept links, import Excel, use the trash |
 | `reviewer` | Approve or reject, set the status `approved`, release a document, create baselines |
 | `admin` | Change the workflow, the types, the templates and the presentation, and give roles in the project |
 

@@ -390,6 +390,81 @@ export function removeLink(id: string, rel: string, to: string): void {
   queueLinks(item, links, { rel, to });
 }
 
+/** Whether edits of that item are not saved yet. */
+function unsaved(id: string): boolean {
+  return [...store.pending, ...store.pendingLinks, ...store.pendingAttrs].some((e) => e.id === id);
+}
+
+/** Whether what is on screen is what the server just gave: the type, the title,
+ * the statement and the attributes, which are what a decision is about. */
+function onScreen(shown: ItemDto, read: ItemFullDto): boolean {
+  const attrs = (i: ItemDto): string => JSON.stringify(Object.entries(i.attrs ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)));
+  return (
+    shown.kind === read.kind &&
+    shown.title === read.title &&
+    store.bodies[shown.id] === read.body_md &&
+    attrs(shown) === attrs(read)
+  );
+}
+
+/** Shows an item as the server just gave it, in every view. */
+function show(read: ItemFullDto): void {
+  for (const copy of copies(read.id)) Object.assign(copy, read);
+  store.bodies[read.id] = read.body_md;
+  store.bodyRevs[read.id] = read.revision;
+}
+
+/** Records a decision on what is on screen. It goes to the server at once: a
+ * decision that waits with the edits could be lost with them. */
+export async function decide(item: ItemDto, meaning: "reviewed" | "approved" | "rejected"): Promise<boolean> {
+  const { id } = item;
+  const project = store.projectId;
+  const waits = (): boolean => {
+    if (unsaved(id)) store.status = `Save your edits of ${id} before you decide`;
+    return unsaved(id);
+  };
+  if (waits()) return false;
+  try {
+    const read = await api.item(id);
+    if (project !== store.projectId || waits()) return false;
+    const same = onScreen(copies(id)[0] ?? item, read);
+    show(read);
+    if (!same) {
+      store.status = `${id} has changed since it was shown: read it again before you decide`;
+      return false;
+    }
+    await api.addApproval({ item: id, actor: "local", meaning, seen: read.content });
+    store.status = `${id} r${read.revision}: ${meaning}`;
+    return true;
+  } catch (err) {
+    store.status = `Decision not recorded: ${messageOf(err)}`;
+    return false;
+  }
+}
+
+/** Says that a link still holds, now that its target has been read again.
+ * `target` is what was shown to the reader. */
+export async function acceptLink(item: ItemDto, link: LinkDto, target: ItemFullDto): Promise<boolean> {
+  if (unsaved(item.id)) {
+    store.status = `Save your edits of ${item.id} before you accept its links`;
+    return false;
+  }
+  const { rel, to } = link;
+  const project = store.projectId;
+  try {
+    await api.acceptLink({ item: item.id, actor: "local", rel, to, seen: target.content });
+  } catch (err) {
+    store.status = `Link not accepted: ${messageOf(err)}`;
+    return false;
+  }
+  store.status = `${item.id}: ${rel} ${to} accepted`;
+  // The new revision comes with the content it has. Without an answer the former
+  // one stays, and the server refuses what is based on it.
+  const read = await api.item(item.id).catch(() => null);
+  if (read && project === store.projectId && !unsaved(item.id)) show(read);
+  return true;
+}
+
 /** Immediate local mirror: the edit is visible in ALL views
  * (grid `store.items` AND the items of both documents' sections). */
 export function applyLocal(id: string, field: string, value: string): void {

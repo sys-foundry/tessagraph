@@ -16,6 +16,11 @@ minor version may change file formats or commands.
 - `accent` setting: main colour of the interface.
 - `Dockerfile`, to build a container image from the package of a release. See
   [Docker](docs/docker.md).
+- `tessagraph links accept`, and **Read** then **Accept** next to a link in the web
+  interface: say that a link still holds after its target has changed.
+- The Review tab lists the decisions taken on the object.
+- A decision keeps the SHA-384 digest of the text it is about, and the review file
+  prints it. The decisions of 0.1.0 have none.
 - Traceability table by pages (`GET /api/trace/linked`), and link targets
   proposed while you type (`GET /api/suggest`).
 - Opening a search result scrolls to the object.
@@ -31,6 +36,15 @@ minor version may change file formats or commands.
 - New navigation and colours. The Document, Grid and Diagrams views are now called
   Text, Table and Diagram.
 - Creating a project is now in the administration.
+- The review file has a SHA-384 digest and an HMAC-SHA-384 seal. The digests and
+  seals of 0.1.0 can still be verified. The signing key stays the same, but its
+  short name changes, since it is now derived with SHA-384.
+- Item files keep, next to each link, the revision and the digest of the target
+  that was accepted. For an existing project, run `tessagraph links accept
+  --missing` once.
+- `POST /api/approvals` accepts `reviewed`, `approved` and `rejected` only, and
+  needs in `seen` the `content` that `GET /api/item/<id>` gave with the text that
+  was read. A decision on a text that has changed since is refused.
 - The web server answers a hundred people on a million objects: see
   [Benchmark](docs/benchmark.md#many-people-at-once).
 - The web interface loads and draws what is on screen only. The grid of all
@@ -53,6 +67,16 @@ minor version may change file formats or commands.
 - A single project opens in the web interface when its folder name holds capitals,
   spaces or underscores.
 - Item types added to a project can be chosen when creating an item.
+- A decision taken in the web interface is recorded as an approval, and appears in
+  the review file.
+- The review file holds the replies to comments, every object and the whole audit
+  trail, instead of stopping without a message at 500 objects and 200 entries.
+- An object is suspect when the content of a target has changed, no longer when its
+  file is more recent. The warning survives a `git clone`, and a change made on the
+  same day is seen.
+- `baseline verify` and `gate --baseline` no longer fail after `doc release` or
+  `collection release`. This also holds for the baselines of 0.1.0, which need the
+  git or jj history when the document had been released before.
 - A save could fail when the browser reused a connection that the server was
   closing.
 - The history of an object or document keeps the digest of the last text recorded

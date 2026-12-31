@@ -5,6 +5,7 @@
 //! Markdown body is the human prose that ends up in the rendered document.
 
 use anyhow::{anyhow, bail, Context, Result};
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -276,6 +277,77 @@ impl FromStr for Status {
 pub struct Link {
     pub rel: String,
     pub to: String,
+    /// Content of the target when somebody last vouched for this link. Absent
+    /// from a link written by hand, or by a version older than 0.2.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted: Option<Accepted>,
+}
+
+impl Link {
+    pub fn new(rel: impl Into<String>, to: impl Into<String>) -> Self {
+        Self {
+            rel: rel.into(),
+            to: to.into(),
+            accepted: None,
+        }
+    }
+
+    pub fn is(&self, rel: &str, to: &str) -> bool {
+        self.rel == rel && self.to == to
+    }
+}
+
+/// A revision of an item and the SHA-384 digest of its content, written
+/// `r4@sha384-…` in base64. The digest decides; the revision is there for people, since an
+/// edit made outside Tessagraph does not always raise it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Accepted {
+    pub revision: u32,
+    pub digest: [u8; 48],
+}
+
+impl Accepted {
+    pub fn of(target: &WorkItem) -> Self {
+        Self {
+            revision: target.revision,
+            digest: target.content_digest(),
+        }
+    }
+}
+
+impl fmt::Display for Accepted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "r{}@sha384-{}", self.revision, BASE64.encode(self.digest))
+    }
+}
+
+impl FromStr for Accepted {
+    type Err = anyhow::Error;
+
+    fn from_str(text: &str) -> Result<Self> {
+        let read = || {
+            let (revision, digest) = text.trim().split_once('@')?;
+            let revision = revision.strip_prefix('r')?.parse().ok()?;
+            let digest = digest.strip_prefix("sha384-")?;
+            let digest = BASE64.decode(digest).ok()?.try_into().ok()?;
+            Some(Self { revision, digest })
+        };
+        read().with_context(|| format!("`{text}` is not an accepted revision (`r<number>@sha384-<digest>`)"))
+    }
+}
+
+impl Serialize for Accepted {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        s.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Accepted {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let text = String::deserialize(d)?;
+        text.parse()
+            .map_err(|e: anyhow::Error| serde::de::Error::custom(e.to_string()))
+    }
 }
 
 /// One tracked artifact.
@@ -432,7 +504,24 @@ impl WorkItem {
         self.title = self.title.trim().to_string();
         self.links
             .sort_by(|a, b| (a.rel.as_str(), a.to.as_str()).cmp(&(b.rel.as_str(), b.to.as_str())));
-        self.links.dedup();
+        let same = |a: &Link, b: &Link| a.is(&b.rel, &b.to);
+        if self.links.is_sorted_by(|a, b| !same(a, b)) {
+            return;
+        }
+        // A link written twice, by hand or by a merge, keeps what was accepted.
+        // Two different records are no proof of anything: it is to be checked.
+        self.links = self
+            .links
+            .chunk_by(same)
+            .filter_map(|copies| {
+                let mut records = copies.iter().filter_map(|l| l.accepted);
+                let first = records.next();
+                Some(Link {
+                    accepted: first.filter(|first| records.all(|other| other == *first)),
+                    ..copies.first()?.clone()
+                })
+            })
+            .collect();
     }
 
     pub fn targets(&self, rel: &str) -> Vec<&str> {
@@ -444,21 +533,50 @@ impl WorkItem {
     }
 
     pub fn has_link(&self, rel: &str, to: &str) -> bool {
-        self.links.iter().any(|l| l.rel == rel && l.to == to)
+        self.links.iter().any(|l| l.is(rel, to))
     }
 
     pub fn add_link(&mut self, rel: &str, to: &str) {
         if !self.has_link(rel, to) {
-            self.links.push(Link {
-                rel: rel.to_string(),
-                to: to.to_string(),
-            });
+            self.links.push(Link::new(rel, to));
         }
+    }
+
+    /// Link to `target` as it is now, whose content is thereby accepted.
+    pub fn link_to(&mut self, rel: &str, target: &WorkItem) {
+        self.add_link(rel, &target.id);
+        if let Some(link) = self.links.iter_mut().find(|l| l.is(rel, &target.id)) {
+            link.accepted = Some(Accepted::of(target));
+        }
+    }
+
+    /// Digest of what a link to this item relies on: its type, title, text and
+    /// attributes. The status, the owner, the place in the document and the
+    /// links are left out: they move without changing what the item says.
+    pub fn content_digest(&self) -> [u8; 48] {
+        use sha2::{Digest, Sha384};
+        let mut hasher = Sha384::new();
+        // A length before each field: two contents never give the same bytes.
+        // Line endings are those of the system that checked the file out.
+        let mut field = |text: &str| {
+            let text = text.replace("\r\n", "\n");
+            hasher.update((text.len() as u64).to_be_bytes());
+            hasher.update(text.as_bytes());
+        };
+        field("tessagraph-content-1");
+        field(self.kind.as_str());
+        field(self.title.trim());
+        field(self.trimmed_body());
+        for (key, value) in self.attrs.iter().filter(|(key, _)| *key != "ord") {
+            field(key);
+            field(value.trim());
+        }
+        hasher.finalize().into()
     }
 
     pub fn remove_link(&mut self, rel: &str, to: &str) -> bool {
         let before = self.links.len();
-        self.links.retain(|l| !(l.rel == rel && l.to == to));
+        self.links.retain(|l| !l.is(rel, to));
         self.links.len() != before
     }
 
@@ -618,6 +736,35 @@ mod tests {
         assert_eq!(it.short_title(4), "a l…");
         assert_eq!(it.attr("inconnu"), None);
         assert!(it.targets("verified_by").is_empty());
+    }
+
+    /// Two branches can each write the same link.
+    #[test]
+    fn a_link_written_twice_keeps_what_was_accepted() {
+        let record = |revision: u32| {
+            Some(Accepted {
+                revision,
+                digest: [revision as u8; 48],
+            })
+        };
+        let merged = |records: &[Option<Accepted>]| {
+            let mut item = WorkItem::new("REQ-1", Kind::Requirement(), "t");
+            item.links = records
+                .iter()
+                .map(|r| Link {
+                    accepted: *r,
+                    ..Link::new("verified_by", "TC-1")
+                })
+                .collect();
+            item.normalize();
+            assert_eq!(item.links.len(), 1);
+            item.links[0].accepted
+        };
+        assert_eq!(merged(&[None, record(1)]), record(1));
+        assert_eq!(merged(&[record(1), None, record(1)]), record(1));
+        assert_eq!(merged(&[record(1), record(2)]), None);
+        assert_eq!(merged(&[record(1), record(2), record(1)]), None);
+        assert_eq!(merged(&[None, None]), None);
     }
 
     #[test]
