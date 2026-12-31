@@ -25,7 +25,12 @@ fn build_app(tag: &str) -> App {
     let root: PathBuf = std::env::temp_dir().join(format!("tsg-stat-{tag}-{}", nanos_unique()));
     Project::init(&root, "Test", "TST").expect("init");
     let project = Project::load(&root).expect("load");
-    App::new(Index::open_memory(&project.root).expect("index"), project, 0).expect("app state")
+    App::new(
+        Index::open_memory(&project.root).expect("index"),
+        project,
+        Default::default(),
+    )
+    .expect("app state")
 }
 
 fn route(app: &App, req: tiny_http::Request) {
@@ -86,6 +91,7 @@ fn registry_multi(tag: &str, ids: &[&str]) -> (Registry, PathBuf) {
             default_id,
             projects: std::sync::RwLock::new(map),
             allowed_hosts: Vec::new(),
+            access: None,
         },
         dir,
     )
@@ -100,20 +106,21 @@ fn projects_delete_refus_puis_suppression_en_corbeille() {
         default_id: "tst".to_string(),
         projects: std::sync::RwLock::new(std::collections::HashMap::new()),
         allowed_hosts: Vec::new(),
+        access: None,
     };
-    crate::projects_delete(&reg_mono, req_projects("autre")).expect("mono refusal");
+    crate::projects_delete(&reg_mono, req_projects("autre"), None).expect("mono refusal");
 
     let (reg, dir) = registry_multi("multi", &["aaa", "bbb"]);
     // invalid slug → 400
-    crate::projects_delete(&reg, req_projects("../evil")).expect("invalid slug");
+    crate::projects_delete(&reg, req_projects("../evil"), None).expect("invalid slug");
     // default project → 409
-    crate::projects_delete(&reg, req_projects("aaa")).expect("default protected");
+    crate::projects_delete(&reg, req_projects("aaa"), None).expect("default protected");
     // unknown → 404
-    crate::projects_delete(&reg, req_projects("zzz")).expect("unknown");
+    crate::projects_delete(&reg, req_projects("zzz"), None).expect("unknown");
     assert!(dir.join("bbb").is_dir(), "bbb must still exist");
 
     // success: directory moved to trash, entry removed from the registry
-    crate::projects_delete(&reg, req_projects("bbb")).expect("deletion");
+    crate::projects_delete(&reg, req_projects("bbb"), None).expect("deletion");
     assert!(!dir.join("bbb").is_dir(), "bbb must no longer be in place");
     let corbeille: Vec<String> = std::fs::read_dir(&dir)
         .expect("lire dir")

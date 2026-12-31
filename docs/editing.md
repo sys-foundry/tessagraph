@@ -91,5 +91,10 @@ be read, it keeps serving the last valid state.
 | Links | Side panel | `links:` |
 | Sections of a document | Document view, or `tessagraph doc` | `.tessagraph/docs/<DOC>.yaml` |
 
+The document view has a rich editor for paragraphs, headings, lists, quotes,
+code, links and tables. When a text holds something else, such as an image, a
+check box or a footnote, its card shows the Markdown, so that saving never
+removes it.
+
 Objects that come from a [table](configuration.md#tables) are read-only in the
 interface.

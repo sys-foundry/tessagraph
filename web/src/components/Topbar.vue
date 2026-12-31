@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import { cancelPending, docSynthetic, pendingCount, refreshDoc, saveNow, store, toggleSplit, type ViewName, clipboard, pasteItem, openDoc, openItem } from "../store";
+import AccountMenu from "./AccountMenu.vue";
+import { can, cancelPending, docSynthetic, pendingCount, refreshDoc, saveNow, store, toggleSplit, type ViewName, clipboard, pasteItem, openDoc, openItem } from "../store";
 import { api, type SearchHit } from "../api";
 
 /** Single slim topbar (44 px) — v0.1.5: the permanent sub-bar is
@@ -153,7 +154,7 @@ function openImport(): void {
 
     <!-- Create: + Item ▾ (types menu + title) and + Section. -->
     <div class="createtools relative ml-1 flex items-center gap-1">
-      <button v-if="!docSynthetic" class="h-7 rounded px-2 text-xs text-accent hover:bg-accent-soft" @click.stop="createOpen = !createOpen; sectionOpen = false">+ Item ▾</button>
+      <button v-if="!docSynthetic && can('author')" class="h-7 rounded px-2 text-xs text-accent hover:bg-accent-soft" @click.stop="createOpen = !createOpen; sectionOpen = false">+ Item ▾</button>
       <div v-if="createOpen" class="objmenu absolute left-0 top-9 z-30 w-64 rounded border border-line bg-surface p-3 shadow-lg">
         <button
         v-if="clipboard"
@@ -169,7 +170,7 @@ function openImport(): void {
         <input id="objtitle" v-model="newTitle" class="objtitle mt-1 h-7 w-full rounded border border-line bg-canvas px-2 text-xs outline-none focus:border-accent" placeholder="New item title" @keydown.enter="submitCreate" />
         <button class="objsubmit mt-2 w-full rounded bg-accent px-2 py-1.5 text-xs text-white" @click="submitCreate">Create item</button>
       </div>
-      <button v-if="!docSynthetic" class="h-7 rounded px-2 text-xs text-accent hover:bg-accent-soft" @click.stop="sectionOpen = !sectionOpen; createOpen = false">+ Section</button>
+      <button v-if="!docSynthetic && can('author')" class="h-7 rounded px-2 text-xs text-accent hover:bg-accent-soft" @click.stop="sectionOpen = !sectionOpen; createOpen = false">+ Section</button>
       <div v-if="sectionOpen" class="secmenu absolute left-0 top-9 z-30 w-64 rounded border border-line bg-surface p-3 shadow-lg">
         <label for="secname" class="block text-xs text-ink-soft">Section name</label>
         <input id="secname" v-model="newSection" class="secname mt-1 h-7 w-full rounded border border-line bg-canvas px-2 text-xs outline-none focus:border-accent" placeholder="e.g. 3. Detailed requirements" @keydown.enter="submitSection" />
@@ -210,8 +211,9 @@ function openImport(): void {
         <a class="menulink" :href="store.docId ? api.diagramPdfUrl(store.docId, store.paper) : '#'" target="_blank">PDF Diagrams ({{ store.paper.toUpperCase() }})</a>
         <button class="menulink w-full text-left" @click="openRedline">PDF Redline…</button>
         <a class="menulink" :href="store.docId ? api.docXlsxUrl(store.docId) : '#'" download>Export Excel (.xlsx)</a>
-        <button class="menulink w-full text-left" @click="openImport">Import Excel (.xlsx)…</button>
+        <button v-if="can('author')" class="menulink w-full text-left" @click="openImport">Import Excel (.xlsx)…</button>
       </div>
     </div>
+    <AccountMenu />
   </header>
 </template>

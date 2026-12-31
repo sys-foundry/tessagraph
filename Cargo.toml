@@ -1,7 +1,7 @@
 [workspace]
 exclude = ["crates/tiny_http"]
 resolver = "2"
-members = ["crates/tessagraph-core", "crates/tessagraph-index", "crates/tessagraph-dto", "crates/tessagraph-typst", "crates/tessagraph-layout", "crates/tessagraph-server", "crates/tessagraph-cli"]
+members = ["crates/tessagraph-core", "crates/tessagraph-index", "crates/tessagraph-dto", "crates/tessagraph-typst", "crates/tessagraph-layout", "crates/tessagraph-auth", "crates/tessagraph-server", "crates/tessagraph-cli"]
 
 [workspace.package]
 version = "0.1.0"
@@ -40,6 +40,12 @@ strip = true
 overflow-checks = true
 # The dev/test profiles are untouched: debug-assertions and overflow-checks
 # are on by default there, and the guide forbids disabling them.
+
+# Password hashes are slow on purpose: without this, the tests take minutes.
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.pbkdf2]
+opt-level = 3
 
 [patch.crates-io]
 tiny_http = { path = "crates/tiny_http" }

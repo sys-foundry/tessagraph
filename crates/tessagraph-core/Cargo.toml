@@ -13,6 +13,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 csv = "1"
+# Ordered map whose copy is immediate: the server publishes a new version of a
+# project of a million items after each edit, without copying it.
+imbl = "7"
+# Reads the item files on every core.
+rayon = "1"
 toml = "1.2"
 # v0.1.0 — Excel import/export: reading (calamine) and writing
 # (rust_xlsxwriter) of the OOXML format, no HTTP coupling in this crate.

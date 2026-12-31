@@ -90,7 +90,7 @@ fn short_rev(rev: &str) -> String {
 /// Builds a snapshot from the document and loaded items. Membership follows
 /// the project's own rule (`DocDef::holds`: `doc` field, else default routing
 /// by kind) plus the blocks placed in the document.
-fn snapshot_from_parts(doc: &Document, config: &Config, all_items: BTreeMap<String, WorkItem>) -> Snapshot {
+fn snapshot_from_parts(doc: &Document, config: &Config, all_items: crate::store::Items) -> Snapshot {
     let mut placement: BTreeMap<String, String> = BTreeMap::new();
     for sec in &doc.sections {
         for id in &sec.items {
@@ -160,7 +160,7 @@ pub(crate) fn snapshot_from_vcs(root: &Path, doc_id: &str, revision: &str) -> Re
         None => crate::config::default_config("", ""),
     };
 
-    let mut all_items: BTreeMap<String, WorkItem> = BTreeMap::new();
+    let mut all_items = crate::store::Items::new();
     // The same files as the working tree would load.
     let mut files = backend.list_dir(root, revision, "items").unwrap_or_default();
     files.retain(|path| path.ends_with(".md"));

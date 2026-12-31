@@ -10,6 +10,7 @@ New here? Read [Getting started](getting-started.md), then keep the
 | [Getting started](getting-started.md) | From an empty folder to a baseline and a printed specification |
 | [User manual](user-manual.md) | Commands, web interface, PDF, Excel, PostgreSQL, troubleshooting |
 | [Configuration](configuration.md) | Project files, workflow, link rules, tables, environment variables |
+| [Accounts, roles and journal](accounts.md) | Share a server: sign-in, Kanidm and other identity providers, roles, traceability |
 | [Editing](editing.md) | How a change reaches the file, and what happens when two people edit |
 | [Acronyms](acronyms.md) | Declare acronyms, expand them in documents, audit them |
 
@@ -21,6 +22,7 @@ New here? Read [Getting started](getting-started.md), then keep the
 | [Design rationale](architecture-rationale.md) | Why the tool is built this way, and its limits |
 | [Scaling](scale.md) | What changes between ten thousand and a million objects |
 | [Benchmark](benchmark.md) | Measured numbers, and how to reproduce them |
+| [Comparison with Polarion](polarion-comparison.md) | Feature by feature: what exists, what is planned, what is left out |
 | [ADR-005: storage](adr-005-storage.md) | Files in git, and what belongs in a database |
 | [ADR-006: jj-lib](adr-006-jj-lib.md) | Why git and jj are called as programs |
 

@@ -67,7 +67,7 @@ jobs:
       - name: Frontend — build + Vitest (web/)
         run: |
           bash scripts/build-web.sh
-          cd web && npm test
+          cd web && npm test -- --coverage
 
       - name: Check formatting (rustfmt)
         run: cargo fmt --all -- --check
