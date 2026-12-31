@@ -37,6 +37,14 @@ docker build -t tessagraph .
 bash scripts/test-image.sh tessagraph <version>
 ```
 
+### After the first image
+
+GitHub creates the package `ghcr.io/sys-foundry/tessagraph` as private: nobody can
+download the image without signing in. Once, after the first release that sends an
+image, an owner of the organization makes it public: **Packages** >
+**tessagraph** > **Package settings** > **Change visibility**. This cannot be
+undone.
+
 ### If a release stops halfway
 
 A published release is final: the workflow checks it and never changes it. If the

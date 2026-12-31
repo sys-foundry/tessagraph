@@ -37,9 +37,6 @@ COPY <<END /image/etc/gitconfig
 [safe]
 	directory = /project
 	directory = /projects/*
-# A mounted repository does not run its own programs in the container.
-[core]
-	hooksPath = /dev/null
 END
 
 # Hardened base: Debian 13 packages without shell nor package manager.
@@ -56,6 +53,9 @@ COPY --from=files --chown=65532:65532 /owned/ /
 
 # Any user can run the image (--user): /tmp is the only home that all can write.
 ENV HOME=/tmp
+# The hooks of a mounted repository do not run in the container. A setting in
+# /etc/gitconfig would not do: the one of the repository would win.
+ENV GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null
 USER 65532:65532
 WORKDIR /project
 

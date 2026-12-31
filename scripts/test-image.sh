@@ -55,6 +55,10 @@ hgit commit -qm test
 SUBJECT="$(docker run "${LOCKED[@]}" --user 4321:4321 -v "$WORK/projects/demo:/project:ro" --entrypoint git "$IMAGE" log --format=%s || true)"
 [[ "$SUBJECT" == test ]] ||
   fail "git refuses a repository of another user"
+# The repository cannot bring its own hooks back.
+hgit config core.hooksPath hooks
+[[ "$(docker run "${LOCKED[@]}" --user "$OWNER" -v "$WORK/projects/demo:/project" --entrypoint git "$IMAGE" config core.hooksPath)" == /dev/null ]] ||
+  fail "the hooks of the repository can run"
 tg render-redline SRS --from HEAD --to worktree -o out/redline.pdf
 
 serve() { # <docker options> -- <arguments>

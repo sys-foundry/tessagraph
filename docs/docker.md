@@ -33,9 +33,9 @@ reach it. Tessagraph then wants accounts; `--no-auth` says that you do without
 them. This is safe only because `-p 127.0.0.1:7801:7801` keeps the port on your
 machine: see [Who can connect](#who-can-connect).
 
-If the project is a subfolder of a git repository, mount the root of the
-repository, otherwise its history is missing. Then name the subfolder:
-`--root my-project serve --host 0.0.0.0 --no-auth`.
+The history is read only if `.git` is in the same folder as `.tessagraph/`. A
+project in a subfolder of a git repository works, but without its history, even
+if you mount the root of the repository.
 
 For several projects, mount the folder that contains them on `/projects`:
 
@@ -125,9 +125,9 @@ them.
 
 ## Build the image
 
-Put the package of a [release](https://github.com/sys-foundry/tessagraph/releases)
-at the root of a clone of this repository, next to the
-[`Dockerfile`](../Dockerfile), with a single version of it. Then:
+From a [release](https://github.com/sys-foundry/tessagraph/releases), download the
+package and `SHA512SUMS`. Put both at the root of a clone of this repository, next
+to the [`Dockerfile`](../Dockerfile), with a single version of the package. Then:
 
 ```bash
 sha512sum --check SHA512SUMS

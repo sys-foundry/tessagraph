@@ -11,8 +11,12 @@ set -euo pipefail
   { echo "usage: $0 <local image> <repository> <version> [latest]" >&2; exit 2; }
 TARGET="$2:$3"
 
-if docker buildx imagetools inspect "$TARGET" > /dev/null 2>&1; then
+if ERROR="$(docker buildx imagetools inspect "$TARGET" 2>&1 > /dev/null)"; then
   echo "$TARGET is already published: kept" >&2
+elif [[ "$ERROR" != *"$TARGET: not found"* ]]; then
+  # The version may be there: sending the image could replace it.
+  echo "cannot tell whether $TARGET is published: $ERROR" >&2
+  exit 1
 else
   docker tag "$1" "$TARGET"
   docker push "$TARGET" >&2

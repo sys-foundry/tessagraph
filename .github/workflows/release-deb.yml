@@ -140,8 +140,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
-          DRAFT="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2> /dev/null || true)"
-          if [ "$DRAFT" = "false" ]; then
+          # Empty: no such release. The step stops if GitHub does not answer.
+          DRAFT="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.tag_name == env.TAG) | .draft')"
+          if [[ "$DRAFT" == *false* ]]; then
             rm tessagraph_*_amd64.deb SHA512SUMS
             gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'tessagraph_*_amd64.deb' --pattern SHA512SUMS
           fi
@@ -201,8 +202,9 @@ jobs:
           fi
           TAGGED="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)"
           [ "$TAGGED" = "$COMMIT" ] || { echo "$TAG is on $TAGGED, the package was built from $COMMIT" >&2; exit 1; }
-          DRAFT="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2> /dev/null || true)"
-          if [ "$DRAFT" = "false" ]; then
+          # Empty: no such release. The step stops if GitHub does not answer.
+          DRAFT="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.tag_name == env.TAG) | .draft')"
+          if [[ "$DRAFT" == *false* ]]; then
             # A published release is final: it is checked, never changed.
             mkdir published
             gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir published
@@ -213,7 +215,7 @@ jobs:
             echo "$TAG is already published: nothing to do"
             exit 0
           fi
-          if [ "$DRAFT" = "true" ]; then
+          if [ -n "$DRAFT" ]; then
             # Left by an interrupted run: it gets the files of this one.
             gh release upload "$TAG" "${FILES[@]}" --clobber --repo "$GITHUB_REPOSITORY"
           else
@@ -240,6 +242,10 @@ jobs:
   # After the release, which decides what the latest version is.
   publish-image:
     needs: [prepare, publish]
+    # One at a time: two runs could send the same version, or move `latest` back.
+    concurrency:
+      group: release-image
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: read
