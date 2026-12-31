@@ -227,6 +227,11 @@ tessagraph review --signer "A. Reviewer" --role "Quality manager"
 tessagraph review --verify <digest> --seal <seal>
 ```
 
+> [!WARNING]
+> In 0.1.0, a decision taken in the web interface is stored in the object, as the
+> attribute `review`. The sealed file does not show it: it holds the comments and
+> the approvals sent through the API. See the [roadmap](../ROADMAP.md).
+
 The seal uses a key kept in `.tessagraph/signing.key`. Git ignores this file.
 Back it up: without it, old seals can no longer be verified. The seal shows that
 the content has not changed since it was sealed with this key. It is not a

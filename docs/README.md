@@ -21,6 +21,7 @@ New here? Read [Getting started](getting-started.md), then keep the
 | [Design rationale](architecture-rationale.md) | Why the tool is built this way, and its limits |
 | [Scaling](scale.md) | What changes between ten thousand and a million objects |
 | [Benchmark](benchmark.md) | Measured numbers, and how to reproduce them |
+| [Comparison with Polarion](polarion-comparison.md) | Feature by feature: what exists, what is planned, what is left out |
 | [ADR-005: storage](adr-005-storage.md) | Files in git, and what belongs in a database |
 | [ADR-006: jj-lib](adr-006-jj-lib.md) | Why git and jj are called as programs |
 
