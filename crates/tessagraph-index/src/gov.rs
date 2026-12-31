@@ -14,11 +14,27 @@
 //! for a team) and never in the artefact files.
 
 use anyhow::Result;
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension as _};
 use serde::Serialize;
 use tessagraph_core::model::Accepted;
 
 use crate::Index;
+
+/// What `Index::record_writer` knows the last writer of.
+#[derive(Debug, Clone)]
+pub enum Written {
+    Document(String),
+    Row(String),
+}
+
+impl Written {
+    fn key(&self) -> String {
+        match self {
+            Written::Document(id) => format!("document:{}", id.to_ascii_uppercase()),
+            Written::Row(id) => format!("row:{id}"),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Comment {
@@ -168,6 +184,32 @@ impl Index {
             ],
         )?;
         Ok(())
+    }
+
+    /// Remember who last wrote these documents or rows of tables, which have no
+    /// revision that says it.
+    pub fn record_writer(&mut self, targets: &[Written], actor: &str) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for target in targets {
+            tx.execute(
+                "INSERT INTO writers(target, actor) VALUES (?1, ?2)
+                 ON CONFLICT(target) DO UPDATE SET actor = excluded.actor",
+                params![target.key(), actor],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn writer(&self, target: &Written) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT actor FROM writers WHERE target = ?1",
+                params![target.key()],
+                |r| r.get(0),
+            )
+            .optional()?)
     }
 
     /// The approval center: artefacts with open discussions or recent decisions.

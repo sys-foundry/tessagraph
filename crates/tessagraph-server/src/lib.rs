@@ -46,11 +46,15 @@ static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new
 fn el() -> u128 {
     START.get().map(|t| t.elapsed().as_millis()).unwrap_or(0)
 }
+use tessagraph_index::gov::Written;
 use tessagraph_index::{Index, Query};
 
+mod access;
+mod access_routes;
 mod link_state;
 mod origin;
 mod state;
+pub use access::{open_accounts, Access};
 pub use origin::public_origin;
 pub use state::{cached_project, invalidate_project, App};
 use state::{current, project_to_extend, project_to_write, refresh_app_states, settle, Files};
@@ -271,7 +275,11 @@ mod tests_routes;
 mod tests_tables;
 
 #[cfg(test)]
+mod access_tests;
+#[cfg(test)]
 mod multiproject_tests;
+#[cfg(test)]
+mod oidc_tests;
 
 const ACTOR_DEFAULT: &str = "you";
 
@@ -315,6 +323,8 @@ pub struct Registry {
     /// Public origins (`public_origin`) accepted on top of `localhost` and
     /// plain addresses.
     pub allowed_hosts: Vec<String>,
+    /// Accounts and roles. `None`: whoever reaches the server does everything.
+    pub access: Option<Access>,
 }
 
 /// Project slug: `[a-z0-9][a-z0-9-]{0,63}` — rejects `..`, `/`, `%`, etc.
@@ -631,7 +641,18 @@ fn trash_restore(app: &App, kind: &str, id: &str) -> Result<serde_json::Value> {
 }
 
 /// Route `GET/POST /api/projects` (registry level, outside a project).
-fn projects_route(reg: &Registry, mut request: Request) -> Result<()> {
+fn projects_route(
+    reg: &Registry,
+    mut request: Request,
+    asker: Option<(&Access, &tessagraph_auth::Identity)>,
+) -> Result<()> {
+    if let Some((access, who)) = asker {
+        // Reading gives the projects of the person: see below.
+        if !matches!(request.method(), Method::Get) && !who.is_server_admin() {
+            access.refused(who, "", request.method(), "/api/projects")?;
+            return respond_error(request, 403, "only a server administrator may do this");
+        }
+    }
     match request.method() {
         Method::Get => {
             let mut projects: Vec<tessagraph_dto::ProjectDto> = match &reg.dir {
@@ -641,6 +662,7 @@ fn projects_route(reg: &Registry, mut request: Request) -> Result<()> {
                         id,
                         name,
                         default: false,
+                        role: None,
                     })
                     .collect(),
                 None => vec![tessagraph_dto::ProjectDto {
@@ -650,6 +672,7 @@ fn projects_route(reg: &Registry, mut request: Request) -> Result<()> {
                         .map(|_| String::new())
                         .unwrap_or_default(),
                     default: true,
+                    role: None,
                 }],
             };
             // single-project: the name comes from the loaded app
@@ -665,9 +688,20 @@ fn projects_route(reg: &Registry, mut request: Request) -> Result<()> {
                     p.default = true;
                 }
             }
+            let mut default_id = reg.default_id.clone();
+            if let Some((access, who)) = asker {
+                let roles = access.accounts.roles(who)?;
+                projects.retain_mut(|p| {
+                    p.role = roles.get(&p.id).map(|r| r.to_string());
+                    p.role.is_some()
+                });
+                if !projects.iter().any(|p| p.id == default_id) {
+                    default_id = projects.first().map(|p| p.id.clone()).unwrap_or_default();
+                }
+            }
             let body = serde_json::to_string(&tessagraph_dto::ProjectsDto {
                 multi_project_mode: reg.multi,
-                default_id: reg.default_id.clone(),
+                default_id,
                 projects,
             })?;
             let header = tiny_http::Header::from_bytes("Content-Type", "application/json")
@@ -757,10 +791,23 @@ fn projects_route(reg: &Registry, mut request: Request) -> Result<()> {
                     },
                 );
             }
+            // Whoever creates a project can then open it to others.
+            let role = match asker {
+                Some((access, who)) => {
+                    let role = tessagraph_auth::Role::Admin;
+                    let kind = tessagraph_auth::SubjectKind::User;
+                    access
+                        .accounts
+                        .set_role(who.login(), kind, who.login(), &id, Some(role))?;
+                    Some(role.to_string())
+                }
+                None => None,
+            };
             let body = serde_json::to_string(&tessagraph_dto::ProjectDto {
                 id,
                 name,
                 default: false,
+                role,
             })?;
             let header = tiny_http::Header::from_bytes("Content-Type", "application/json")
                 .map_err(|_| anyhow::anyhow!("invalid header"))?;
@@ -768,7 +815,7 @@ fn projects_route(reg: &Registry, mut request: Request) -> Result<()> {
             let _ = request.respond(response);
             Ok(())
         }
-        Method::Delete => projects_delete(reg, request),
+        Method::Delete => projects_delete(reg, request, asker),
         _ => respond_error(request, 405, "unsupported method on /api/projects"),
     }
 }
@@ -776,7 +823,11 @@ fn projects_route(reg: &Registry, mut request: Request) -> Result<()> {
 /// DELETE /api/projects?id=<slug> — project trash (multi mode):
 /// the directory is renamed `<id>.deleted-<nanos>` (manual recovery
 /// possible), the project disappears from the registry without immediate loss.
-fn projects_delete(reg: &Registry, request: Request) -> Result<()> {
+fn projects_delete(
+    reg: &Registry,
+    request: Request,
+    asker: Option<(&Access, &tessagraph_auth::Identity)>,
+) -> Result<()> {
     if !reg.multi {
         return respond_error(request, 409, "deletion is reserved for --projects-dir mode");
     }
@@ -810,6 +861,10 @@ fn projects_delete(reg: &Registry, request: Request) -> Result<()> {
         .unwrap_or(0);
     let trash_name = format!("{id}.deleted-{nanos}");
     std::fs::rename(&target, dir.join(&trash_name))?;
+    // Another project may take this name: it must not inherit the roles.
+    if let Some((access, who)) = asker {
+        access.accounts.forget_project(who.login(), &id)?;
+    }
     reg.projects
         .write()
         .unwrap_or_else(|e| e.into_inner())
@@ -819,6 +874,14 @@ fn projects_delete(reg: &Registry, request: Request) -> Result<()> {
         .map_err(|_| anyhow::anyhow!("invalid header"))?;
     let _ = request.respond(Response::from_string(body).with_header(header));
     Ok(())
+}
+
+/// The project that a path belongs to, and the rest of the path.
+fn split_scope<'a>(default_id: &'a str, path: &'a str) -> (&'a str, &'a str) {
+    match path.strip_prefix("/api/p/") {
+        Some(rest) => rest.split_once('/').unwrap_or((rest, "")),
+        None => (default_id, path),
+    }
 }
 
 /// Resolving a scoped URL `/api/p/<id>/...` → (app, rewritten URL).
@@ -832,11 +895,8 @@ fn resolve_request(
         Some((p, q)) => (p, Some(q)),
         None => (url, None),
     };
-    if let Some(rest) = path.strip_prefix("/api/p/") {
-        let (id, tail) = match rest.split_once('/') {
-            Some((i, t)) => (i, t),
-            None => (rest, ""),
-        };
+    if path.starts_with("/api/p/") {
+        let (id, tail) = split_scope(&reg.default_id, path);
         if !valid_slug(id) {
             return Err((400, "invalid project id"));
         }
@@ -856,59 +916,111 @@ pub fn serve_registry(server: Server, reg: Arc<Registry>) -> Result<()> {
     for request in server.incoming_requests() {
         let reg = Arc::clone(&reg);
         let u = request.url().to_string();
-        eprintln!("[acc] +{}ms spawn {}", el(), u);
+        // Without the query: at sign-in it holds a code of the identity provider.
+        let shown = u.split('?').next().unwrap_or("/").to_string();
+        eprintln!("[acc] +{}ms spawn {}", el(), shown);
         std::thread::spawn(move || {
-            eprintln!("[thd] +{}ms start {}", el(), u);
+            eprintln!("[thd] +{}ms start {}", el(), shown);
             if let Some(reason) = origin::refusal(&request, &reg.allowed_hosts) {
                 if let Err(err) = respond_error(request, 403, reason) {
                     eprintln!("request failed: {err:#}");
                 }
                 return;
             }
-            let path_only = u.split('?').next().unwrap_or("/").to_string();
-            if path_only == "/api/projects" {
-                if let Err(err) = projects_route(&reg, request) {
-                    eprintln!("request failed: {err:#}");
-                }
-                return;
-            }
-            match resolve_request(&reg, &u) {
-                Ok((app, rewritten)) => {
-                    if let Err(err) = handle(&app, request, Some(rewritten)) {
-                        eprintln!("request failed: {err:#}");
-                    }
-                }
-                Err((code, msg)) => {
-                    if let Err(err) = respond_error(request, code, msg) {
-                        eprintln!("request failed: {err:#}");
-                    }
-                }
+            if let Err(err) = route(&reg, request, &u) {
+                eprintln!("request failed: {err:#}");
             }
         });
     }
     Ok(())
 }
 
+/// From a request to its handler: first who asks, then what they may do.
+fn route(reg: &Registry, request: Request, url: &str) -> Result<()> {
+    let path = url.split('?').next().unwrap_or("/");
+    let Some(access) = &reg.access else {
+        if path.starts_with("/api/auth/") || path.starts_with("/api/admin/") {
+            return access_routes::without_accounts(request, path);
+        }
+        if path == "/api/projects" {
+            return projects_route(reg, request, None);
+        }
+        return match resolve_request(reg, url) {
+            Ok((app, rewritten)) => handle(&app, request, Some(rewritten), None),
+            Err((code, msg)) => respond_error(request, code, msg),
+        };
+    };
+    if path.starts_with("/api/auth/") {
+        return access_routes::auth(access, request, url);
+    }
+    // The page itself holds no data, and it is what shows the sign-in form.
+    if access::is_public(path) {
+        return match resolve_request(reg, url) {
+            Ok((app, rewritten)) => handle(&app, request, Some(rewritten), None),
+            Err((code, msg)) => respond_error(request, code, msg),
+        };
+    }
+    let Some(who) = access.identify(&request)? else {
+        return respond_error(request, 401, "sign in first");
+    };
+    if !access::is_expected(&request, &who) {
+        return respond_error(request, 401, "another account is signed in now");
+    }
+    if path.starts_with("/api/admin/") {
+        return access_routes::admin(access, &who, request, url);
+    }
+    if path == "/api/projects" {
+        return projects_route(reg, request, Some((access, &who)));
+    }
+    // Decided before the project is looked up: a project that someone cannot
+    // read answers like one that does not exist.
+    let (id, _) = split_scope(&reg.default_id, path);
+    let Some(role) = access.accounts.role_in(&who, id)? else {
+        access.refused(&who, id, request.method(), path)?;
+        return respond_error(request, 404, "unknown project");
+    };
+    match resolve_request(reg, url) {
+        Ok((app, rewritten)) => {
+            let entry = access::Entry {
+                access,
+                who: &who,
+                role,
+                project: id,
+            };
+            handle(&app, request, Some(rewritten), Some(&entry))
+        }
+        Err((code, msg)) => respond_error(request, code, msg),
+    }
+}
+
 /// Where the server listens, and the public origins (`public_origin`) it answers
 /// to on top of `localhost` and plain addresses.
-#[derive(Debug, Clone)]
 pub struct Listen {
     pub host: std::net::IpAddr,
     pub port: u16,
     pub allowed_hosts: Vec<String>,
+    /// Accounts and roles, unless the server is for one person on one machine.
+    pub access: Option<Access>,
+    /// The operator accepts a shared server without accounts (`--no-auth`).
+    pub open: bool,
 }
 
-/// The API has no authentication: listening beyond the local machine is an
-/// explicit choice of the operator (`--host`), and it is announced.
-fn listen_addr(listen: &Listen) -> std::net::SocketAddr {
-    let Listen { host, port, .. } = *listen;
-    if !host.is_loopback() {
+/// A server that others can reach needs accounts, or an explicit `--no-auth`.
+fn listen_addr(listen: &Listen) -> Result<std::net::SocketAddr> {
+    let shared = !listen.host.is_loopback() || !listen.allowed_hosts.is_empty();
+    if shared && listen.access.is_none() {
+        if !listen.open {
+            bail!(
+                "this server would be open to others without any account. Add `--accounts <FILE>`, \
+                 or `--no-auth` if a proxy already authenticates every user"
+            );
+        }
         eprintln!(
-            "warning: listening on {host} — the API has no authentication, \
-             anyone who can reach this address can read and edit the projects"
+            "warning: no account is needed (--no-auth), anyone who can reach this server \
+             can read and edit the projects"
         );
     }
-    std::net::SocketAddr::new(host, port)
+    Ok(std::net::SocketAddr::new(listen.host, listen.port))
 }
 
 /// Single-project mode (backward-compatible `--root`): one default project.
@@ -922,7 +1034,7 @@ pub fn serve(root: PathBuf, listen: Listen) -> Result<()> {
     let name = project_display_name(&app.root);
     let mut map = std::collections::HashMap::new();
     map.insert(id.clone(), ProjectEntry { app, name });
-    let addr = listen_addr(&listen);
+    let addr = listen_addr(&listen)?;
     let server = Server::http(addr).map_err(|e| anyhow::anyhow!("cannot bind {addr}: {e}"))?;
     println!(
         "tessagraph ui on http://localhost:{}  (single project: {id})",
@@ -936,6 +1048,7 @@ pub fn serve(root: PathBuf, listen: Listen) -> Result<()> {
             default_id: id,
             projects: std::sync::RwLock::new(map),
             allowed_hosts: listen.allowed_hosts,
+            access: listen.access,
         }),
     )
 }
@@ -953,7 +1066,7 @@ pub fn serve_projects(dir: PathBuf, listen: Listen) -> Result<()> {
     for (id, name) in &scanned {
         println!("project: {id} — {name}");
     }
-    let addr = listen_addr(&listen);
+    let addr = listen_addr(&listen)?;
     let server = Server::http(addr).map_err(|e| anyhow::anyhow!("cannot bind {addr}: {e}"))?;
     println!(
         "tessagraph ui on http://localhost:{}  (multi-project: {} projects)",
@@ -968,15 +1081,21 @@ pub fn serve_projects(dir: PathBuf, listen: Listen) -> Result<()> {
             default_id,
             projects: std::sync::RwLock::new(std::collections::HashMap::new()),
             allowed_hosts: listen.allowed_hosts,
+            access: listen.access,
         }),
     )
 }
 
-fn handle(app: &App, request: Request, url_override: Option<String>) -> Result<()> {
+fn handle(
+    app: &App,
+    request: Request,
+    url_override: Option<String>,
+    entry: Option<&access::Entry>,
+) -> Result<()> {
     let t0 = std::time::Instant::now();
     let m = request.method().to_string();
-    let u = request.url().to_string();
-    let r = handle_inner(app, request, url_override);
+    let u = request.url().split('?').next().unwrap_or("/").to_string();
+    let r = handle_as(app, request, url_override, entry);
     eprintln!(
         "[req] {} {} -> {} in {}ms",
         m,
@@ -987,14 +1106,29 @@ fn handle(app: &App, request: Request, url_override: Option<String>) -> Result<(
     r
 }
 
-fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -> Result<()> {
+#[cfg(test)]
+fn handle_inner(app: &App, request: Request, url_override: Option<String>) -> Result<()> {
+    handle_as(app, request, url_override, None)
+}
+
+fn handle_as(
+    app: &App,
+    mut request: Request,
+    url_override: Option<String>,
+    entry: Option<&access::Entry>,
+) -> Result<()> {
     let url = url_override.unwrap_or_else(|| request.url().to_string());
     let path = url.split('?').next().unwrap_or("/").to_string();
     let query = url.split_once('?').map(|(_, q)| q).unwrap_or("");
     let method = request.method().clone();
     let writes = !matches!(method, Method::Get | Method::Head);
+    if let Some(entry) = entry {
+        if entry.role < access::needed_role(&method, &path) {
+            return entry.refuse(request, &method, &path);
+        }
+    }
     // The body is read before the lock below: a slow client delays nobody.
-    let bytes = if writes {
+    let mut bytes = if writes {
         match read_bytes(&mut request, MAX_BODY)? {
             Some(bytes) => bytes,
             None => return respond_error(request, 413, "request body too large"),
@@ -1009,6 +1143,12 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
         drop(refresh_app_states(app));
     }
     let writing = writes.then(|| app.write_lock.lock().unwrap_or_else(|e| e.into_inner()));
+    if let (Some(entry), true) = (entry, writes) {
+        if let Some((status, reason)) = entry.inspect(app, &method, &path, &mut bytes)? {
+            entry.access.refused(entry.who, entry.project, &method, &path)?;
+            return respond_error(request, status, &reason);
+        }
+    }
 
     // SPIKE-20: nomenclature — the UID (type-context-number display template,
     // same number as the ID key-number) serves the UI views; computed by the
@@ -1081,7 +1221,7 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
         if code == 200 && ctype.starts_with("text/html") {
             headers.push(http_header(
                 b"Content-Security-Policy",
-                b"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'",
+                b"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'",
             )?);
         }
         let len = bytes.len();
@@ -1096,7 +1236,7 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
             .map_err(|e| e.into());
     }
 
-    let (status, body, ctype) = match (method, path.as_str()) {
+    let (status, body, ctype) = match (method.clone(), path.as_str()) {
         (Method::Get, "/api/bootstrap") => (200, bootstrap(app)?, "application/json"),
         (Method::Get, "/api/items") => (200, list_items(app, query)?, "application/json"),
         (Method::Get, "/api/search") => (200, search::search_all(app, query)?, "application/json"),
@@ -1119,8 +1259,14 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
         }
         (Method::Post, "/api/import/xlsx") => {
             // v0.1.1 — Excel import (menu "Data ▾ → Import Excel (.xlsx)…").
+            let before = app.view();
             match import_xlsx_route(app, query, &bytes) {
-                Ok(v) => (200, v, "application/json"),
+                Ok(v) => {
+                    if let Some(entry) = entry {
+                        entry.sign_import(app, &before.project)?;
+                    }
+                    (200, v, "application/json")
+                }
                 Err(e) => (400, error_json(&format!("{e:#}")), "application/json"),
             }
         }
@@ -1262,7 +1408,12 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
         (Method::Post, "/api/item") => {
             let body = text_body(&bytes)?;
             match item_create(app, &body) {
-                Ok(v) => (200, v, "application/json"),
+                Ok(v) => {
+                    if let Some(entry) = entry {
+                        entry.sign_creation(app, &v);
+                    }
+                    (200, v, "application/json")
+                }
                 Err(e) => (400, error_json(&e.to_string()), "application/json"),
             }
         }
@@ -1419,8 +1570,12 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
             }
         }
         (Method::Get, "/api/events") => {
-            let actor = param(query, "actor").unwrap_or_else(|| ACTOR_DEFAULT.to_string());
-            return stream_events(app, request, actor, query);
+            let actor = match entry {
+                Some(entry) => entry.who.login().to_string(),
+                None => param(query, "actor").unwrap_or_else(|| ACTOR_DEFAULT.to_string()),
+            };
+            let still_open = entry.map(|e| e.watch(&request));
+            return stream_events(app, request, actor, query, still_open);
         }
         (Method::Get, "/api/history") => {
             let id = param(query, "id").unwrap_or_default();
@@ -1557,6 +1712,10 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
         }
     }
     drop(writing);
+    // Before the answer too: no change is confirmed without its trace.
+    if let (Some(entry), true) = (entry, writes) {
+        entry.record(&method, &path, status)?;
+    }
     let header = http_header(b"Content-Type", ctype.as_bytes())?;
     let response = Response::from_string(body)
         .with_status_code(status)
@@ -2557,7 +2716,7 @@ fn add_approval(app: &App, payload: &Value) -> Result<String> {
     };
     // A decision is worth something only on a revision that its author has seen.
     let revision = req.revision;
-    let seen = tessagraph_core::model::Accepted::of(link_state::project_with(app, &[&item])?.get(&item)?);
+    let seen = tessagraph_core::model::Accepted::of(access::as_written(app, &[&item])?.get(&item)?);
     let current = seen.revision;
     if revision != current {
         bail!(
@@ -2576,14 +2735,20 @@ fn add_approval(app: &App, payload: &Value) -> Result<String> {
 
 // ---------------------------------------------------------------- live edits
 
-struct SseStream {
+struct SseStream<'a> {
+    /// Asked from time to time: the stream ends with the right to read it.
+    still_open: Option<Box<dyn Fn() -> bool + 'a>>,
+    checked: std::time::Instant,
     rx: std::sync::mpsc::Receiver<String>,
     buf: Vec<u8>,
     pos: usize,
     primed: bool,
 }
 
-impl std::io::Read for SseStream {
+/// How long an event stream may outlive a session or a role.
+const STREAM_CHECK: std::time::Duration = std::time::Duration::from_secs(15);
+
+impl std::io::Read for SseStream<'_> {
     fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
         if !self.primed {
             self.primed = true;
@@ -2591,7 +2756,14 @@ impl std::io::Read for SseStream {
             self.pos = 0;
         }
         if self.pos >= self.buf.len() {
-            match self.rx.recv_timeout(std::time::Duration::from_secs(15)) {
+            let received = self.rx.recv_timeout(STREAM_CHECK);
+            if self.checked.elapsed() >= STREAM_CHECK {
+                if self.still_open.as_ref().is_some_and(|open| !open()) {
+                    return Ok(0);
+                }
+                self.checked = std::time::Instant::now();
+            }
+            match received {
                 Ok(event) => {
                     // Already a complete frame, with its id: see `Hub::broadcast`.
                     self.buf = event.into_bytes();
@@ -2614,7 +2786,13 @@ impl std::io::Read for SseStream {
     }
 }
 
-fn stream_events(app: &App, request: Request, actor: String, query: &str) -> Result<()> {
+fn stream_events(
+    app: &App,
+    request: Request,
+    actor: String,
+    query: &str,
+    still_open: Option<Box<dyn Fn() -> bool + '_>>,
+) -> Result<()> {
     let last = param(query, "last")
         .and_then(|v| v.parse::<u64>().ok())
         .or_else(|| {
@@ -2637,6 +2815,8 @@ fn stream_events(app: &App, request: Request, actor: String, query: &str) -> Res
         head.push_str(frame);
     }
     let stream = SseStream {
+        still_open,
+        checked: std::time::Instant::now(),
         rx,
         buf: head.into_bytes(),
         pos: 0,
@@ -2680,7 +2860,10 @@ fn bulk_status(app: &App, payload: &Value) -> Result<String> {
     let mut applied = 0;
     let mut skipped: Vec<String> = Vec::new();
     for id in &ids {
-        let patch = json!({ "status": target });
+        let mut patch = json!({ "status": target });
+        if let (Some(actor), Some(fields)) = (payload.get("actor"), patch.as_object_mut()) {
+            fields.insert("actor".into(), actor.clone());
+        }
         match patch_item(app, id, &patch) {
             Ok(_) => applied += 1,
             Err(e) => skipped.push(format!("{id}: {e}")),
@@ -3148,8 +3331,26 @@ fn doc_spec_json(app: &App, id: &str) -> Result<String> {
     })?)
 }
 
+/// Whether something else than its status changes in a document.
+fn spec_changed(before: &Value, after: &Value) -> bool {
+    let content = |spec: &Value| {
+        let mut spec = spec.clone();
+        if let Some(fields) = spec.as_object_mut() {
+            fields.remove("status");
+            fields.remove("id");
+        }
+        spec
+    };
+    content(before) != content(after)
+}
+
 fn save_doc_spec(app: &App, id: &str, body: &str) -> Result<String> {
     let raw: Value = serde_json::from_str(body).context("invalid document structure payload")?;
+    let actor = raw
+        .get("actor")
+        .and_then(Value::as_str)
+        .unwrap_or(ACTOR_DEFAULT)
+        .to_string();
     let inner = raw.get("spec").cloned().unwrap_or(raw);
     // The title editor sends the title alone: what a request leaves out keeps
     // its stored value.
@@ -3161,6 +3362,7 @@ fn save_doc_spec(app: &App, id: &str, body: &str) -> Result<String> {
         ))?,
         None => json!({}),
     };
+    let before = merged.clone();
     let sent = inner.as_object().context("invalid document structure payload")?;
     if let Some(fields) = merged.as_object_mut() {
         for (key, value) in sent {
@@ -3181,6 +3383,10 @@ fn save_doc_spec(app: &App, id: &str, body: &str) -> Result<String> {
         }
     }
     let path = spec.save(&app.root)?;
+    if spec_changed(&before, &serde_json::to_value(&spec)?) {
+        let mut index = app.index.lock().unwrap_or_else(|e| e.into_inner());
+        index.record_writer(&[Written::Document(id.to_string())], &actor)?;
+    }
     app.hub.publish(json!({"type": "docspec", "id": id}).to_string());
     // MIGRATION-TESSAGRAPH: typed response by the shared contract.
     Ok(serde_json::to_string(&tessagraph_dto::SaveDocSpecDto {

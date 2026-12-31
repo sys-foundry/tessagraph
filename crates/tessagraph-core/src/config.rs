@@ -108,6 +108,10 @@ pub struct Config {
     pub required_attrs: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub docs: Vec<DocDef>,
+    /// Refuse an approval by the author of the last change. It needs a server
+    /// with accounts: without them, names prove nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub forbid_own_approval: bool,
 }
 
 fn four() -> usize {
@@ -338,6 +342,7 @@ pub fn default_config(project: &str, key: &str) -> Config {
     ];
 
     Config {
+        forbid_own_approval: false,
         workflows: BTreeMap::new(),
         doc_workflow: BTreeMap::new(),
         project: project.to_string(),

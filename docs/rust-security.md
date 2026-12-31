@@ -62,14 +62,20 @@ copy of `tiny_http` is outside the workspace.
 | Writing | Object files are written to a temporary file, then renamed, so a power cut does not leave half a file |
 | Seal key | Created with permissions `0600`, ignored by git, never replaced once it exists |
 | Web page | Strict content security policy; no resource from another site |
-| Network | `127.0.0.1` by default; [no authentication](user-manual.md#exposing-the-server) |
+| Network | `127.0.0.1` by default. A server that others can reach needs [accounts](accounts.md), or an explicit `--no-auth` |
+| Roles | Checked for each request. A route without a decision needs the highest role |
+| Accounts file | Permissions `0600`; refused inside a project. It holds no secret in clear: sessions, tokens and invitations are kept as SHA-384 hashes |
+| Session | Cookie `HttpOnly` and `SameSite=Lax`, 8 hours; `Secure` with an HTTPS address |
 | PostgreSQL | Encrypted, with certificate verification. `sslmode=disable` and `TESSAGRAPH_PG_VERIFY=0` print a warning |
 | SQLite | `trusted_schema=OFF`, `foreign_keys=ON`, `cell_size_check=ON` |
 
 The cryptography in use is SHA-256 for hashes, SHA-384 for the review file and the
 content accepted by a link, HMAC-SHA-384 for the seal, and the
 TLS of OpenSSL for PostgreSQL. Its review against CNSA 2.0 is on the
-[roadmap](../ROADMAP.md).
+[roadmap](../ROADMAP.md). Accounts already follow it where they can:
+PBKDF2-HMAC-SHA-512 (220,000 rounds) for passwords, SHA-384 for the journal, and
+TLS that prefers SecP384r1MLKEM1024 towards the identity provider. The signatures
+of the provider are its own choice.
 
 ## 7. Validated direct dependencies
 
@@ -93,6 +99,9 @@ Add a line here in the same pull request as a new dependency.
 | `calamine`, `rust_xlsxwriter` | Excel | Reading and writing, in Rust |
 | `sha2` | Hashes | RustCrypto implementation |
 | `base64` | Digests written in item files | Standard encoder, already used by other crates of this list |
+| `pbkdf2`, `getrandom`, `subtle` | Passwords and secrets | RustCrypto and its companions: password hash, random bytes of the system, comparison in constant time |
+| `openidconnect` | Sign-in with an identity provider | Checks the ID token (signature, issuer, audience, nonce), which must not be written by hand |
+| `ureq`, `rustls`, `rustls-native-certs` | HTTPS towards the identity provider | Synchronous client; the only TLS in Rust with ML-KEM-1024. Its AWS-LC provider is C and assembly |
 | `walkdir` | Project files | Walks through folders |
 | `craft-atomic`, `craft-jsonrpc` | Safe writes, automation messages | From `storytold/craft-libs`, at a fixed revision; MIT or Apache-2.0 |
 

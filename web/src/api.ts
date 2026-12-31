@@ -223,7 +223,13 @@ export interface PatchBody {
 /** v0.1.11 — multi-project routing: `projectId` set by the store at boot
  * and on every switch; all business requests go under
  * `/api/p/<projectId>/...`. Empty -> `/api` (default project). */
-export const routing = { projectId: "" };
+export const routing = {
+  projectId: "",
+  /** Login of the person this page was made for. */
+  user: (): string => "",
+  /** Called when the server no longer knows who asks, or knows someone else. */
+  onSignedOut: (): void => {},
+};
 const base = (): string => (routing.projectId ? `/api/p/${routing.projectId}` : "/api");
 /** Business fetch: automatic per-project prefix. */
 /** v0.1.11 — concurrency limiter: the boot fires ~30 requests in
@@ -248,6 +254,9 @@ async function withSlot<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+/** A refusal here is about what was typed, not about the session. */
+const SIGNING_IN = ["/api/auth/login", "/api/auth/invitation"];
+
 /** v0.1.11 — guarded fetch: timeout (abort), then ONE replay on a healthy
  * socket. Only reads are replayed: a write whose answer is late may well
  * have been done, and sending it again would do it twice. */
@@ -255,12 +264,18 @@ async function fetchGuarded(url: string, init?: RequestInit, timeoutMs?: number)
   const reads = (init?.method ?? "GET") === "GET";
   const retries = reads ? 1 : 0;
   timeoutMs ??= reads ? 4_000 : 60_000;
+  // Another tab may have signed someone else in: the server then refuses.
+  const headers = new Headers(init?.headers);
+  const user = routing.user();
+  if (user) headers.set("X-Tessagraph-User", user);
   return withSlot(async () => {
     for (let attempt = 0; ; attempt++) {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), timeoutMs);
       try {
-        return await fetch(url, { ...init, signal: ctrl.signal });
+        const resp = await fetch(url, { ...init, headers, signal: ctrl.signal });
+        if (resp.status === 401 && !SIGNING_IN.includes(url)) routing.onSignedOut();
+        return resp;
       } catch (err) {
         const aborted = err instanceof DOMException && err.name === "AbortError";
         if (aborted && attempt < retries) continue;
@@ -312,13 +327,46 @@ export interface ProjectInfoDto {
   id: string;
   name: string;
   default?: boolean;
+  /** Role of the person who asks, on a server with accounts. */
+  role?: Role;
 }
+
+export type Role = "reader" | "author" | "reviewer" | "admin";
 
 export interface ProjectsDto {
   multi_project_mode: boolean;
   default_id: string;
   projects: ProjectInfoDto[];
 }
+
+/** Someone with an account. */
+export interface PersonDto {
+  login: string;
+  name: string;
+  server_admin: boolean;
+  /** Signs in through the identity provider: no password here. */
+  external: boolean;
+}
+
+const post = <T>(path: string, body: unknown): Promise<T> =>
+  fetchGuarded(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  }).then((r) => json<T>(r));
+
+/** Signing in and out: the same for every project. */
+export const sessionApi = {
+  me: () =>
+    fetchGuarded("/api/auth/me").then((r) =>
+      json<{ accounts: boolean; provider?: boolean; user?: PersonDto | null }>(r)),
+  signIn: (login: string, password: string) => post<{ user: PersonDto }>("/api/auth/login", { login, password }),
+  accept: (invitation: string, password: string) =>
+    post<{ user: PersonDto }>("/api/auth/invitation", { invitation, password }),
+  signOut: () => post<{ ok: boolean }>("/api/auth/logout", {}),
+  changePassword: (current: string, password: string) =>
+    post<{ user: PersonDto }>("/api/auth/password", { current, password }),
+};
 
 export const api = {
   /** v0.1.11 — projects: registry level, NEVER scoped. Goes through the

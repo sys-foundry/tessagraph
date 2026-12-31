@@ -8,6 +8,10 @@ minor version may change file formats or commands.
 
 ### Added
 
+- Accounts, with local passwords or an identity provider (OpenID Connect, tested
+  with Kanidm), a role per project, API tokens and a journal that shows later
+  changes. See [Accounts, roles and journal](docs/accounts.md).
+- `forbid_own_approval` in the project configuration.
 - `tessagraph links accept`, and **Accept** next to a link in the web interface:
   say that a link still holds after its target has changed.
 - The Review tab lists the decisions taken on the object.
@@ -19,6 +23,8 @@ minor version may change file formats or commands.
 
 ### Changed
 
+- `serve --host` beyond this machine and `serve --allow-host` now need `--accounts`,
+  or `--no-auth` when a proxy already authenticates every user.
 - The review file has a SHA-384 digest and an HMAC-SHA-384 seal. The digests and
   seals of 0.1.0 can still be verified. The signing key stays the same, but its
   short name changes, since it is now derived with SHA-384.

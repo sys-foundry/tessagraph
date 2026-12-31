@@ -195,6 +195,10 @@ CREATE TABLE IF NOT EXISTS audit(
   uid INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL DEFAULT '', actor TEXT NOT NULL,
   action TEXT NOT NULL, item_id TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS writers(
+  target TEXT PRIMARY KEY, actor TEXT NOT NULL
+) WITHOUT ROWID;
 "#;
 
 /// Column that the decisions of version 0.1.0 do not have.

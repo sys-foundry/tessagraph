@@ -3,7 +3,7 @@
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PropertiesPanel from "../components/PropertiesPanel.vue";
-import { routing, type ItemDto, type LinkStateDto } from "../api";
+import { routing, type ItemDto, type LinkStateDto, type Role } from "../api";
 import { editField, store } from "../store";
 
 const sent: { path: string; body: Record<string, unknown> }[] = [];
@@ -139,5 +139,26 @@ describe("link to check", () => {
     const view = await panel();
     expect(view.find(".linknote").text()).toContain("does not exist");
     expect(view.find("button.linkaccept").exists()).toBe(false);
+  });
+});
+
+describe("roles", () => {
+  afterEach(() => {
+    store.projects = [];
+  });
+
+  it("offers a decision to a reviewer, and the acceptance of a link to an author", async () => {
+    states = [{ rel: "verified_by", to: "TC-1", state: "changed", accepted_revision: 1, current: "r2@sha384-x" }];
+    const offered = async (role: Role): Promise<[boolean, boolean]> => {
+      store.projects = [{ id: "p1", name: "P", role }];
+      const links = await panel();
+      const review = await panel("Review");
+      const buttons = review.findAll(".dec-approve, .dec-relu, .dec-refuse");
+      expect(buttons).toHaveLength(3);
+      return [links.find(".linkaccept").exists(), buttons.every((b) => b.attributes("disabled") === undefined)];
+    };
+    expect(await offered("reader")).toEqual([false, false]);
+    expect(await offered("author")).toEqual([true, false]);
+    expect(await offered("reviewer")).toEqual([true, true]);
   });
 });

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted } from "vue";
-import { store, saveNow, toggleSplit } from "./store";
+import { computed, onMounted, onUnmounted } from "vue";
+import { boot, store, saveNow, toggleSplit } from "./store";
 import Topbar from "./components/Topbar.vue";
 import SidebarLeft from "./components/SidebarLeft.vue";
 import PropertiesPanel from "./components/PropertiesPanel.vue";
@@ -11,8 +11,17 @@ import ProjectPanels from "./components/ProjectPanels.vue";
 import DocumentView from "./views/DocumentView.vue";
 import GridView from "./views/GridView.vue";
 import DiagramView from "./views/DiagramView.vue";
+import SignIn from "./components/SignIn.vue";
+import AccountMenu from "./components/AccountMenu.vue";
+import { session, signInNeeded } from "./session";
+
+/** Nothing is loaded before someone signs in; a page whose session ends stays
+ * under the form, with its edits. */
+const waiting = computed(() => session.accounts && (session.user === null || session.invitation !== ""));
+const noProject = computed(() => session.accounts && store.projects.length === 0);
 
 function onKeydown(e: KeyboardEvent): void {
+  if (signInNeeded() || noProject.value) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
     e.preventDefault();
     void saveNow();
@@ -24,12 +33,38 @@ function onKeydown(e: KeyboardEvent): void {
     toggleSplit();
   }
 }
+const reload = (): void => location.reload();
 onMounted(() => window.addEventListener("keydown", onKeydown));
 onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 </script>
 
 <template>
-  <div class="relative flex h-full flex-col">
+  <main v-if="session.unreachable" class="unreachable m-auto max-w-md p-6 text-center">
+    <h1 class="text-lg font-semibold">The server does not answer</h1>
+    <button type="button" class="mt-4 h-9 rounded border border-line bg-surface px-4 text-sm" @click="reload">Try again</button>
+  </main>
+  <SignIn v-if="signInNeeded()" @ready="boot()" />
+  <div v-if="waiting || session.unreachable" />
+  <div v-else-if="noProject" class="noproject flex h-full flex-col">
+    <header class="flex h-11 items-center justify-between border-b border-line bg-surface px-3">
+      <span class="text-sm font-semibold tracking-tight">Tessagraph</span><AccountMenu />
+    </header>
+    <main class="m-auto max-w-md p-6 text-center">
+      <template v-if="store.status === 'No project'">
+        <h1 class="text-lg font-semibold">No project is open to you yet</h1>
+        <p class="mt-2 text-sm text-ink-soft">
+          Ask an administrator for a role in a project, and give them your login: <strong>{{ session.user?.login }}</strong>.
+        </p>
+        <p v-if="session.user?.server_admin" class="mt-2 text-sm text-ink-soft">
+          You administer this server. That gives no access to the projects: give yourself a role in one first.
+        </p>
+      </template>
+      <p v-else class="text-sm text-ink-soft">{{ store.status || "Loading…" }}</p>
+      <button v-if="store.status" type="button" class="mt-4 h-9 rounded border border-line bg-surface px-4 text-sm" @click="boot()">Check again</button>
+    </main>
+  </div>
+  <!-- Under the sign-in form, the keyboard must not reach the document. -->
+  <div v-else class="workspace relative flex h-full flex-col" :inert="signInNeeded()">
     <Topbar />
     <div class="flex min-h-0 flex-1">
       <SidebarLeft v-if="store.leftOpen" />
