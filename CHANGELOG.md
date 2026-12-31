@@ -8,12 +8,18 @@ minor version may change file formats or commands.
 
 ### Added
 
+- Accounts, with local passwords or an identity provider (OpenID Connect, tested
+  with Kanidm), a role per project, API tokens and a journal that shows later
+  changes. See [Accounts, roles and journal](docs/accounts.md).
+- `forbid_own_approval` in the project configuration.
 - Traceability table by pages (`GET /api/trace/linked`), and link targets
   proposed while you type (`GET /api/suggest`).
 - Opening a search result scrolls to the object.
 
 ### Changed
 
+- `serve --host` beyond this machine and `serve --allow-host` now need `--accounts`,
+  or `--no-auth` when a proxy already authenticates every user.
 - The web server answers a hundred people on a million objects: see
   [Benchmark](docs/benchmark.md#many-people-at-once).
 - The web interface loads and draws what is on screen only. The grid of all
