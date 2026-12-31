@@ -1,91 +1,103 @@
 // SPIKE-49: full-text search — Tantivy engine (Rust equivalent of Apache
 // Lucene), Lucene-like syntax: term, "phrase", field:val, AND/OR/NOT, x*.
 //
-// MIGRATION-TESSAGRAPH: the Tantivy index is a SHARED STATE (`App.search`,
-// in RAM) — built once at startup, updated on each
-// write (`reindex_item`): a created or modified item is immediately
-// searchable, without per-request rebuild or client retry.
+// The Tantivy index is a shared state (`App.search`, in RAM): built once at
+// startup, then updated with the items that change. A question reads the last
+// committed version and waits for nobody.
 use crate::App;
 use anyhow::{bail, Result};
-use std::collections::HashMap;
+use std::sync::Mutex;
 use tantivy::collector::TopDocs;
 use tantivy::query::QueryParser;
 use tantivy::schema::*;
+use tantivy::{IndexReader, IndexWriter, ReloadPolicy, Searcher, TantivyDocument, Term};
 use tessagraph_core::model::WorkItem;
+use tessagraph_core::store::Project;
 use tessagraph_dto::{SearchHitDto, SearchResultsDto};
 
-/// Shared (RAM) search index + body texts for snippets.
+/// Memory of the writer before it makes a segment.
+const WRITER_BYTES: usize = 60_000_000;
+
+/// Shared (RAM) search index. It finds and ranks; the titles and the texts that
+/// are shown come from the project.
 pub struct SearchState {
     idx: tantivy::Index,
-    writer: tantivy::IndexWriter,
+    reader: IndexReader,
+    writer: Mutex<IndexWriter>,
     f_id: Field,
     f_title: Field,
     f_body: Field,
     f_attrs: Field,
-    bodies: HashMap<String, String>,
-}
-
-fn doc_for(
-    it: &WorkItem,
-    f_id: Field,
-    f_title: Field,
-    f_body: Field,
-    f_attrs: Field,
-) -> tantivy::TantivyDocument {
-    let mut d = tantivy::TantivyDocument::default();
-    let attrs_text = it.attrs.values().cloned().collect::<Vec<_>>().join(" ");
-    d.add_text(f_id, it.id.as_str());
-    d.add_text(f_title, it.title.as_str());
-    if !it.body.is_empty() {
-        d.add_text(f_body, it.body.as_str());
-    }
-    if !attrs_text.is_empty() {
-        d.add_text(f_attrs, attrs_text.as_str());
-    }
-    d
 }
 
 impl SearchState {
     /// Initial build — once, at server startup.
-    pub fn from_project(project: &tessagraph_core::store::Project) -> Result<Self> {
+    pub fn from_project(project: &Project) -> Result<Self> {
         let mut builder = Schema::builder();
         let f_id = builder.add_text_field("id", STRING | STORED);
-        let f_title = builder.add_text_field("title", TEXT | STORED);
+        let f_title = builder.add_text_field("title", TEXT);
         let f_body = builder.add_text_field("body", TEXT);
         let f_attrs = builder.add_text_field("attrs", TEXT);
-        let schema = builder.build();
-        let idx = tantivy::Index::create_in_ram(schema);
-        let mut writer = idx.writer(15_000_000)?;
-        let mut bodies = HashMap::new();
-        for it in project.items.values() {
-            writer.add_document(doc_for(it, f_id, f_title, f_body, f_attrs))?;
-            bodies.insert(it.id.clone(), it.body.clone());
-        }
-        writer.commit()?;
-        Ok(SearchState {
+        let idx = tantivy::Index::create_in_ram(builder.build());
+        let state = SearchState {
+            reader: idx
+                .reader_builder()
+                .reload_policy(ReloadPolicy::Manual)
+                .try_into()?,
+            writer: Mutex::new(idx.writer(WRITER_BYTES)?),
             idx,
-            writer,
             f_id,
             f_title,
             f_body,
             f_attrs,
-            bodies,
-        })
+        };
+        state.write(project.items.values(), &[])?;
+        Ok(state)
     }
 
-    /// Incremental update after a write: the old document is
-    /// replaced and committed — the next search sees the item.
-    pub fn reindex_item(&mut self, item: &WorkItem) -> Result<()> {
-        let term = tantivy::Term::from_field_text(self.f_id, &item.id);
-        self.writer.delete_term(term);
-        self.writer
-            .add_document(doc_for(item, self.f_id, self.f_title, self.f_body, self.f_attrs))?;
-        self.writer.commit()?;
-        self.bodies.insert(item.id.clone(), item.body.clone());
+    fn document(&self, it: &WorkItem) -> TantivyDocument {
+        let mut d = TantivyDocument::default();
+        d.add_text(self.f_id, &it.id);
+        d.add_text(self.f_title, &it.title);
+        if !it.body.is_empty() {
+            d.add_text(self.f_body, &it.body);
+        }
+        if !it.attrs.is_empty() {
+            let attrs: Vec<&str> = it.attrs.values().map(String::as_str).collect();
+            d.add_text(self.f_attrs, attrs.join(" "));
+        }
+        d
+    }
+
+    fn write<'a>(&self, items: impl Iterator<Item = &'a WorkItem>, gone: &[&str]) -> Result<()> {
+        let mut writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        for id in gone {
+            writer.delete_term(Term::from_field_text(self.f_id, id));
+        }
+        for item in items {
+            writer.add_document(self.document(item))?;
+        }
+        writer.commit()?;
+        self.reader.reload()?;
         Ok(())
     }
 
-    fn query(&self, q: &str) -> Result<SearchResultsDto> {
+    /// Replace the items that changed and forget those that are gone: the next
+    /// search sees it.
+    pub fn update(&self, changed: &[&WorkItem], removed: &[String]) -> Result<()> {
+        let mut gone: Vec<&str> = removed.iter().map(String::as_str).collect();
+        gone.extend(changed.iter().map(|item| item.id.as_str()));
+        self.write(changed.iter().copied(), &gone)
+    }
+
+    /// The last committed version of the index.
+    pub fn searcher(&self) -> Searcher {
+        self.reader.searcher()
+    }
+
+    /// The titles and the texts of a version of the project are those that its
+    /// `searcher` found.
+    fn query(&self, project: &Project, searcher: &Searcher, q: &str) -> Result<SearchResultsDto> {
         let parser = QueryParser::for_index(
             &self.idx,
             vec![self.f_id, self.f_title, self.f_body, self.f_attrs],
@@ -94,32 +106,19 @@ impl SearchState {
             Ok(qq) => qq,
             Err(_) => bail!("invalid search query"),
         };
-        let reader = self.idx.reader()?;
-        let searcher = reader.searcher();
         let hits = searcher.search(&query, &TopDocs::with_limit(50).order_by_score())?;
         let mut rows = Vec::new();
         for (score, addr) in hits {
-            let doc: tantivy::TantivyDocument = searcher.doc(addr)?;
-            let id = doc
-                .get_first(self.f_id)
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let title = doc
-                .get_first(self.f_title)
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let snippet = self
-                .bodies
-                .get(&id)
-                .map(|b| b.split_whitespace().collect::<Vec<_>>().join(" "))
-                .unwrap_or_default();
-            let snippet: String = snippet.chars().take(160).collect();
+            let doc: TantivyDocument = searcher.doc(addr)?;
+            let id = doc.get_first(self.f_id).and_then(|v| v.as_str()).unwrap_or("");
+            // Removed since this version of the index.
+            let Some(item) = project.items.get(id) else {
+                continue;
+            };
             rows.push(SearchHitDto {
-                id,
-                title,
-                snippet,
+                id: item.id.clone(),
+                title: item.title.clone(),
+                snippet: snippet(&item.body),
                 score,
             });
         }
@@ -127,36 +126,87 @@ impl SearchState {
     }
 }
 
-pub fn search_all(app: &App, raw_query: &str) -> Result<String> {
-    let mut q = String::new();
-    for pair in raw_query.split('&').filter(|p| !p.is_empty()) {
-        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-        if k == "q" {
-            q = crate::urldecode(v);
+/// First words of a text, on one line.
+fn snippet(body: &str) -> String {
+    let mut out = String::new();
+    // Every word that starts within the first 160 characters is there.
+    for word in body.split_whitespace().take(160) {
+        if !out.is_empty() {
+            out.push(' ');
         }
+        out.push_str(word);
     }
+    out.chars().take(160).collect()
+}
+
+pub fn search_all(app: &App, raw_query: &str) -> Result<String> {
+    let q = crate::param(raw_query, "q").unwrap_or_default();
     if q.trim().is_empty() {
         return Ok(serde_json::to_string(&SearchResultsDto { rows: vec![] })?);
     }
-    crate::cached_project(app)?;
-    let st = app.search.lock().unwrap_or_else(|e| e.into_inner());
-    Ok(serde_json::to_string(&st.query(&q)?)?)
+    let view = crate::state::current(app)?;
+    let state = app.search.read().unwrap_or_else(|e| e.into_inner()).clone();
+    let found = state.query(&view.project, &view.searcher, &q)?;
+    Ok(serde_json::to_string(&found)?)
+}
+
+/// Number of items proposed while a link target is typed.
+const SUGGESTIONS: usize = 20;
+
+/// Items whose identifier starts with what is typed, then those that a search
+/// finds. The order of the items gives the first ones without reading the rest.
+pub fn suggest(app: &App, raw_query: &str) -> Result<String> {
+    let typed = crate::param(raw_query, "q")
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let mut rows: Vec<SearchHitDto> = Vec::new();
+    if !typed.is_empty() {
+        let view = crate::state::current(app)?;
+        // An identifier is written in capitals, unless the project chose its
+        // prefixes otherwise.
+        let mut heads = vec![
+            typed.to_ascii_uppercase(),
+            typed.clone(),
+            typed.to_ascii_lowercase(),
+        ];
+        heads.sort_unstable();
+        heads.dedup();
+        for head in heads {
+            let named = view.project.items.range(head.clone()..);
+            rows.extend(
+                named
+                    .take_while(|(id, _)| id.starts_with(&head))
+                    .take(SUGGESTIONS - rows.len())
+                    .map(|(id, item)| SearchHitDto {
+                        id: id.clone(),
+                        title: item.title.clone(),
+                        snippet: String::new(),
+                        score: 0.0,
+                    }),
+            );
+        }
+        let state = app.search.read().unwrap_or_else(|e| e.into_inner()).clone();
+        // What is typed may not be a complete question yet.
+        if let Ok(found) = state.query(&view.project, &view.searcher, &typed) {
+            for hit in found.rows {
+                if rows.len() < SUGGESTIONS && !rows.iter().any(|row| row.id == hit.id) {
+                    rows.push(hit);
+                }
+            }
+        }
+    }
+    Ok(serde_json::to_string(&SearchResultsDto { rows })?)
 }
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
+    use super::snippet;
 
     #[test]
-    fn snippet_tronque_a_160() {
-        let body = "word ".repeat(100);
-        let snippet: String = body
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .chars()
-            .take(160)
-            .collect();
-        assert!(snippet.chars().count() <= 160);
+    fn a_snippet_is_one_line_of_160_characters() {
+        assert_eq!(snippet("one\n\n  two\tthree "), "one two three");
+        assert_eq!(snippet(&"é ".repeat(500)).chars().count(), 160);
+        assert_eq!(snippet(&"x".repeat(500)).len(), 160);
     }
 }

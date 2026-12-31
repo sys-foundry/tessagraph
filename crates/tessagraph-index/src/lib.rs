@@ -142,6 +142,9 @@ CREATE TABLE IF NOT EXISTS items(
   body     TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS items_kind   ON items(kind, status);
+-- A page of a kind or of a status comes sorted, without reading the others.
+CREATE INDEX IF NOT EXISTS items_kind_id   ON items(kind, id);
+CREATE INDEX IF NOT EXISTS items_status_id ON items(status, id);
 CREATE INDEX IF NOT EXISTS items_doc_nocase ON items(doc COLLATE NOCASE);
 -- One uid per identifier, for ever: the history refers to it, so it survives
 -- the item and never goes to another one.
@@ -191,6 +194,10 @@ CREATE TABLE IF NOT EXISTS audit(
   uid INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL DEFAULT '', actor TEXT NOT NULL,
   action TEXT NOT NULL, item_id TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS writers(
+  target TEXT PRIMARY KEY, actor TEXT NOT NULL
+) WITHOUT ROWID;
 "#;
 
 impl Index {
@@ -405,6 +412,9 @@ impl Index {
             "owner" => "i.owner",
             "kind" => "i.kind",
             "revision" => "i.revision",
+            // A document is a small part of the project: its rows are found first,
+            // then sorted. Walking through every id in order would read them all.
+            _ if q.doc.is_some() => "+i.id",
             _ => "i.id",
         };
         let dir = if q.desc { "DESC" } else { "ASC" };
@@ -784,25 +794,44 @@ impl Index {
 
     /// Refresh one item after an in-place edit (pointer for the server).
     pub fn reindex_path(&mut self, path: &Path) -> Result<()> {
-        let text = std::fs::read_to_string(path)?;
-        let item = WorkItem::parse(&text)?;
-        let meta = std::fs::metadata(path)?;
-        let mtime = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_nanos() as i64 / 1000)
-            .unwrap_or(0);
-        let hash = sha384(&text);
+        self.follow(&[path.to_path_buf()], &[])
+    }
+
+    /// Bring the index up to date when the files that moved are known: those
+    /// that were written, and the items that are gone. `sync` finds them by
+    /// itself, but it looks at every file. Nothing changes if one of them
+    /// cannot be read.
+    pub fn follow(&mut self, written: &[PathBuf], removed: &[String]) -> Result<()> {
         let tx = self.conn.transaction()?;
-        upsert(
-            &tx,
-            &item,
-            &path.to_string_lossy(),
-            meta.len() as i64,
-            mtime,
-            &hash,
-        )?;
+        for id in removed {
+            tx.execute(
+                "DELETE FROM attrs WHERE uid = (SELECT uid FROM items WHERE id = ?1)",
+                params![id],
+            )?;
+            tx.execute(
+                "DELETE FROM links WHERE uid = (SELECT uid FROM items WHERE id = ?1)",
+                params![id],
+            )?;
+            tx.execute("DELETE FROM items WHERE id = ?1", params![id])?;
+        }
+        for path in written {
+            let meta = std::fs::metadata(path)?;
+            let text = std::fs::read_to_string(path)?;
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos() as i64 / 1000)
+                .unwrap_or(0);
+            upsert(
+                &tx,
+                &WorkItem::parse(&text)?,
+                &path.to_string_lossy(),
+                meta.len() as i64,
+                mtime,
+                &sha384(&text),
+            )?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -948,10 +977,11 @@ fn filters(q: &Query) -> String {
                 .map(|k| format!("'{}'", esc(k)))
                 .collect::<Vec<_>>()
                 .join(", ");
-            where_parts.push(format!(
-                "(i.doc = '{}' COLLATE NOCASE OR (i.doc = '' AND i.kind IN ({kinds})))",
-                esc(doc)
-            ));
+            // Written so that `items_doc_nocase` finds the rows: SQLite reads the
+            // whole table for an `OR` of the two cases.
+            let doc = esc(doc);
+            where_parts.push(format!("i.doc COLLATE NOCASE IN ('{doc}', '')"));
+            where_parts.push(format!("(i.doc = '{doc}' COLLATE NOCASE OR i.kind IN ({kinds}))"));
         }
     }
     if let Some(text) = &q.text {

@@ -79,10 +79,24 @@ export interface SearchHit {
   snippet?: string;
 }
 
-export interface TraceAnalysis {
-  cycles: string[][];
-  orphans: string[];
+/** How many there are: the lists themselves can hold most of the project. */
+export interface TraceCounts {
+  cycles: number;
+  orphans: number;
 }
+
+/** Which rows of the grid to read, and where to start. */
+export interface ItemsQuery {
+  doc?: string;
+  kind?: string;
+  status?: string;
+  /** The statements come only when asked for. */
+  bodies?: boolean;
+  offset?: number;
+}
+
+/** Rows of one answer: the most that the server gives. */
+const PAGE = 2_000;
 
 export interface BaselineRowDto {
   name: string;
@@ -190,7 +204,13 @@ export interface PatchBody {
 /** v0.1.11 — multi-project routing: `projectId` set by the store at boot
  * and on every switch; all business requests go under
  * `/api/p/<projectId>/...`. Empty -> `/api` (default project). */
-export const routing = { projectId: "" };
+export const routing = {
+  projectId: "",
+  /** Login of the person this page was made for. */
+  user: (): string => "",
+  /** Called when the server no longer knows who asks, or knows someone else. */
+  onSignedOut: (): void => {},
+};
 const base = (): string => (routing.projectId ? `/api/p/${routing.projectId}` : "/api");
 /** Business fetch: automatic per-project prefix. */
 /** v0.1.11 — concurrency limiter: the boot fires ~30 requests in
@@ -215,6 +235,9 @@ async function withSlot<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+/** A refusal here is about what was typed, not about the session. */
+const SIGNING_IN = ["/api/auth/login", "/api/auth/invitation"];
+
 /** v0.1.11 — guarded fetch: timeout (abort), then ONE replay on a healthy
  * socket. Only reads are replayed: a write whose answer is late may well
  * have been done, and sending it again would do it twice. */
@@ -222,12 +245,18 @@ async function fetchGuarded(url: string, init?: RequestInit, timeoutMs?: number)
   const reads = (init?.method ?? "GET") === "GET";
   const retries = reads ? 1 : 0;
   timeoutMs ??= reads ? 4_000 : 60_000;
+  // Another tab may have signed someone else in: the server then refuses.
+  const headers = new Headers(init?.headers);
+  const user = routing.user();
+  if (user) headers.set("X-Tessagraph-User", user);
   return withSlot(async () => {
     for (let attempt = 0; ; attempt++) {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), timeoutMs);
       try {
-        return await fetch(url, { ...init, signal: ctrl.signal });
+        const resp = await fetch(url, { ...init, headers, signal: ctrl.signal });
+        if (resp.status === 401 && !SIGNING_IN.includes(url)) routing.onSignedOut();
+        return resp;
       } catch (err) {
         const aborted = err instanceof DOMException && err.name === "AbortError";
         if (aborted && attempt < retries) continue;
@@ -279,13 +308,46 @@ export interface ProjectInfoDto {
   id: string;
   name: string;
   default?: boolean;
+  /** Role of the person who asks, on a server with accounts. */
+  role?: Role;
 }
+
+export type Role = "reader" | "author" | "reviewer" | "admin";
 
 export interface ProjectsDto {
   multi_project_mode: boolean;
   default_id: string;
   projects: ProjectInfoDto[];
 }
+
+/** Someone with an account. */
+export interface PersonDto {
+  login: string;
+  name: string;
+  server_admin: boolean;
+  /** Signs in through the identity provider: no password here. */
+  external: boolean;
+}
+
+const post = <T>(path: string, body: unknown): Promise<T> =>
+  fetchGuarded(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  }).then((r) => json<T>(r));
+
+/** Signing in and out: the same for every project. */
+export const sessionApi = {
+  me: () =>
+    fetchGuarded("/api/auth/me").then((r) =>
+      json<{ accounts: boolean; provider?: boolean; user?: PersonDto | null }>(r)),
+  signIn: (login: string, password: string) => post<{ user: PersonDto }>("/api/auth/login", { login, password }),
+  accept: (invitation: string, password: string) =>
+    post<{ user: PersonDto }>("/api/auth/invitation", { invitation, password }),
+  signOut: () => post<{ ok: boolean }>("/api/auth/logout", {}),
+  changePassword: (current: string, password: string) =>
+    post<{ user: PersonDto }>("/api/auth/password", { current, password }),
+};
 
 export const api = {
   /** v0.1.11 — projects: registry level, NEVER scoped. Goes through the
@@ -312,25 +374,22 @@ export const api = {
         title: d.title ?? d.doc?.title ?? "",
         sections: d.sections ?? [],
       })),
-  items: () =>
-    jfetch("/items").then((r) => json<GridItemsDto>(r)),
-  /** v0.1.15 — exhaustive grid: the server paginates /items (default 200,
-   * max 2,000 per call); we loop `offset` until `total` is exhausted so
-   * the Grid View shows ALL items (RevoGrid virtualizes the
-   * rows). The 2,000/call bound is respected (never bypassed). The
-   * statements come only with `bodies`. */
-  itemsAll: async (bodies = false): Promise<GridItemsDto> => {
-    const PAGE = 2_000;
-    const query = `limit=${PAGE}${bodies ? "&bodies=1" : ""}`;
-    const first = await jfetch(`/items?${query}`).then((r) => json<GridItemsDto>(r));
-    const out = [...first.items];
-    const total = first.total ?? out.length;
-    while (out.length < total) {
-      const page = await jfetch(`/items?${query}&offset=${out.length}`).then((r) => json<GridItemsDto>(r));
-      if (!page.items.length) break;
-      out.push(...page.items);
+  /** One page of the grid, with the total of the rows that match. */
+  items: (q: ItemsQuery = {}) => {
+    const params = new URLSearchParams({ limit: String(PAGE) });
+    for (const [name, value] of Object.entries(q)) {
+      if (value) params.set(name, value === true ? "1" : String(value));
     }
-    return { items: out, total };
+    return jfetch(`/items?${params}`).then((r) => json<GridItemsDto>(r));
+  },
+  /** Every row of a document, page after page. */
+  docItems: async (doc: string): Promise<ItemDto[]> => {
+    const out: ItemDto[] = [];
+    for (;;) {
+      const page = await api.items({ doc, offset: out.length });
+      out.push(...page.items);
+      if (!page.items.length || out.length >= (page.total ?? 0)) return out;
+    }
   },
   item: (id: string, from = base()) =>
     jfetch(`item/${encodeURIComponent(id)}`, undefined, from).then((r) =>
@@ -340,8 +399,11 @@ export const api = {
     jfetch(`search?q=${encodeURIComponent(q)}`).then((r) =>
       json<{ rows: SearchHit[] }>(r),
     ),
+  /** Targets for a link: by identifier first, then by words. */
+  suggest: (q: string) =>
+    jfetch(`suggest?q=${encodeURIComponent(q)}`).then((r) => json<{ rows: SearchHit[] }>(r)),
   trace: () =>
-    jfetch("/trace/analysis").then((r) => json<TraceAnalysis>(r)),
+    jfetch("/trace/analysis?counts=1").then((r) => json<TraceCounts>(r)),
   linkrels: () =>
     jfetch("/linkrels").then((r) => json<LinkRelsDto>(r)),
   baselines: () =>
@@ -352,9 +414,6 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name }),
     }).then((r) => json<Record<string, unknown>>(r)),
-  /** v0.1.6 — composite UIDs (id -> `type-context-number`, like the PDF). */
-  uidmap: () =>
-    jfetch("/uidmap").then((r) => json<Record<string, string>>(r)),
   /** v0.1.8 — nested workspaces (recursive tree; the server normalizes
    * the legacy `folders` format on read). */
   doctree: () => jfetch("/doctree").then((r) => json<{ nodes?: unknown[] }>(r)),

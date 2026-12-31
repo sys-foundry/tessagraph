@@ -12,6 +12,7 @@
     clippy::cast_sign_loss,
     clippy::cast_possible_wrap
 )]
+mod account;
 mod mcp;
 mod spell;
 use anyhow::{bail, Context, Result};
@@ -338,11 +339,11 @@ enum Cmd {
     Serve {
         #[arg(long, default_value_t = 7801)]
         port: u16,
-        /// Address to listen on. The API has no authentication: keep the
-        /// default unless an authenticating proxy protects the server.
+        /// Address to listen on. Another one than this computer needs
+        /// `--accounts`, or `--no-auth`
         #[arg(long, default_value = "127.0.0.1")]
         host: std::net::IpAddr,
-        /// Public address of the authenticating proxy, on top of `localhost`
+        /// Public address of the server, behind its proxy, on top of `localhost`
         /// and plain addresses: `alm.example.org` stands for
         /// `https://alm.example.org`. Give the scheme or the port when they
         /// differ. Repeatable.
@@ -351,6 +352,16 @@ enum Cmd {
         /// Serve every project found in this directory, instead of `--root`
         #[arg(long)]
         projects_dir: Option<PathBuf>,
+        #[command(flatten)]
+        access: account::AccessArgs,
+    },
+    /// Manage the accounts, roles and journal of a server
+    Account {
+        /// The accounts file given to `serve --accounts`
+        #[arg(long, value_name = "FILE")]
+        accounts: PathBuf,
+        #[command(subcommand)]
+        cmd: account::AccountCmd,
     },
     /// Export a document as Excel (.xlsx) — one sheet, frozen header
     ExportXlsx {
@@ -630,33 +641,28 @@ fn run(cli: Cli) -> Result<()> {
             let _lock = Project::lock(&cli.root)?;
             let project = Project::load(&cli.root)?;
             let kind = Kind::from_str(&kind)?;
-            // Object-level context first; the document's is only a default.
-            let ctx = if !context.trim().is_empty() {
-                context.trim().to_ascii_uppercase()
-            } else {
-                project.doc_context(&doc).to_ascii_uppercase()
-            };
-            let id = project.next_id(kind, &ctx);
-            let pid = project.next_pid();
-            let mut item = ac::WorkItem::new(&id, kind, title);
-            item.pid = pid.clone();
-            item.context = if context.trim().is_empty() {
-                String::new()
-            } else {
-                context.trim().to_ascii_uppercase()
-            };
-            item.doc = doc;
-            item.section = section;
-            item.owner = owner;
-            for pair in attrs {
-                let (k, v) = pair
-                    .split_once('=')
-                    .with_context(|| format!("attribute `{pair}` must be KEY=VALUE"))?;
-                item.attrs.insert(k.trim().to_string(), v.trim().to_string());
-            }
-            project.save_new(&item)?;
-            println!("{}  {}", id, item.title);
-            println!("    {} · {}", item.id, project.item_path(&id).display());
+            let attrs = attrs
+                .iter()
+                .map(|pair| {
+                    let (k, v) = pair
+                        .split_once('=')
+                        .with_context(|| format!("attribute `{pair}` must be KEY=VALUE"))?;
+                    Ok((k.trim().to_string(), v.trim().to_string()))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let item = project.create(
+                kind,
+                tessagraph_core::store::NewItem {
+                    title,
+                    doc,
+                    section,
+                    owner,
+                    context,
+                    attrs,
+                },
+            )?;
+            println!("{}  {}", item.id, item.title);
+            println!("    {} · {}", item.id, project.item_path(&item.id).display());
             Ok(())
         }
 
@@ -1618,12 +1624,9 @@ fn run(cli: Cli) -> Result<()> {
             host,
             allowed_hosts,
             projects_dir,
+            access,
         } => {
-            let listen = tessagraph_server::Listen {
-                host,
-                port,
-                allowed_hosts,
-            };
+            let listen = access.listen(host, port, allowed_hosts)?;
             if let Some(dir) = projects_dir {
                 let dir = std::env::current_dir()?.join(&dir).canonicalize().unwrap_or(dir);
                 tessagraph_server::serve_projects(dir, listen)
@@ -1635,6 +1638,8 @@ fn run(cli: Cli) -> Result<()> {
                 tessagraph_server::serve(root, listen)
             }
         }
+
+        Cmd::Account { accounts, cmd } => account::run(&accounts, cmd),
 
         Cmd::Ui { doc, out } => {
             let root = std::env::current_dir()?

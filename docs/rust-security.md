@@ -62,7 +62,10 @@ copy of `tiny_http` is outside the workspace.
 | Writing | Object files are written to a temporary file, then renamed, so a power cut does not leave half a file |
 | Seal key | Created with permissions `0600`, ignored by git, never replaced once it exists |
 | Web page | Strict content security policy; no resource from another site |
-| Network | `127.0.0.1` by default; [no authentication](user-manual.md#exposing-the-server) |
+| Network | `127.0.0.1` by default. A server that others can reach needs [accounts](accounts.md), or an explicit `--no-auth` |
+| Roles | Checked for each request. A route without a decision needs the highest role |
+| Accounts file | Permissions `0600`; refused inside a project. It holds no secret in clear: sessions, tokens and invitations are kept as SHA-384 hashes |
+| Session | Cookie `HttpOnly` and `SameSite=Lax`, 8 hours; `Secure` with an HTTPS address |
 | PostgreSQL | Encrypted, with certificate verification. `sslmode=disable` and `TESSAGRAPH_PG_VERIFY=0` print a warning |
 | SQLite | `trusted_schema=OFF`, `foreign_keys=ON`, `cell_size_check=ON` |
 
@@ -84,10 +87,15 @@ Add a line here in the same pull request as a new dependency.
 | `postgres`, `postgres-openssl`, `openssl` | PostgreSQL | Synchronous client. TLS comes from OpenSSL, in C; its own binding is needed to choose the key exchange |
 | `tantivy` | Full-text search | Rust library, no separate service |
 | `petgraph` | Link analysis | Proven graph algorithms |
+| `imbl` | Project in memory | Maps whose copy is immediate and shares what did not change. MPL-2.0, used unmodified |
+| `rayon` | Reading the files at the start | Spreads the work over the processors |
 | `similar` | Redlines | Text comparison |
 | `svg` | Diagrams | Produces valid SVG |
 | `calamine`, `rust_xlsxwriter` | Excel | Reading and writing, in Rust |
 | `sha2` | Hashes | RustCrypto implementation |
+| `pbkdf2`, `getrandom`, `subtle` | Passwords and secrets | RustCrypto and its companions: password hash, random bytes of the system, comparison in constant time |
+| `openidconnect` | Sign-in with an identity provider | Checks the ID token (signature, issuer, audience, nonce), which must not be written by hand |
+| `ureq`, `rustls`, `rustls-native-certs` | HTTPS towards the identity provider | Synchronous client; the only TLS in Rust with ML-KEM-1024. Its AWS-LC provider is C and assembly |
 | `walkdir` | Project files | Walks through folders |
 | `craft-atomic`, `craft-jsonrpc` | Safe writes, automation messages | From `storytold/craft-libs`, at a fixed revision; MIT or Apache-2.0 |
 

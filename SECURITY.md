@@ -26,11 +26,12 @@ it affects Tessagraph.
 
 ## Known limits
 
-These are documented limits of version 0.1, not vulnerabilities:
+These are documented limits, not vulnerabilities:
 
-- The web server has no authentication and no access rights. It listens on
-  `127.0.0.1` by default and refuses requests from other sites. See
-  [Exposing the server](docs/user-manual.md#exposing-the-server).
+- Roles protect the web server, not the folder or the git repository of a project.
+  Without `--accounts`, the server has no authentication: it then listens on
+  `127.0.0.1` only, unless `--no-auth` accepts the risk. See
+  [Accounts, roles and journal](docs/accounts.md).
 - The seal of a review file relies on a key kept on disk (HMAC-SHA256). It is not
   a qualified electronic signature.
 - Some of the cryptography is not aligned with CNSA 2.0 yet:

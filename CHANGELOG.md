@@ -6,8 +6,27 @@ minor version may change file formats or commands.
 
 ## [Unreleased]
 
+### Added
+
+- Accounts, with local passwords or an identity provider (OpenID Connect, tested
+  with Kanidm), a role per project, API tokens and a journal that shows later
+  changes. See [Accounts, roles and journal](docs/accounts.md).
+- `forbid_own_approval` in the project configuration.
+- Traceability table by pages (`GET /api/trace/linked`), and link targets
+  proposed while you type (`GET /api/suggest`).
+- Opening a search result scrolls to the object.
+
 ### Changed
 
+- `serve --host` beyond this machine and `serve --allow-host` now need `--accounts`,
+  or `--no-auth` when a proxy already authenticates every user.
+- The web server answers a hundred people on a million objects: see
+  [Benchmark](docs/benchmark.md#many-people-at-once).
+- The web interface loads and draws what is on screen only. The grid of all
+  objects comes by pages of 2,000, and its filters are applied by the server.
+- On a very large project, a change made outside the server shows within about a
+  minute instead of a second.
+- A large tree of workspaces starts folded.
 - New baselines hold SHA-384 digests. Those of 0.1, in SHA-256, can still be
   verified, compared and restored; 0.1 reports every object of a new baseline as
   changed.
@@ -16,9 +35,10 @@ minor version may change file formats or commands.
 
 ### Fixed
 
+- A save could fail when the browser reused a connection that the server was
+  closing.
 - The history of an object or document keeps the digest of the last text recorded
   for a revision, no longer the one of the first.
-
 - Editing a text in the document view no longer removes its images, check boxes
   and footnotes. When the rich editor cannot keep a part of a text, the card
   shows its Markdown instead.

@@ -28,6 +28,11 @@ asks for ML-KEM-1024 alone, which web browsers do not offer.
 |---|---|---|
 | Baselines | SHA-384. Those of 0.1, in SHA-256, can still be verified | Yes |
 | Index and history | SHA-384 | Yes |
+| Passwords of local accounts | PBKDF2-HMAC-SHA-512, 220,000 rounds, 256 bits of random salt | Yes: it rests on SHA-512 alone |
+| Sessions, API tokens, invitations | 256 random bits, kept as a SHA-384 digest | Yes |
+| Journal of the server | Chain of SHA-384 digests, without a key | Yes |
+| Connection to the identity provider | TLS 1.2 or later. Key exchanges in this order: `SecP384r1MLKEM1024`, `X25519MLKEM768`, P-384, X25519, P-256 | Hybrid, if the provider accepts it |
+| Identity sent by the provider (ID token) | The signature that the provider chooses: ES384, ES256, EdDSA or RSA | No, see below |
 | Seal of a review file | HMAC-SHA256 with a key of 256 bits, over a SHA-256 digest | Not yet |
 | Connection to PostgreSQL | TLS 1.2 or later. Key exchanges in this order: `SecP384r1MLKEM1024`, `X25519MLKEM768`, P-384, P-521, X25519, P-256 | Hybrid, if [the server is set up for it](#postgresql) |
 | Web server | None: it speaks HTTP, on `127.0.0.1` by default | Depends on [the reverse proxy](#web-server) |
@@ -46,6 +51,11 @@ a file has changed, and the checksums inside compressed files.
 - **Certificates.** Public authorities do not issue ML-DSA certificates for web
   sites yet. Use ECDSA P-384. Inside an organisation, a private authority can
   already sign with ML-DSA-87 for PostgreSQL.
+- **Identity providers.** Kanidm signs in ES256, which CNSA 2.0 does not accept,
+  and the library used here does not know ML-DSA yet. Tessagraph receives the
+  token straight from the provider, over TLS and never through the browser, so a
+  forged signature is not enough to get in. The SHA-256 of PKCE is fixed by the
+  standard; it protects a secret that lives for a few minutes.
 - **PostgreSQL passwords.** The protocol uses SCRAM-SHA-256. Client certificates
   avoid it.
 - **Build tools.** cargo and container registries check their downloads with
@@ -98,11 +108,10 @@ server {
 }
 ```
 
-Then start the server with the public address, and read
-[Exposing the server](user-manual.md#exposing-the-server) first:
+Then start the server with [accounts](accounts.md) and the public address:
 
 ```bash
-tessagraph serve --allow-host https://alm.example.org
+tessagraph serve --accounts /srv/tessagraph/accounts.sqlite --allow-host https://alm.example.org
 ```
 
 Current browsers connect with `X25519MLKEM768`. To see what your server
@@ -118,7 +127,7 @@ encrypted: use a private network or an encrypted tunnel.
 
 ## Data on disk
 
-Objects, index and keys are ordinary files, protected by the permissions of the
+Objects, index, accounts and keys are ordinary files, protected by the permissions of the
 system. Encrypt the disk with AES-256, for example with LUKS:
 
 ```bash

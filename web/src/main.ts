@@ -1,5 +1,6 @@
 import { createApp } from "vue";
 import App from "./App.vue";
+import { startSession } from "./session";
 import { boot } from "./store";
 import "./style.css";
 
@@ -24,6 +25,8 @@ loaderApi.defineCustomElements?.();
 import { store, loadCompare } from "./store";
 (window as unknown as { __tg: { store: typeof store; loadCompare: typeof loadCompare } }).__tg = { store, loadCompare };
 
-void boot().finally(() => {
-  createApp(App).mount("#app");
-});
+void startSession()
+  .then((open) => (open ? boot() : undefined))
+  .finally(() => {
+    createApp(App).mount("#app");
+  });
