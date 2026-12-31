@@ -30,6 +30,8 @@ open an [issue](https://github.com/sys-foundry/tessagraph/issues).
 - **Administration pages** in the web interface: people and roles, then object
   types, attributes, workflow, document types and templates. The server already
   has the routes for the project settings; the interface does not use them yet.
+- **An icon for each object type**, chosen with a search among the Tabler Icons
+  built into the application, and stored with the project.
 - **A server ready for large projects.** Today the server and the page load every
   object of a project. They must ask the index for what is on screen.
 - **A container image** with each release.
@@ -117,6 +119,7 @@ Three defects of 0.1.0 come first, because reviews and traceability rely on them
 ## Later
 
 - Product variants, chosen by features.
+- An idea, not decided: icons for the statuses and for the values of a field.
 - Risk analysis tables such as FMEA, with their computed levels.
 - Faster or optional engines for search and storage. The current search engine,
   Tantivy, is a solid base; no change is planned.
