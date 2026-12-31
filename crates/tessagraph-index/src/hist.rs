@@ -20,6 +20,7 @@ use anyhow::Result;
 use rusqlite::params;
 use std::collections::BTreeMap;
 
+use tessagraph_core::digest::sha384;
 use tessagraph_core::doclib::{Collection, Document};
 use tessagraph_core::history::{self, Delta, DiffLine};
 use tessagraph_core::model::WorkItem;
@@ -46,21 +47,21 @@ impl Index {
                 "INSERT INTO revisions(uid, revision, at, actor, body, hash)
                  VALUES (?1, ?2, ?3, '', ?4, ?5)
                  ON CONFLICT(uid, revision) DO NOTHING",
-                params![uid, before.revision as i64, at, before.body, sha(&before.body)],
+                params![uid, before.revision as i64, at, before.body, sha384(&before.body)],
             )?;
         }
 
         tx.execute(
             "INSERT INTO revisions(uid, revision, at, actor, body, hash)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT(uid, revision) DO UPDATE SET body = excluded.body",
+             ON CONFLICT(uid, revision) DO UPDATE SET body = excluded.body, hash = excluded.hash",
             params![
                 uid,
                 after.revision as i64,
                 at,
                 actor,
                 after.body,
-                sha(&after.body)
+                sha384(&after.body)
             ],
         )?;
 
@@ -240,8 +241,8 @@ impl Index {
         self.conn.execute(
             "INSERT INTO docrev(doc_id, revision, at, actor, yaml, hash)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT(doc_id, revision) DO UPDATE SET yaml = excluded.yaml",
-            params![doc.id, doc.revision as i64, at, actor, yaml, sha(&yaml)],
+             ON CONFLICT(doc_id, revision) DO UPDATE SET yaml = excluded.yaml, hash = excluded.hash",
+            params![doc.id, doc.revision as i64, at, actor, yaml, sha384(&yaml)],
         )?;
         Ok(())
     }
@@ -252,7 +253,7 @@ impl Index {
         self.conn.execute(
             "INSERT INTO colrev(col_id, at, actor, yaml, hash)
              VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![c.id, at, actor, yaml, sha(&yaml)],
+            params![c.id, at, actor, yaml, sha384(&yaml)],
         )?;
         Ok(())
     }
@@ -340,13 +341,6 @@ fn now() -> String {
             .map(|d| d.as_secs())
             .unwrap_or(0)
     )
-}
-
-fn sha(text: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let mut h = Sha256::new();
-    h.update(text.as_bytes());
-    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 #[cfg(test)]
@@ -522,6 +516,18 @@ mod tests {
         let doc = idx.doc_at("SRS", 1).unwrap().unwrap();
         assert_eq!(doc.title, "Specification");
         assert!(idx.doc_at("SRS", 9).unwrap().is_none());
+
+        // recorded again with another content: the digest follows it
+        doc2.title = "Specification v2, corrected".into();
+        idx.record_doc(&doc2, "alice").unwrap();
+        let (yaml, hash): (String, String) = idx
+            .conn
+            .query_row("SELECT yaml, hash FROM docrev WHERE revision = 2", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert!(yaml.contains("corrected"));
+        assert_eq!(hash, sha384(&yaml));
 
         // structural diff between two revisions: must never fail
         let delta = idx.doc_diff("SRS", 1, 2).unwrap();

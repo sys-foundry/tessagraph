@@ -74,7 +74,7 @@ A PDF is a build result, not a source. `out/` is ignored by git.
 
 ## Baselines
 
-A baseline is a JSON file: for each object, its revision, its status and a SHA-256
+A baseline is a JSON file: for each object, its revision, its status and a SHA-384
 hash of its content, together with the revision of the repository.
 
 **What it guarantees.** You can prove that the project matches a given state, and

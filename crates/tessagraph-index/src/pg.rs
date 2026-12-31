@@ -22,11 +22,13 @@
 //! tables, with the same query surface as the SQLite index.
 
 use anyhow::{Context, Result};
+use openssl::ssl::{SslConnector, SslConnectorBuilder, SslMethod, SslVerifyMode};
 use postgres::config::SslMode;
 use postgres::tls::{MakeTlsConnect, TlsConnect};
 use postgres::{Client, Config, NoTls, Socket};
 use std::collections::BTreeMap;
 
+use tessagraph_core::digest::sha384;
 use tessagraph_core::model::{Kind, Status, WorkItem};
 use tessagraph_core::store::Project;
 use tessagraph_core::validate::Coverage;
@@ -146,19 +148,36 @@ fn open(url: &str) -> Result<Client> {
         _ => {
             // `prefer` would silently fall back to plaintext.
             cfg.ssl_mode(SslMode::Require);
-            let mut builder = native_tls::TlsConnector::builder();
+            let mut builder = tls_builder()?;
             if !verify {
                 // Explicit opt-out: encryption without server authentication.
-                builder.danger_accept_invalid_certs(true);
+                builder.set_verify(SslVerifyMode::NONE);
                 eprintln!(
                     "warning: the PostgreSQL server certificate is not authenticated \
                      (TESSAGRAPH_PG_VERIFY=0); use it on a test server only"
                 );
             }
-            let connector = builder.build().context("cannot build the TLS connector")?;
-            open_with(cfg, postgres_native_tls::MakeTlsConnector::new(connector))
+            open_with(cfg, postgres_openssl::MakeTlsConnector::new(builder.build()))
         }
     }
+}
+
+/// Key exchanges offered to the server, best first: the hybrid of ML-KEM-1024
+/// (CNSA 2.0) and P-384, then the other hybrid in use, then the classical ones,
+/// without which a server with default settings could not be reached.
+const GROUPS: &str = "SecP384r1MLKEM1024:X25519MLKEM768:P-384:P-521:X25519:P-256";
+/// The same for OpenSSL before 3.5, which has no ML-KEM and refuses its names.
+const CLASSICAL_GROUPS: &str = "P-384:P-521:X25519:P-256";
+
+/// The defaults of OpenSSL (TLS 1.2 or later, certificate and host name
+/// verified), with our order for the key exchange.
+fn tls_builder() -> Result<SslConnectorBuilder> {
+    let mut builder = SslConnector::builder(SslMethod::tls_client()).context("cannot prepare TLS")?;
+    builder
+        .set_groups_list(GROUPS)
+        .or_else(|_| builder.set_groups_list(CLASSICAL_GROUPS))
+        .context("cannot choose the TLS key exchange")?;
+    Ok(builder)
 }
 
 /// The `Client` type is the same regardless of the connector: this generic avoids
@@ -251,7 +270,7 @@ impl PgStore {
             else {
                 continue;
             };
-            upsert(&mut tx, &item, &path, meta.len() as i64, mtime, &sha256(&text))?;
+            upsert(&mut tx, &item, &path, meta.len() as i64, mtime, &sha384(&text))?;
             seen.push(path);
             stats.parsed += 1;
         }
@@ -259,7 +278,7 @@ impl PgStore {
         for item in &table_items {
             stats.scanned += 1;
             let path = crate::table_path(&item.id);
-            let hash = sha256(&item.to_text()?);
+            let hash = sha384(&item.to_text()?);
             if known.get(&path).is_some_and(|(_, _, h)| *h == hash) {
                 stats.unchanged += 1;
             } else {
@@ -449,7 +468,7 @@ impl PgStore {
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_nanos() as i64 / 1000)
             .unwrap_or(0);
-        let hash = sha256(&text);
+        let hash = sha384(&text);
         let mut tx = self.client.get_mut().transaction()?;
         upsert(
             &mut tx,
@@ -602,15 +621,64 @@ fn upsert(
     Ok(())
 }
 
-fn sha256(text: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let mut h = Sha256::new();
-    h.update(text.as_bytes());
-    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
-}
-
 /// Load the project config without loading the whole tree (10^6 safe).
 pub fn config_only(root: &std::path::Path) -> Result<tessagraph_core::Config> {
     let text = std::fs::read_to_string(Project::config_path(root))?;
     Ok(tessagraph_core::yaml::from_str(&text)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openssl::asn1::Asn1Time;
+    use openssl::ec::{EcGroup, EcKey};
+    use openssl::hash::MessageDigest;
+    use openssl::nid::Nid;
+    use openssl::pkey::PKey;
+    use openssl::ssl::{SslAcceptor, SslVersion};
+    use openssl::x509::X509;
+
+    /// One handshake with a server that accepts the key exchanges `groups` only.
+    /// `None` when the OpenSSL of this machine does not know them.
+    fn handshake(groups: &str) -> Option<bool> {
+        let curve = EcGroup::from_curve_name(Nid::SECP384R1).unwrap();
+        let key = PKey::from_ec_key(EcKey::generate(&curve).unwrap()).unwrap();
+        let mut cert = X509::builder().unwrap();
+        cert.set_pubkey(&key).unwrap();
+        cert.set_not_before(&Asn1Time::days_from_now(0).unwrap()).unwrap();
+        cert.set_not_after(&Asn1Time::days_from_now(1).unwrap()).unwrap();
+        cert.sign(&key, MessageDigest::sha384()).unwrap();
+
+        let mut server = SslAcceptor::mozilla_intermediate_v5(SslMethod::tls_server()).unwrap();
+        server.set_private_key(&key).unwrap();
+        server.set_certificate(&cert.build()).unwrap();
+        server.set_min_proto_version(Some(SslVersion::TLS1_3)).unwrap();
+        server.set_groups_list(groups).ok()?;
+        let server = server.build();
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let accepted = std::thread::spawn(move || server.accept(listener.accept().unwrap().0).is_ok());
+        let mut client = tls_builder().unwrap();
+        client.set_verify(SslVerifyMode::NONE);
+        let stream = std::net::TcpStream::connect(address).unwrap();
+        let connected = client.build().connect("localhost", stream).is_ok();
+        Some(accepted.join().unwrap() && connected)
+    }
+
+    #[test]
+    fn classical_servers_are_still_reached() {
+        // The second one is the default setting of PostgreSQL 18.
+        for groups in ["P-384", "X25519:P-256", "P-521"] {
+            assert_eq!(handshake(groups), Some(true), "{groups}");
+        }
+    }
+
+    /// Needs OpenSSL 3.5, as in Debian 13; nothing to check before.
+    #[test]
+    fn a_server_that_wants_a_hybrid_exchange_gets_it() {
+        for groups in ["SecP384r1MLKEM1024", "X25519MLKEM768"] {
+            assert_ne!(handshake(groups), Some(false), "{groups}");
+        }
+    }
 }

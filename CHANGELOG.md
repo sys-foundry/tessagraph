@@ -6,7 +6,18 @@ minor version may change file formats or commands.
 
 ## [Unreleased]
 
+### Changed
+
+- New baselines hold SHA-384 digests. Those of 0.1, in SHA-256, can still be
+  verified, compared and restored; 0.1 reports every object of a new baseline as
+  changed.
+- The connection to PostgreSQL prefers a key exchange that resists quantum
+  computers (ML-KEM-1024 with P-384), when OpenSSL 3.5 or later is on both sides.
+
 ### Fixed
+
+- The history of an object or document keeps the digest of the last text recorded
+  for a revision, no longer the one of the first.
 
 - Editing a text in the document view no longer removes its images, check boxes
   and footnotes. When the rich editor cannot keep a part of a text, the card

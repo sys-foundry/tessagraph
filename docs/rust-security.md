@@ -66,9 +66,8 @@ copy of `tiny_http` is outside the workspace.
 | PostgreSQL | Encrypted, with certificate verification. `sslmode=disable` and `TESSAGRAPH_PG_VERIFY=0` print a warning |
 | SQLite | `trusted_schema=OFF`, `foreign_keys=ON`, `cell_size_check=ON` |
 
-The cryptography in use is SHA-256 for hashes, HMAC-SHA256 for the seal, and the
-TLS of OpenSSL for PostgreSQL. Its review against CNSA 2.0 is on the
-[roadmap](../ROADMAP.md).
+The algorithms in use, and how they compare with CNSA 2.0, are in
+[Cryptography](cryptography.md).
 
 ## 7. Validated direct dependencies
 
@@ -82,7 +81,7 @@ Add a line here in the same pull request as a new dependency.
 | `tiny_http` (copy in `crates/tiny_http`) | HTTP server | Small, synchronous, no async runtime |
 | `include_dir` | Embedded web interface | Files are fixed at build time |
 | `rusqlite` | Local index | SQLite with prepared queries. It compiles the C code of SQLite |
-| `postgres`, `postgres-native-tls`, `native-tls` | PostgreSQL | Synchronous client. TLS comes from OpenSSL, in C |
+| `postgres`, `postgres-openssl`, `openssl` | PostgreSQL | Synchronous client. TLS comes from OpenSSL, in C; its own binding is needed to choose the key exchange |
 | `tantivy` | Full-text search | Rust library, no separate service |
 | `petgraph` | Link analysis | Proven graph algorithms |
 | `similar` | Redlines | Text comparison |

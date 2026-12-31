@@ -164,7 +164,8 @@ project.
 
 `--host <address>` makes it listen elsewhere. Do this only behind a reverse proxy
 that authenticates users and provides HTTPS, and block direct access to the port
-with a firewall. Names in comments and approvals are typed by the user; they do
+with a firewall. [Cryptography](cryptography.md#web-server) gives an example for
+nginx, without the authentication. Names in comments and approvals are typed by the user; they do
 not prove who wrote them.
 
 The server answers only to `localhost`, to plain IP addresses and to the names
@@ -272,7 +273,8 @@ tessagraph pg-query --url 'postgres://user@db.example.org/tessagraph' --kind req
 
 The connection is encrypted and the server certificate is verified. For a server
 on the same machine, add `?sslmode=disable` to the address. For a test server
-with a self-signed certificate, set `TESSAGRAPH_PG_VERIFY=0`.
+with a self-signed certificate, set `TESSAGRAPH_PG_VERIFY=0`. For a key exchange
+that resists quantum computers, see [Cryptography](cryptography.md#postgresql).
 
 > [!CAUTION]
 > `pg-govern` is a demonstration: it writes sample accounts, a comment and an
