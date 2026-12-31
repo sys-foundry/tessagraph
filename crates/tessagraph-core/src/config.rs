@@ -75,6 +75,9 @@ impl DocState {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
+    /// Format of the project files, see `FORMAT`. Written once it is not 1.
+    #[serde(default = "first", skip_serializing_if = "is_first")]
+    pub format: u32,
     pub project: String,
     pub key: String,
     /// `flat` (default) writes one directory; `shard` buckets by id so the
@@ -116,6 +119,40 @@ pub struct Config {
 
 fn four() -> usize {
     4
+}
+
+/// Latest format of the project files that this program reads and writes.
+///
+/// It goes up when files get something that an older program would drop or
+/// misread, such as a new field of a link. The version that adds it also writes
+/// the new number in the `config.yaml` of the projects that use it. Projects
+/// without a number, those of 0.1.0 among them, have format 1.
+pub const FORMAT: u32 = 1;
+
+fn first() -> u32 {
+    1
+}
+
+fn is_first(format: &u32) -> bool {
+    *format == 1
+}
+
+/// Refuse a project made by a newer version. The number is read alone: the rest
+/// of a newer `config.yaml` may not be understood.
+pub fn check_format(yaml: &str) -> Result<()> {
+    #[derive(Deserialize)]
+    struct Only {
+        #[serde(default = "first")]
+        format: u32,
+    }
+    match crate::yaml::from_str::<Only>(yaml) {
+        Ok(Only { format }) if format > FORMAT => bail!(
+            "this project has format {format}, and this version of Tessagraph knows formats up to \
+             {FORMAT}: it could lose what a newer version wrote. Update Tessagraph to open the project"
+        ),
+        // Anything else that is wrong is said by whoever reads the whole file.
+        _ => Ok(()),
+    }
 }
 
 impl DocDef {
@@ -343,6 +380,7 @@ pub fn default_config(project: &str, key: &str) -> Config {
 
     Config {
         forbid_own_approval: false,
+        format: FORMAT,
         workflows: BTreeMap::new(),
         doc_workflow: BTreeMap::new(),
         project: project.to_string(),
@@ -493,6 +531,21 @@ mod tests {
         dwf.insert(DocState::Released, Vec::new());
         cfg.doc_workflow = dwf;
         assert!(cfg.verify().is_err());
+    }
+
+    #[test]
+    fn a_project_of_a_newer_format_is_refused() {
+        let text = dump_yaml(&default_config("Test", "TST")).unwrap();
+        assert!(!text.contains("format:"), "the first format is not written");
+        assert!(check_format(&text).is_ok());
+        // Even when nothing else of the file is understood.
+        let newer = format!("format: {}\nlinks: [of, another, shape]\n", FORMAT + 1);
+        let error = check_format(&newer).unwrap_err().to_string();
+        assert!(error.contains("Update Tessagraph"), "{error}");
+        // The number stays when the settings are written again.
+        let mut cfg = default_config("Test", "TST");
+        cfg.format = 2;
+        assert!(dump_yaml(&cfg).unwrap().contains("\nformat: 2\n"));
     }
 
     #[test]

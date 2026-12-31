@@ -626,8 +626,7 @@ fn upsert(
 
 /// Load the project config without loading the whole tree (10^6 safe).
 pub fn config_only(root: &std::path::Path) -> Result<tessagraph_core::Config> {
-    let text = std::fs::read_to_string(Project::config_path(root))?;
-    Ok(tessagraph_core::yaml::from_str(&text)?)
+    Project::load_config(root)
 }
 
 #[cfg(test)]

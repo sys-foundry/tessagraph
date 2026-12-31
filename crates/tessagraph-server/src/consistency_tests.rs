@@ -682,3 +682,28 @@ fn the_traceability_table_shows_both_directions_and_the_gaps() {
     assert!(row(&ask("kind=requirement&others=testcase&missing=1"), "REQ-0100").is_some());
     assert!(crate::trace::linked(&app, "others=testcase").is_err());
 }
+
+/// A newer version takes over the project while this server runs.
+#[test]
+fn a_project_that_moved_to_a_newer_format_is_no_longer_written() {
+    let app = app();
+    let patch = |title: &str| {
+        let body = json!({"title": title});
+        send(&app, Method::Patch, "/api/item/REQ-0001", &body);
+        std::fs::read_to_string(app.root.join("items/REQ-0001.md")).unwrap()
+    };
+    assert!(patch("Horn").contains("title: Horn"));
+    let config = Project::config_path(&app.root);
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, format!("format: 99\n{text}")).unwrap();
+    assert!(!patch("Lamp").contains("Lamp"));
+    assert!(Project::load(&app.root)
+        .unwrap_err()
+        .to_string()
+        .contains("cannot open"));
+    // What was served before still is.
+    assert_eq!(item(&app, "REQ-0001")["title"], "Horn");
+    std::fs::write(&config, text).unwrap();
+    assert!(patch("Lamp").contains("title: Lamp"));
+    std::fs::remove_dir_all(&app.root).unwrap();
+}

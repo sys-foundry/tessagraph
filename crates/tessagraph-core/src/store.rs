@@ -146,6 +146,7 @@ impl Project {
                 path.display()
             )
         })?;
+        crate::config::check_format(&text).with_context(|| format!("cannot open {}", root.display()))?;
         crate::yaml::from_str(&text).with_context(|| format!("invalid config {}", path.display()))
     }
 
