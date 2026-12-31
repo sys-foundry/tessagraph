@@ -359,16 +359,16 @@ fn review_generates_review_dossier_verifies_seal_and_detects_drift() {
     // The fingerprint and seal printed by the first pass serve as witness.
     let ligne = stdout
         .lines()
-        .find(|l| l.contains("fingerprint SHA-256"))
+        .find(|l| l.starts_with("fingerprint SHA-384"))
         .unwrap_or_else(|| panic!("no fingerprint printed: {stdout}"));
-    let digest = ligne.rsplit("SHA-256 ").next().unwrap_or("").trim().to_string();
-    assert_eq!(digest.len(), 64, "expected hexadecimal fingerprint: {digest}");
+    let digest = ligne.rsplit("SHA-384 ").next().unwrap_or("").trim().to_string();
+    assert_eq!(digest.len(), 96, "expected hexadecimal fingerprint: {digest}");
     let seal_line = stdout
         .lines()
-        .find(|l| l.starts_with("seal HMAC-SHA256"))
+        .find(|l| l.starts_with("seal HMAC-SHA-384"))
         .unwrap_or_else(|| panic!("no seal printed: {stdout}"));
     let seal = seal_line
-        .trim_start_matches("seal HMAC-SHA256 ")
+        .trim_start_matches("seal HMAC-SHA-384 ")
         .split('·')
         .next()
         .unwrap_or("")
@@ -407,6 +407,70 @@ fn review_generates_review_dossier_verifies_seal_and_detects_drift() {
         "expected invalid-seal message: {}",
         String::from_utf8_lossy(&faux_sceau.stdout)
     );
+}
+
+#[test]
+fn an_old_template_does_not_hide_a_part_of_the_dossier() {
+    let sb = Sandbox::new("old-template");
+    init_project(&sb);
+    let _ = create_item(&sb, "Requirement under review");
+    let own = sb.path().join("templates/dossier.typ");
+    std::fs::write(&own, "#set page(width: 10cm)\nOld").unwrap();
+    let Some(out) = run_render_or_skip(&sb, &["review", "--out", "out/dossier.pdf"]) else {
+        return;
+    };
+    assert!(out.status.success(), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(err.contains("the built-in template was used"), "{err}");
+    assert_pdf(&sb.path().join("out/dossier.pdf"), "review dossier");
+}
+
+#[test]
+fn a_changed_target_stays_suspect_after_a_copy_until_it_is_accepted() {
+    let sb = Sandbox::new("suspect");
+    init_project(&sb);
+    let a = create_item(&sb, "Source");
+    let b = create_item(&sb, "Target");
+    sb.ok(&["link", &a, "derived_from", &b]);
+    assert!(sb
+        .ok(&["link", &a, "derived_from", &b])
+        .contains("exists already"));
+    assert!(sb.ok(&["suspects"]).contains("no suspect artefact"));
+
+    // The source is written last: by date, nothing would be suspect.
+    let file = |id: &str| sb.path().join("items").join(format!("{id}.md"));
+    let text = std::fs::read_to_string(file(&b)).unwrap();
+    std::fs::write(file(&b), text.replace("Target", "Other")).unwrap();
+    let source = std::fs::read_to_string(file(&a)).unwrap();
+    std::fs::write(file(&a), &source).unwrap();
+    assert!(sb.ok(&["suspects"]).contains("target changed since revision 1"));
+
+    assert!(
+        !sb.run(&["links", "accept"]).status.success(),
+        "an object, or --missing"
+    );
+    assert!(
+        !sb.run(&["links", "accept", &b, &a]).status.success(),
+        "no such link"
+    );
+    assert!(sb.ok(&["links", "accept", "--missing"]).starts_with("0 link(s)"));
+    assert!(sb.ok(&["links", "accept", &a, &b]).starts_with("1 link(s)"));
+    assert!(sb.ok(&["suspects"]).contains("no suspect artefact"));
+
+    // A file of version 0.1.0: not checked, and said so.
+    let old: String = std::fs::read_to_string(file(&a))
+        .unwrap()
+        .lines()
+        .filter(|l| !l.contains("accepted:"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    std::fs::write(file(&a), &old).unwrap();
+    let out = sb.run(&["suspects", "--json"]);
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "[]");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("1 link(s) not checked"));
+    sb.ok(&["baseline", "create", "before"]);
+    assert!(sb.ok(&["links", "accept", "--missing"]).starts_with("1 link(s)"));
+    sb.ok(&["baseline", "verify", "before"]);
 }
 
 #[test]

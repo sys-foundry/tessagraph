@@ -33,7 +33,7 @@ These are documented limits, not vulnerabilities:
   Without `--accounts`, the server has no authentication: it then listens on
   `127.0.0.1` only, unless `--no-auth` accepts the risk. See
   [Accounts, roles and journal](docs/accounts.md).
-- The seal of a review file relies on a key kept on disk (HMAC-SHA256). It is not
+- The seal of a review file relies on a key kept on disk (HMAC-SHA-384). It is not
   a qualified electronic signature.
 - Some of the cryptography is not aligned with CNSA 2.0 yet:
   [Cryptography](docs/cryptography.md) says what, and why.

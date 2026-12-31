@@ -27,7 +27,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::digest::{matches, sha384};
-use crate::doclib::{self, Collection, Document};
+use crate::doclib::{self, Collection, Document, Release};
 use crate::model::WorkItem;
 use crate::store::Project;
 
@@ -112,8 +112,31 @@ impl Diff {
 }
 
 /// What a baseline freezes of an object: written and compared through here only.
+/// What the links rely on is left out: recording it for the first time must not
+/// make a project drift from the baselines it already has. Accepting a change
+/// raises the revision of the item, and that is seen.
 fn item_text(item: &WorkItem) -> Result<String> {
+    let mut item = item.clone();
+    for link in &mut item.links {
+        link.accepted = None;
+    }
     item.to_text()
+}
+
+/// What a baseline freezes of a document. `release` is written into the file
+/// after the baseline it names: it is no part of what the baseline freezes, or
+/// each release would break its own proof.
+fn doc_text(doc: &Document, release: Option<Release>) -> Result<String> {
+    let doc = Document {
+        release,
+        ..doc.clone()
+    };
+    Ok(crate::yaml::to_string(&doc)?)
+}
+
+fn collection_text(c: &Collection, release: Option<Release>) -> Result<String> {
+    let c = Collection { release, ..c.clone() };
+    Ok(crate::yaml::to_string(&c)?)
 }
 
 fn hash_item(item: &WorkItem) -> Result<String> {
@@ -121,11 +144,56 @@ fn hash_item(item: &WorkItem) -> Result<String> {
 }
 
 fn hash_doc(doc: &Document) -> Result<String> {
-    Ok(sha384(&crate::yaml::to_string(doc)?))
+    Ok(sha384(&doc_text(doc, None)?))
 }
 
 fn hash_collection(c: &Collection) -> Result<String> {
-    Ok(sha384(&crate::yaml::to_string(c)?))
+    Ok(sha384(&collection_text(c, None)?))
+}
+
+fn doc_unchanged(p: &Project, b: &Baseline, doc: &Document, entry: &Entry) -> Result<bool> {
+    // As it is, too: 0.1 counted the release that the file had already.
+    if matches(&doc_text(doc, None)?, &entry.hash)
+        || matches(&doc_text(doc, doc.release.clone())?, &entry.hash)
+    {
+        return Ok(true);
+    }
+    let path = Document::path(&p.root, &doc.id);
+    match release_then::<Document>(p, b, entry, &path) {
+        Some(then) => Ok(matches(&doc_text(doc, then.release)?, &entry.hash)),
+        None => Ok(false),
+    }
+}
+
+fn collection_unchanged(p: &Project, b: &Baseline, c: &Collection, entry: &Entry) -> Result<bool> {
+    if matches(&collection_text(c, None)?, &entry.hash)
+        || matches(&collection_text(c, c.release.clone())?, &entry.hash)
+    {
+        return Ok(true);
+    }
+    let path = Collection::path(&p.root, &c.id);
+    match release_then::<Collection>(p, b, entry, &path) {
+        Some(then) => Ok(matches(&collection_text(c, then.release)?, &entry.hash)),
+        None => Ok(false),
+    }
+}
+
+/// The file as it was at the revision of the baseline, when it was already
+/// released then. 0.1 counted that release in the digest, so it is needed to
+/// compare again; nothing else is taken from this file.
+fn release_then<T: serde::de::DeserializeOwned>(
+    p: &Project,
+    baseline: &Baseline,
+    entry: &Entry,
+    path: &Path,
+) -> Option<T> {
+    if !entry.status.starts_with("released:") {
+        return None;
+    }
+    let vcs = baseline.vcs.as_ref()?;
+    let path = path.strip_prefix(&p.root).ok()?.to_str()?.replace('\\', "/");
+    let text = crate::vcs::Backend::detect(&p.root)?.show(&p.root, &vcs.revision, &path)?;
+    crate::yaml::from_str(&text).ok()
 }
 
 pub fn create(p: &Project, name: &str, scope: Scope) -> Result<Baseline> {
@@ -360,7 +428,7 @@ pub fn diff(p: &Project, baseline: &Baseline) -> Result<Diff> {
     for (id, entry) in &baseline.docs {
         match Document::load(&p.root, id) {
             Ok(doc) => {
-                if !matches(&crate::yaml::to_string(&doc)?, &entry.hash) {
+                if !doc_unchanged(p, baseline, &doc, entry)? {
                     diff.structural.push(format!(
                         "document {id} changed (rev {} -> {})",
                         entry.revision, doc.revision
@@ -373,7 +441,7 @@ pub fn diff(p: &Project, baseline: &Baseline) -> Result<Diff> {
     for (id, entry) in &baseline.collections {
         match Collection::load(&p.root, id) {
             Ok(c) => {
-                if !matches(&crate::yaml::to_string(&c)?, &entry.hash) {
+                if !collection_unchanged(p, baseline, &c, entry)? {
                     diff.structural.push(format!("collection {id} changed"));
                 }
             }
@@ -413,7 +481,7 @@ pub fn verify(p: &Project, baseline: &Baseline) -> Result<Vec<String>> {
     for (id, entry) in &baseline.docs {
         match Document::load(&p.root, id) {
             Ok(doc) => {
-                if !matches(&crate::yaml::to_string(&doc)?, &entry.hash) {
+                if !doc_unchanged(p, baseline, &doc, entry)? {
                     problems.push(format!("document {id}: structure differs"));
                 }
             }
@@ -423,7 +491,7 @@ pub fn verify(p: &Project, baseline: &Baseline) -> Result<Vec<String>> {
     for (id, entry) in &baseline.collections {
         match Collection::load(&p.root, id) {
             Ok(c) => {
-                if !matches(&crate::yaml::to_string(&c)?, &entry.hash) {
+                if !collection_unchanged(p, baseline, &c, entry)? {
                     problems.push(format!("collection {id}: differs"));
                 }
             }
@@ -740,6 +808,15 @@ mod tests {
     }
 
     /// Committed project: REQ-0001 in the SRS, TC-0001 in the STP, one table.
+    /// The digest that 0.1 wrote.
+    fn sha256(text: String) -> String {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(text.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
     fn committed(tag: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!("tsg-restore-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -789,6 +866,100 @@ mod tests {
         git(root, &["add", "-A"]);
         git(root, &["commit", "-qm", "two"]);
         Project::load(root).unwrap()
+    }
+
+    /// `doc release` and `collection release` write into the files the baseline
+    /// has just frozen.
+    fn release_all(root: &Path, baseline: &Baseline) {
+        let release = Release {
+            revision: 1,
+            baseline: baseline.name.clone(),
+            date: baseline.created.clone(),
+        };
+        let mut doc = Document::load(root, "SRS").unwrap();
+        doc.release = Some(release.clone());
+        doc.save(root).unwrap();
+        let mut c = Collection::load(root, "C1").unwrap();
+        c.release = Some(release);
+        c.save(root).unwrap();
+    }
+
+    fn committed_with_collection(tag: &str) -> PathBuf {
+        let root = committed(tag);
+        Collection {
+            id: "C1".into(),
+            title: "Review".into(),
+            description: String::new(),
+            selection: Selection::Explicit {
+                ids: vec!["REQ-0001".into()],
+                locked: false,
+            },
+            release: None,
+        }
+        .save(&root)
+        .unwrap();
+        git(&root, &["add", "-A"]);
+        git(&root, &["commit", "-qm", "collection"]);
+        root
+    }
+
+    #[test]
+    fn a_release_does_not_break_the_baseline_it_names() {
+        let root = committed_with_collection("release");
+        let p = Project::load(&root).unwrap();
+        for scope in [
+            Scope::Repo,
+            Scope::Document("SRS".into()),
+            Scope::Collection("C1".into()),
+        ] {
+            let b = create(&p, "b", scope).unwrap();
+            release_all(&root, &b);
+            assert_eq!(verify(&p, &b).unwrap(), Vec::<String>::new());
+            assert!(diff(&p, &b).unwrap().is_empty());
+        }
+
+        let b = create(&p, "b", Scope::Repo).unwrap();
+        let mut doc = Document::load(&root, "SRS").unwrap();
+        doc.title = "Another title".into();
+        doc.save(&root).unwrap();
+        let mut c = Collection::load(&root, "C1").unwrap();
+        c.title = "Another title".into();
+        c.save(&root).unwrap();
+        assert_eq!(
+            verify(&p, &b).unwrap(),
+            ["document SRS: structure differs", "collection C1: differs"]
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 0.1 counted the previous release in its digests.
+    #[test]
+    fn a_baseline_of_the_first_version_survives_the_next_release() {
+        let root = committed_with_collection("release-old");
+        let p = Project::load(&root).unwrap();
+        release_all(&root, &create(&p, "first", Scope::Repo).unwrap());
+        git(&root, &["commit", "-qam", "first release"]);
+
+        let mut b = create(&p, "second", Scope::Repo).unwrap();
+        let doc = Document::load(&root, "SRS").unwrap();
+        b.docs.get_mut("SRS").unwrap().hash = sha256(doc_text(&doc, doc.release.clone()).unwrap());
+        let c = Collection::load(&root, "C1").unwrap();
+        b.collections.get_mut("C1").unwrap().hash = sha256(collection_text(&c, c.release.clone()).unwrap());
+        // No history is needed as long as nothing has changed.
+        let alone = Baseline {
+            vcs: None,
+            ..b.clone()
+        };
+        assert_eq!(verify(&p, &alone).unwrap(), Vec::<String>::new());
+        release_all(&root, &b);
+        git(&root, &["commit", "-qam", "second release"]);
+        assert_eq!(verify(&p, &b).unwrap(), Vec::<String>::new());
+
+        let mut doc = Document::load(&root, "SRS").unwrap();
+        doc.title = "Another title".into();
+        doc.save(&root).unwrap();
+        assert_eq!(verify(&p, &b).unwrap(), ["document SRS: structure differs"]);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -948,13 +1119,6 @@ mod tests {
     /// Every entry of a baseline written by 0.1 holds a SHA-256 digest.
     #[test]
     fn a_baseline_of_the_first_version_still_verifies() {
-        use sha2::{Digest, Sha256};
-        let sha256 = |text: String| -> String {
-            Sha256::digest(text.as_bytes())
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect()
-        };
         let root = committed("sha256");
         let p = Project::load(&root).unwrap();
         let mut b = create(&p, "old", Scope::Repo).unwrap();
@@ -972,6 +1136,33 @@ mod tests {
         let p = moved_on(&root);
         assert!(!verify(&p, &b).unwrap().is_empty());
         assert!(!diff(&p, &b).unwrap().changed.is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The first `accepted` of a link is no drift, whichever digest is recorded.
+    #[test]
+    fn recording_what_a_link_relies_on_is_no_drift() {
+        let root = committed("accepted");
+        let mut p = Project::load(&root).unwrap();
+        let mut test = p.items["TC-0001"].clone();
+        test.links.push(crate::model::Link::new("verifies", "REQ-0001"));
+        p.items.insert(test.id.clone(), test.clone());
+        let new = create(&p, "new", Scope::Repo).unwrap();
+        let mut old = new.clone();
+        old.items.get_mut("TC-0001").unwrap().hash = sha256(test.to_text().unwrap());
+
+        test.links[0].accepted = Some(crate::model::Accepted::of(&p.items["REQ-0001"]));
+        p.items.insert(test.id.clone(), test.clone());
+        for b in [&new, &old] {
+            assert_eq!(verify(&p, b).unwrap(), Vec::<String>::new());
+            assert!(diff(&p, b).unwrap().is_empty());
+        }
+
+        test.links[0].to = "IO-0001".into();
+        p.items.insert(test.id.clone(), test);
+        for b in [&new, &old] {
+            assert_eq!(verify(&p, b).unwrap().len(), 1);
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 

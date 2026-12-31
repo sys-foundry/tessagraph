@@ -254,12 +254,11 @@ mod tests {
     #[test]
     fn links_added_in_any_order_keep_the_rest() {
         use crate::model::Link;
-        let link = |rel: &str, to: &str| Link {
-            rel: rel.into(),
-            to: to.into(),
-        };
         let mut item = WorkItem::parse(HAND_EDITED).unwrap();
-        item.links = vec![link("verified_by", "TC-0002"), link("derived_from", "NED-0001")];
+        item.links = vec![
+            Link::new("verified_by", "TC-0002"),
+            Link::new("derived_from", "NED-0001"),
+        ];
         let out = patch_preserving(HAND_EDITED, &item).unwrap();
         assert!(out.contains("# Reviewed by the chassis team"), "{out}");
         assert!(out.contains("external_ticket: JIRA-4211"), "{out}");
