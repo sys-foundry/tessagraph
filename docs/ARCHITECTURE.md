@@ -102,7 +102,9 @@ frame (ISO 5457) and the title block (ISO 7200) for the PDF.
 - The page is served with a strict content security policy: scripts come only
   from the program itself, and nothing is loaded from another site.
 - Template and document paths cannot leave the project folder.
-- Connections to PostgreSQL are encrypted and check the server certificate.
+- Connections to PostgreSQL are encrypted and check the server certificate. The
+  key exchange resists quantum computers when the server allows it: see
+  [Cryptography](cryptography.md).
 - `unsafe` code is forbidden in all first-party crates.
 - `tessagraph mcp` refuses to start without its two folders, limits each message
   to 1 MiB and gives access to no file.

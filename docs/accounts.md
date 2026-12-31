@@ -26,7 +26,8 @@ tessagraph serve --projects-dir /srv/tessagraph/projects \
 Now the person opens the link and chooses a password. The link works once, for 72
 hours.
 
-The server speaks HTTP: put a reverse proxy that provides HTTPS in front of it.
+The server speaks HTTP: put a reverse proxy that provides HTTPS in front of it,
+as in this [example for nginx](cryptography.md#web-server).
 The first `--allow-host` is the public address; with `https://`, browsers send the
 session through HTTPS only.
 
@@ -187,7 +188,7 @@ the last fingerprint elsewhere from time to time, and compare.
 - Local accounts have no second factor: for that, use an identity provider.
 - Passwords are kept with PBKDF2-HMAC-SHA-512. Connections to the provider prefer
   a hybrid key exchange (ML-KEM-1024 with P-384), but Kanidm signs its answers
-  with ES256, which CNSA 2.0 does not accept.
+  with ES256, which CNSA 2.0 does not accept. See [Cryptography](cryptography.md).
 
 ## Command reference
 

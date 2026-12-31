@@ -74,6 +74,21 @@ sudo apt install ./tessagraph_*_amd64.deb
 
 The package includes Typst, which produces the PDF documents.
 
+### Docker
+
+[Build the image](docs/docker.md#build-the-image) from the package of a release
+after 0.1.0. Then, to work alone, from the folder of your project:
+
+```sh
+docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:7801:7801 \
+    -v "$PWD:/project" tessagraph \
+    serve --host 0.0.0.0 --no-auth
+```
+
+Keep `127.0.0.1:` in front of the port: without it, your whole network can read
+and change the project. [Docker](docs/docker.md) explains the options and
+how to share a server with accounts.
+
 ### From source
 
 You need git, a C compiler, `pkg-config`, the OpenSSL headers (`libssl-dev`),

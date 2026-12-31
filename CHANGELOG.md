@@ -14,6 +14,8 @@ minor version may change file formats or commands.
 - Outline of the open document in the menu, one search for everything, and a help
   panel.
 - `accent` setting: main colour of the interface.
+- `Dockerfile`, to build a container image from the package of a release. See
+  [Docker](docs/docker.md).
 - Traceability table by pages (`GET /api/trace/linked`), and link targets
   proposed while you type (`GET /api/suggest`).
 - Opening a search result scrolls to the object.
@@ -38,6 +40,11 @@ minor version may change file formats or commands.
 - A large tree of workspaces starts folded.
 - `serve --host` beyond this machine and `serve --allow-host` now need `--accounts`,
   or `--no-auth` when a proxy already authenticates every user.
+- New baselines hold SHA-384 digests. Those of 0.1, in SHA-256, can still be
+  verified, compared and restored; 0.1 reports every object of a new baseline as
+  changed.
+- The connection to PostgreSQL prefers a key exchange that resists quantum
+  computers (ML-KEM-1024 with P-384), when OpenSSL 3.5 or later is on both sides.
 
 ### Fixed
 
@@ -48,6 +55,8 @@ minor version may change file formats or commands.
 - Item types added to a project can be chosen when creating an item.
 - A save could fail when the browser reused a connection that the server was
   closing.
+- The history of an object or document keeps the digest of the last text recorded
+  for a revision, no longer the one of the first.
 - Editing a text in the document view no longer removes its images, check boxes
   and footnotes. When the rich editor cannot keep a part of a text, the card
   shows its Markdown instead.
