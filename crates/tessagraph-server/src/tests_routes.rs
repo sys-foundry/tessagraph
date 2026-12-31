@@ -20,7 +20,12 @@ fn app_for(tag: &str) -> App {
     )
     .expect("write item");
     let project = Project::load(&root).expect("load");
-    App::new(Index::open_memory(&project.root).expect("index"), project, 0).expect("app state")
+    App::new(
+        Index::open_memory(&project.root).expect("index"),
+        project,
+        Default::default(),
+    )
+    .expect("app state")
 }
 
 #[test]
@@ -161,7 +166,7 @@ fn app_for_tables(tag: &str) -> App {
     let project = Project::load(&root).expect("load");
     let mut index = Index::open_memory(&project.root).expect("index");
     index.sync().expect("sync index");
-    App::new(index, project, 0).expect("app state")
+    App::new(index, project, Default::default()).expect("app state")
 }
 
 #[test]
@@ -231,6 +236,7 @@ fn resolve_request_urls_scopees_et_erreurs() {
         default_id: "proj-a".to_string(),
         projects: std::sync::RwLock::new(Default::default()),
         allowed_hosts: Vec::new(),
+        access: None,
     };
     // Scoped URL: rewritten into the internal route, app = the right project.
     let (app, rew) =
@@ -314,6 +320,7 @@ fn list_items_filtres_tri_et_pagination() {
         let mut idx = app.index.lock().expect("lock index");
         idx.sync().expect("sync index");
     }
+    crate::refresh_app_states(&app).expect("refresh");
     let rows_of = |brute: &str| -> Vec<String> {
         let v: Value =
             serde_json::from_str(&crate::list_items(&app, brute).expect("list_items")).expect("json");
@@ -483,7 +490,12 @@ fn app_avec_document(tag: &str) -> App {
     )
     .expect("write item");
     let project = Project::load(&root).expect("load");
-    App::new(Index::open_memory(&project.root).expect("index"), project, 0).expect("app state")
+    App::new(
+        Index::open_memory(&project.root).expect("index"),
+        project,
+        Default::default(),
+    )
+    .expect("app state")
 }
 
 #[test]
@@ -687,16 +699,17 @@ fn item_create_refus_propres_avant_toute_ecriture() {
 #[test]
 fn caches_partages_voient_l_objet_apres_creation() {
     let app = app_for("caches");
-    // "Created" item: written to disk, the way the CLI subcommand
-    // invoked by item_create does (unavailable from a unit test).
-    std::fs::write(
-        app.root.join("items").join("REQ-0002.md"),
-        "---\nid: REQ-0002\nkind: requirement\ntitle: Secondary requirement\nstatus: draft\nrevision: 1\n---\n\nSecondary body.\n",
+    let made = crate::item_create(
+        &app,
+        r#"{"kind":"requirement","title":"Secondary requirement","doc":"SRS","attrs":{"priority":" must ","note":" "}}"#,
     )
-    .expect("write item 2");
-    // The typed item_create response carries the id: petgraph trace
-    // and tantivy search see the item immediately.
-    crate::caches_after_create(&app);
+    .expect("creation");
+    assert!(made.contains("REQ-0002"), "{made}");
+    let project = crate::cached_project(&app).expect("project");
+    let item = &project.items["REQ-0002"];
+    assert_eq!((item.doc.as_str(), item.attrs.len()), ("SRS", 1));
+    assert_eq!(item.attrs["priority"], "must");
+    // Petgraph trace and tantivy search see the item immediately.
     let imp = crate::trace::impact(&app, "id=REQ-0002").expect("impact");
     assert!(imp.contains("REQ-0002"), "item missing from the graph: {imp}");
     let hits = crate::search::search_all(&app, "q=Secondary").expect("search");
@@ -816,6 +829,8 @@ fn local() -> crate::Listen {
         host: std::net::Ipv4Addr::LOCALHOST.into(),
         port: 0,
         allowed_hosts: Vec::new(),
+        access: None,
+        open: false,
     }
 }
 

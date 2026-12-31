@@ -16,7 +16,7 @@ and RFC 8174. When you depart from a SHOULD, say so and why in the pull request.
 Tessagraph is a text-first ALM server in Rust — the git repository is the database — with an embedded web UI. Its goal is to cover the everyday core of Polarion and Codebeamer.
 
 ### Layout
-- `crates/` — seven crates: `tessagraph-core` (model, store, rules, Markdown→Typst, render pipeline), `tessagraph-dto` (shared serde contracts), `tessagraph-index` (SQLite/PostgreSQL/Tantivy index), `tessagraph-layout` + `tessagraph-typst` (ISO 5457/7200 folios, PDF), `tessagraph-server` (tiny_http, multi-project registry, embedded front bundle), `tessagraph-cli` (clap CLI).
+- `crates/` — eight crates: `tessagraph-core` (model, store, rules, Markdown→Typst, render pipeline), `tessagraph-dto` (shared serde contracts), `tessagraph-index` (SQLite/PostgreSQL/Tantivy index), `tessagraph-layout` + `tessagraph-typst` (ISO 5457/7200 folios, PDF), `tessagraph-auth` (accounts, roles, sessions, journal, OpenID Connect), `tessagraph-server` (tiny_http, multi-project registry, embedded front bundle), `tessagraph-cli` (clap CLI).
 - `web/` — Vue 3 + Vite + strict TypeScript frontend, prebuilt by `scripts/build-web.sh` and embedded in the binary.
 - `templates/` — Typst design system + document templates.
 - `docs/` — documentation, in English; [`docs/README.md`](docs/README.md) is the index. A workflow checks every link.

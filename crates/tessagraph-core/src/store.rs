@@ -4,7 +4,7 @@
 //! per item, which makes every change a reviewable diff in git or jj.
 
 use anyhow::{bail, Context, Result};
-use std::collections::BTreeMap;
+use rayon::prelude::*;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -47,12 +47,48 @@ pub const TPL_TRACEABILITY: &str = include_str!("../../../templates/traceability
 pub const TPL_LIB: &str = include_str!("../../../templates/tessagraph.typ");
 pub const TPL_DOSSIER: &str = include_str!("../../../templates/dossier.typ");
 
+/// Items by identifier. A copy shares what it does not change, so a version of
+/// a large project costs what the edit costs, not what the project weighs.
+pub type Items = imbl::OrdMap<String, WorkItem>;
+
 #[derive(Debug, Clone)]
 pub struct Project {
     pub root: PathBuf,
     pub config: Config,
     pub schema: crate::schema::Schema,
-    pub items: BTreeMap<String, WorkItem>,
+    pub items: Items,
+}
+
+/// What a new item is made of; its identifiers are chosen when it is created.
+#[derive(Debug, Default)]
+pub struct NewItem {
+    pub title: String,
+    pub doc: String,
+    pub section: String,
+    pub owner: String,
+    pub context: String,
+    pub attrs: Vec<(String, String)>,
+}
+
+/// The right to create items, until it is dropped.
+#[derive(Debug)]
+pub struct Lock {
+    _file: fs::File,
+    /// One more at each holder: who finds the turn that follows its own knows
+    /// that nobody created an item in between.
+    pub turn: u64,
+}
+
+fn lock_path(root: &Path) -> PathBuf {
+    config_dir(root).join("build").join("new-item.lock")
+}
+
+/// A project after some of its files moved, and the items that differ.
+#[derive(Debug)]
+pub struct Step {
+    pub project: Project,
+    pub changed: Vec<String>,
+    pub removed: Vec<String>,
 }
 
 /// What git leaves out of a new project: what is built, and the index, which
@@ -73,40 +109,19 @@ impl Project {
             .as_ref()
             .canonicalize()
             .unwrap_or_else(|_| root.as_ref().to_path_buf());
-        let config_path = Self::config_path(&root);
-        let text = fs::read_to_string(&config_path).with_context(|| {
-            format!(
-                "no Tessagraph project at {} (missing {}) — run `tessagraph init`",
-                root.display(),
-                config_path.display()
-            )
-        })?;
-        let config: Config = crate::yaml::from_str(&text)
-            .with_context(|| format!("invalid config {}", config_path.display()))?;
-
-        let mut items = BTreeMap::new();
-        let dir = Self::items_dir(&root);
-        for path in item_files(&dir, true)? {
-            let item = WorkItem::from_path(&path)?;
-            if items.insert(item.id.clone(), item.clone()).is_some() {
+        let config = Self::load_config(&root)?;
+        let mut items = Items::new();
+        for item in read_items(&item_files(&Self::items_dir(&root), true)?)? {
+            let file = item.file.clone().unwrap_or_default();
+            if let Some(twice) = items.insert(item.id.clone(), item) {
                 bail!(
                     "duplicate id `{}` (second definition in {})",
-                    item.id,
-                    path.display()
+                    twice.id,
+                    file.display()
                 );
             }
         }
-
-        // Tabular items (tables/*.csv|*.toml) — normal WorkItems, at the
-        // same rank as .md files (traceability, search, documents).
-        for item in crate::tables::load_items(&root)? {
-            if items.insert(item.id.clone(), item.clone()).is_some() {
-                bail!(
-                    "duplicate id `{}` (defined twice in tables/ or shadowing a Markdown item)",
-                    item.id
-                );
-            }
-        }
+        insert_rows(&mut items, crate::tables::load_items(&root)?)?;
 
         let mut schema = crate::schema::Schema::load(&root, &config)?;
         // Always adopt: a customised metamodel must not reject attributes
@@ -119,6 +134,106 @@ impl Project {
             schema,
             items,
         })
+    }
+
+    /// `config.yaml` alone.
+    pub fn load_config(root: &Path) -> Result<Config> {
+        let path = Self::config_path(root);
+        let text = fs::read_to_string(&path).with_context(|| {
+            format!(
+                "no Tessagraph project at {} (missing {}) — run `tessagraph init`",
+                root.display(),
+                path.display()
+            )
+        })?;
+        crate::yaml::from_str(&text).with_context(|| format!("invalid config {}", path.display()))
+    }
+
+    /// This project once the item files `written` are read again and the files
+    /// `gone` are forgotten. With `settings`, the configuration, the metamodel
+    /// and the tables are read again too. The other files are not looked at.
+    ///
+    /// What `load` would refuse is refused here as well. An attribute or a
+    /// relation that no item uses any more stays in the metamodel until the
+    /// settings are read again.
+    pub fn step(&self, written: &[PathBuf], gone: &[PathBuf], settings: bool) -> Result<Step> {
+        let mut items = self.items.clone();
+        let mut touched = std::collections::BTreeSet::new();
+        for path in gone {
+            let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+            if items.get(id).is_some_and(|i| i.file.as_ref() == Some(path)) {
+                items.remove(id);
+                touched.insert(id.to_string());
+            }
+        }
+        if settings {
+            for row in self.items.values().filter(|i| i.table) {
+                items.remove(&row.id);
+                touched.insert(row.id.clone());
+            }
+        }
+        for item in read_items(written)? {
+            if items.get(&item.id).is_some_and(|i| i.file != item.file) {
+                bail!("duplicate id `{}`", item.id);
+            }
+            touched.insert(item.id.clone());
+            items.insert(item.id.clone(), item);
+        }
+        let (config, mut schema) = if settings {
+            let rows = crate::tables::load_items(&self.root)?;
+            touched.extend(rows.iter().map(|row| row.id.clone()));
+            insert_rows(&mut items, rows)?;
+            let config = Self::load_config(&self.root)?;
+            let schema = crate::schema::Schema::load(&self.root, &config)?;
+            (config, schema)
+        } else {
+            (self.config.clone(), self.schema.clone())
+        };
+        let (mut changed, mut removed) = (Vec::new(), Vec::new());
+        for id in touched {
+            match (self.items.get(&id), items.get(&id)) {
+                (Some(_), None) => removed.push(id),
+                (old, new) if old != new => changed.push(id),
+                _ => {}
+            }
+        }
+        if settings {
+            schema.adopt_observed(items.values());
+        } else {
+            schema.adopt_observed(changed.iter().filter_map(|id| items.get(id)));
+        }
+        let root = self.root.clone();
+        Ok(Step {
+            project: Project {
+                root,
+                config,
+                schema,
+                items,
+            },
+            changed,
+            removed,
+        })
+    }
+
+    /// Give a new item its identifiers and write its file. Hold `lock` around
+    /// it. The context of the item decides its identifier, that of its document
+    /// is the default.
+    pub fn create(&self, kind: Kind, new: NewItem) -> Result<WorkItem> {
+        let own = new.context.trim().to_ascii_uppercase();
+        let context = if own.is_empty() {
+            self.doc_context(&new.doc).to_ascii_uppercase()
+        } else {
+            own.clone()
+        };
+        let mut item = WorkItem::new(self.next_id(kind, &context), kind, new.title);
+        item.pid = self.next_pid();
+        item.context = own;
+        item.doc = new.doc;
+        item.section = new.section;
+        item.owner = new.owner;
+        item.attrs = new.attrs.into_iter().collect();
+        self.save_new(&item)?;
+        Ok(item)
     }
 
     /// Create a new repository skeleton. Refuses to overwrite an existing one.
@@ -255,7 +370,10 @@ impl Project {
         };
         let mut max = 0u32;
         let retired = self.retired();
-        for id in self.items.keys().chain(retired.iter().map(|i| &i.id)) {
+        // The identifiers that start alike follow each other.
+        let taken = self.items.range(head.clone()..).map(|(id, _)| id);
+        let taken = taken.take_while(|id| id.starts_with(&head));
+        for id in taken.chain(retired.iter().map(|i| &i.id)) {
             if let Some(rest) = id.strip_prefix(&head) {
                 if let Ok(n) = rest.parse::<u32>() {
                     max = max.max(n);
@@ -296,13 +414,15 @@ impl Project {
 
     /// Hold this while an identifier is chosen and its item written: two
     /// processes that read the same tree would choose the same one. The lock
-    /// ends with the returned file.
-    pub fn lock(root: &Path) -> Result<fs::File> {
-        let dir = config_dir(root).join("build");
-        fs::create_dir_all(&dir)?;
-        let path = dir.join("new-item.lock");
+    /// ends with the returned value.
+    pub fn lock(root: &Path) -> Result<Lock> {
+        use std::io::{Seek, Write};
+        let path = lock_path(root);
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
         // Never emptied: the file may be open in the process that holds it.
-        let file = fs::OpenOptions::new()
+        let mut file = fs::OpenOptions::new()
             .create(true)
             .write(true)
             .truncate(false)
@@ -312,10 +432,20 @@ impl Project {
             // Some network file systems have no locks. `save_new` still never
             // replaces an item, and `check` reports a `pid` given twice.
             Err(e) if e.kind() != std::io::ErrorKind::Unsupported => {
-                Err(e).with_context(|| format!("cannot lock {}", path.display()))
+                return Err(e).with_context(|| format!("cannot lock {}", path.display()));
             }
-            _ => Ok(file),
+            _ => {}
         }
+        let turn = Self::lock_turn(root) + 1;
+        file.rewind()?;
+        write!(file, "{turn:020}").with_context(|| format!("cannot write {}", path.display()))?;
+        Ok(Lock { _file: file, turn })
+    }
+
+    /// Turn of the last holder of `lock`, 0 before the first one.
+    pub fn lock_turn(root: &Path) -> u64 {
+        let text = fs::read_to_string(lock_path(root)).unwrap_or_default();
+        text.trim().parse().unwrap_or_default()
     }
 
     /// Next project-global identifier: `PR-0001`, widening past the declared
@@ -403,9 +533,16 @@ impl Project {
     }
 
     pub fn doc_items(&self, doc: &DocDef) -> Vec<&WorkItem> {
-        let mut items: Vec<&WorkItem> = self
-            .items
-            .values()
+        self.doc_items_among(doc, self.items.values())
+    }
+
+    /// `doc_items`, when the items that may belong to the document are known.
+    pub fn doc_items_among<'a>(
+        &self,
+        doc: &DocDef,
+        among: impl Iterator<Item = &'a WorkItem>,
+    ) -> Vec<&'a WorkItem> {
+        let mut items: Vec<&WorkItem> = among
             .filter(|i| doc.holds(i))
             .filter(|i| i.status != Status::Obsolete)
             .collect();
@@ -482,6 +619,25 @@ pub fn item_files(dir: &Path, _recursive: bool) -> Result<Vec<PathBuf>> {
     }
     out.sort();
     Ok(out)
+}
+
+/// Items of these files, read on every core.
+fn read_items(paths: &[PathBuf]) -> Result<Vec<WorkItem>> {
+    paths.par_iter().map(|path| WorkItem::from_path(path)).collect()
+}
+
+/// Tabular items (`tables/*.csv|*.toml`) are normal items, at the same rank as
+/// the `.md` files (traceability, search, documents).
+fn insert_rows(items: &mut Items, rows: Vec<WorkItem>) -> Result<()> {
+    for row in rows {
+        if let Some(twice) = items.insert(row.id.clone(), row) {
+            bail!(
+                "duplicate id `{}` (defined twice in tables/ or shadowing a Markdown item)",
+                twice.id
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Sort key for section labels like "3.10 Braking" (numeric aware).

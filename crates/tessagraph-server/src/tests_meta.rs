@@ -31,19 +31,22 @@ fn app_for(tag: &str) -> App {
     )
     .expect("write item");
     let project = Project::load(&root).expect("load");
-    App::new(Index::open_memory(&project.root).expect("index"), project, 0).expect("app state")
+    App::new(
+        Index::open_memory(&project.root).expect("index"),
+        project,
+        Default::default(),
+    )
+    .expect("app state")
 }
 
 #[test]
 fn item_create_rejette_payload_et_titre_vide() {
     let app = app_for("ic");
     assert!(crate::item_create(&app, "not json").is_err());
-    // whitespace-only title: refused (the test harness cannot re-run
-    // the CLI, so only the refusal path is checkable here)
     assert!(crate::item_create(&app, &json!({"title": "   "}).to_string()).is_err());
-    // non-empty title: the subcommand is invoked (current_exe = the test
-    // binary) and fails → explicit error, never a false success.
-    assert!(crate::item_create(&app, &json!({"title": "Ok"}).to_string()).is_err());
+    // An attribute alone does not make an item, a title does.
+    assert!(crate::item_create(&app, &json!({"attrs": {"priority": "must"}}).to_string()).is_err());
+    assert!(crate::item_create(&app, &json!({"title": "Ok"}).to_string()).is_ok());
 }
 
 #[test]

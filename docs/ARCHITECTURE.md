@@ -34,6 +34,7 @@ everything that can be computed from them is only a cache.
 | `tessagraph-core` | Object model, configuration, validation, Markdown to Typst, document rendering, baselines, Excel, seal |
 | `tessagraph-index` | SQLite index with queries, validation and coverage; experimental PostgreSQL backend in `pg.rs` |
 | `tessagraph-server` | HTTP API on `tiny_http`, full-text search with Tantivy, live events, several projects, embedded files |
+| `tessagraph-auth` | Accounts, roles per project, sessions, journal, sign-in through OpenID Connect; knows nothing of the projects |
 | `tessagraph-cli` | The `tessagraph` command, on the same core as the server |
 | `tessagraph-layout` | Architecture diagrams, or any graph of linked objects, cut into sheets, with cross-references; same input, same drawing |
 | `tessagraph-typst` | Title block, sheets and redlines, compiled by the `typst` program |
@@ -50,6 +51,7 @@ workspace. `web/` holds the Vue 3 interface, in strict TypeScript.
 | Objects and links | `items/*.md`, `tables/` | They are the source |
 | Document structure, collections, baselines, settings | `.tessagraph/`, `collections/` | They are the source |
 | Index of objects, attributes and links | `.tessagraph/index.sqlite` | Yes, with `tessagraph index rebuild` |
+| Current version of the project, link graph | Memory of the server | Yes, when the server starts |
 | Full-text search | Memory of the server | Yes, when the server starts |
 | Comments, approvals, history of changes | `.tessagraph/index.sqlite` | **No** |
 
@@ -71,6 +73,9 @@ deletions. The command line can reach it; the web server does not use it yet.
    meantime, rewrites only the lines that need it, updates the index, and sends
    an event to the open pages.
 
+Requests read an immutable version of the project, and a write publishes the
+next one: readers do not wait. See [Scaling](scale.md#the-web-server).
+
 In the browser, all changes wait in one queue. Saving sends one update per
 object. See [Editing](editing.md).
 
@@ -87,8 +92,11 @@ frame (ISO 5457) and the title block (ISO 7200) for the PDF.
 
 ## Security
 
-- The server listens on `127.0.0.1` unless `--host` says otherwise. It has no
-  authentication: see [Exposing the server](user-manual.md#exposing-the-server).
+- The server listens on `127.0.0.1` unless `--host` says otherwise. Shared, it
+  needs [accounts](accounts.md): the role is checked before the project is opened,
+  so its cost does not depend on the size of the project.
+- Accounts, roles, sessions and the journal are in one SQLite file of the server.
+  They are not project data: they are neither in git nor in PostgreSQL.
 - Requests for an unknown host name, and changes sent by a page of another site,
   are refused. This stops DNS rebinding and cross-site requests.
 - The page is served with a strict content security policy: scripts come only

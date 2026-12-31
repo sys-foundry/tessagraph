@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { watch, reactive, computed, ref, type Ref } from "vue";
-import { store, selectedItem, pastState, editField, pushAttr, removeLink, pushLinks } from "../store";
-import { api, type HistoryDto, type CommentsDto } from "../api";
+import { can, store, selectedItem, pastState, editField, pushAttr, removeLink, pushLinks, selectItem } from "../store";
+import { api, type HistoryDto, type CommentsDto, type SearchHit } from "../api";
 
 /** Right panel with tabs — v0.1.5: Properties / Review / History,
  * actually fed (outgoing links, comments, history). */
@@ -27,7 +27,7 @@ function edit(field: keyof typeof form): void {
 }
 
 /** Nothing to edit: a table row, or the past state that the document shows. */
-const frozen = computed(() => !!selectedItem.value?.readonly || pastState.value);
+const frozen = computed(() => !!selectedItem.value?.readonly || pastState.value || !can("author"));
 
 /** Last question asked for each list. */
 const asked = new WeakMap<object, number>();
@@ -70,7 +70,7 @@ async function sendComment(): Promise<void> {
   const draft = newComment.value;
   const body = draft.trim();
   const key = draftKey.value;
-  if (!it || !body) return;
+  if (!it || !body || !can("author")) return;
   try {
     await api.addComment({ item: it.id, actor: "local", body });
     // What was written since it was sent stays.
@@ -99,12 +99,33 @@ const links = computed(() => selectedItem.value?.links ?? []);
 const attrs = computed(() => Object.entries(selectedItem.value?.attrs ?? {}));
 /** v0.1.20 — creation / edit of outgoing links (traceability):
  * rel from the typed vocabulary (store.linkRels), target picked among
- * items (datalist). Same PENDING queue as the other edits. */
+ * the items that match what is typed (datalist). Same PENDING queue as the other edits. */
 const newRel = ref(store.linkRels[0]?.rel ?? "derived_from");
 const newTo = ref("");
 const editing = ref("");
 const editRel = ref("");
 const editTo = ref("");
+
+/** Items proposed for the target being typed. */
+const targets = ref<SearchHit[]>([]);
+let targetsRun = 0;
+watch([newTo, editTo], async (now, former) => {
+  const typed = (now[0] === former[0] ? now[1] : now[0]).trim();
+  const run = ++targetsRun;
+  const project = store.projectId;
+  const rows = typed ? await api.suggest(typed).then((r) => r.rows ?? [], () => []) : [];
+  if (run === targetsRun && project === store.projectId) targets.value = rows;
+});
+
+// What is typed and proposed belongs to the project.
+watch(
+  () => store.projectId,
+  () => {
+    newTo.value = "";
+    targets.value = [];
+    targetsRun++;
+  },
+);
 
 // An open link edit belongs to the item it was opened on.
 watch(
@@ -182,7 +203,7 @@ function applyEditLink(id: string, oldRel: string, oldTo: string): void {
               <button class="h-5 w-5 rounded text-accent hover:bg-accent-soft" title="Apply edited link" @click="applyEditLink(selectedItem!.id, l.rel, l.to)">✓</button>
             </template>
             <template v-else>
-              <button class="linkgo flex-1 truncate rounded px-1 text-left text-accent hover:bg-accent-soft" :title="'Open ' + l.to" @click="store.selectedId = l.to">{{ l.rel }} → {{ l.to }}</button>
+              <button class="linkgo flex-1 truncate rounded px-1 text-left text-accent hover:bg-accent-soft" :title="'Open ' + l.to" @click="selectItem(l.to)">{{ l.rel }} → {{ l.to }}</button>
               <button v-if="!frozen" class="h-5 w-5 rounded text-ink-soft hover:bg-accent-soft" :title="'Edit ' + l.rel + ' → ' + l.to" @click="startEditLink(l.rel, l.to)">✎</button>
               <button v-if="!frozen" class="h-5 w-5 rounded text-ink-soft hover:bg-accent-soft" :title="'Remove ' + l.rel" @click="removeLink(selectedItem!.id, l.rel, l.to)">×</button>
             </template>
@@ -196,7 +217,7 @@ function applyEditLink(id: string, oldRel: string, oldTo: string): void {
             <button class="subbtn text-accent" data-testid="link-add" title="Add the link" @click="addLink">+ Link</button>
           </div>
           <datalist id="tessagraph-item-ids">
-            <option v-for="i in store.items" :key="i.id" :value="i.id" />
+            <option v-for="t in targets" :key="t.id" :value="t.id">{{ t.title }}</option>
           </datalist>
           <div v-if="!frozen && store.split.open" class="mt-2">
             <button class="subbtn text-accent" @click="store.split.selectedId && pushLinks(selectedItem!.id, store.linkRels[0]?.rel ?? 'derived_from', store.split.selectedId)">+ Link to selection B</button>
@@ -217,8 +238,10 @@ function applyEditLink(id: string, oldRel: string, oldTo: string): void {
             <span class="ml-1 text-ink-soft">{{ t.body }}</span>
           </div>
           <p v-if="(comments?.threads ?? []).length === 0" class="text-ink-soft">no comments</p>
-          <textarea v-model="newComment" aria-label="New comment" class="newcmt mt-2 min-h-[2.4rem] w-full rounded border border-line bg-canvas px-2 py-1 outline-none focus:border-accent" placeholder="New comment…" />
-          <button class="cmtsubmit mt-1 w-full rounded bg-accent px-2 py-1 text-white" @click="sendComment">Post</button>
+          <template v-if="can('author')">
+            <textarea v-model="newComment" aria-label="New comment" class="newcmt mt-2 min-h-[2.4rem] w-full rounded border border-line bg-canvas px-2 py-1 outline-none focus:border-accent" placeholder="New comment…" />
+            <button class="cmtsubmit mt-1 w-full rounded bg-accent px-2 py-1 text-white" @click="sendComment">Post</button>
+          </template>
         </template>
 
         <!-- History -->
