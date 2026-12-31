@@ -54,11 +54,12 @@ serve() { # <docker options> -- <arguments>
   while [[ "$1" != -- ]]; do options+=("$1"); shift; done
   shift
   SERVER="$(docker run -d --user "$OWNER" -p 127.0.0.1::7801 "${options[@]}" "$IMAGE" "$@")"
-  URL="http://$(docker port "$SERVER" 7801/tcp)"
-  curl -fsS --retry 20 --retry-delay 1 --retry-all-errors -o "$WORK/page.html" "$URL/" 2> /dev/null ||
+  ADDRESS="$(docker port "$SERVER" 7801/tcp)"
+  PORT="${ADDRESS##*:}"
+  curl -fsS --retry 20 --retry-delay 1 --retry-all-errors -o "$WORK/page.html" "http://127.0.0.1:$PORT/" 2> /dev/null ||
     { docker logs "$SERVER" >&2; fail "the server does not answer"; }
   grep -qi '<script' "$WORK/page.html" || fail "no web interface"
-  [[ "$(curl -fsS "$URL/api/bootstrap")" == *'Image test'* ]] || fail "the project is not served"
+  [[ "$(curl -fsS "http://127.0.0.1:$PORT/api/bootstrap")" == *'Image test'* ]] || fail "the project is not served"
 }
 stop() {
   local start=$SECONDS
