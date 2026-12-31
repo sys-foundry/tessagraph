@@ -452,6 +452,9 @@ pub struct BootstrapKindDto {
 pub struct ProjectInfoDto {
     pub name: String,
     pub key: String,
+    /// Main colour of the interface, by name.
+    #[serde(default)]
+    pub accent: String,
 }
 
 /// Bootstrap (`GET /api/bootstrap`). The index aggregates (`attr_keys`,

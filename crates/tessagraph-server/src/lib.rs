@@ -335,6 +335,14 @@ fn project_display_name(root: &Path) -> String {
             for line in text.lines() {
                 let line = line.trim();
                 if let Some(rest) = line.strip_prefix("project:") {
+                    let parsed = tessagraph_core::yaml::from_str::<Value>(line).ok();
+                    if let Some(name) = parsed
+                        .as_ref()
+                        .and_then(|v| v.get("project"))
+                        .and_then(Value::as_str)
+                    {
+                        return name.to_string();
+                    }
                     return rest.trim().trim_matches('"').trim_matches('\'').to_string();
                 }
             }
@@ -1331,6 +1339,14 @@ fn handle_inner(app: &App, mut request: Request, url_override: Option<String>) -
                 Err(e) => (400, error_json(&e.to_string()), "application/json"),
             }
         }
+        (Method::Get, "/api/settings") => (200, settings_json(app)?, "application/json"),
+        (Method::Put, "/api/settings") => {
+            let body = text_body(&bytes)?;
+            match save_settings(app, &body) {
+                Ok(v) => (200, v, "application/json"),
+                Err(e) => (400, error_json(&e.to_string()), "application/json"),
+            }
+        }
         (Method::Get, "/api/suspects") => (200, suspects_json(app)?, "application/json"),
         // SPIKE-46: document tree (workspaces) — persisted in
         // .tessagraph/doctree.json; named folders (needs, requirements,
@@ -1565,20 +1581,16 @@ fn bootstrap(app: &App) -> Result<String> {
     let project = cached_project(app)?;
     let index = app.index.lock().unwrap_or_else(|e| e.into_inner());
     let cfg = &project.config;
-    let kinds: Vec<tessagraph_dto::BootstrapKindDto> = Kind::all()
+    // The types of the project, those it added included.
+    let kinds: Vec<tessagraph_dto::BootstrapKindDto> = project
+        .schema
+        .types
         .iter()
-        .map(|k| tessagraph_dto::BootstrapKindDto {
-            kind: k.as_str().to_string(),
-            label: k.label().to_string(),
-            prefix: cfg.prefix(*k).to_string(),
-            count: index
-                .query(&Query {
-                    kind: Some(k.as_str().into()),
-                    limit: 1,
-                    ..Default::default()
-                })
-                .map(|_| 0)
-                .unwrap_or(0),
+        .map(|t| tessagraph_dto::BootstrapKindDto {
+            kind: t.id.clone(),
+            label: t.label.clone(),
+            prefix: t.prefix.clone(),
+            count: 0,
         })
         .collect();
     let counts: Value = index
@@ -1595,6 +1607,7 @@ fn bootstrap(app: &App) -> Result<String> {
         project: tessagraph_dto::ProjectInfoDto {
             name: cfg.project.clone(),
             key: cfg.key.clone(),
+            accent: accent_of(cfg),
         },
         kinds,
         statuses: Status::all()
@@ -2969,6 +2982,18 @@ fn save_schema(app: &App, body: &str) -> Result<String> {
             warnings.push(format!("type `{}`: {w}", t.id));
         }
     }
+    // The displayed identifiers take their prefix from the configuration.
+    let mut cfg = Project::load(&app.root)?.config.clone();
+    let mut renamed = false;
+    for t in &schema.types {
+        if cfg.prefix(t.kind()) != t.prefix {
+            cfg.prefixes.insert(t.id.clone(), t.prefix.clone());
+            renamed = true;
+        }
+    }
+    if renamed {
+        save_config(app, &cfg, &["prefixes"])?;
+    }
     let path = schema.save(&app.root)?;
     *app.schema.lock().unwrap_or_else(|e| e.into_inner()) = schema.clone();
     app.hub
@@ -3304,6 +3329,60 @@ fn suspects_json(app: &App) -> Result<String> {
     .to_string())
 }
 
+// ------------------------------------------------------------------- settings
+/// Name of the main colour, the default one when the project chose none.
+fn accent_of(cfg: &tessagraph_core::config::Config) -> String {
+    if cfg.accent.is_empty() {
+        tessagraph_core::config::ACCENTS[0].to_string()
+    } else {
+        cfg.accent.clone()
+    }
+}
+
+fn settings_json(app: &App) -> Result<String> {
+    let project = cached_project(app)?;
+    Ok(json!({
+        "name": project.config.project,
+        "key": project.config.key,
+        "accent": accent_of(&project.config),
+        "accents": tessagraph_core::config::ACCENTS,
+        "version": env!("CARGO_PKG_VERSION"),
+    })
+    .to_string())
+}
+
+/// Body: `{"name": "...", "accent": "..."}`, each one optional.
+fn save_settings(app: &App, body: &str) -> Result<String> {
+    let payload: Value = serde_json::from_str(body).context("invalid settings payload")?;
+    let mut cfg = Project::load(&app.root)?.config.clone();
+    if let Some(name) = payload.get("name") {
+        let name = name.as_str().unwrap_or("").trim();
+        if name.is_empty() || name.chars().any(char::is_control) {
+            bail!("the project needs a name, on one line");
+        }
+        cfg.project = name.to_string();
+    }
+    if let Some(accent) = payload.get("accent") {
+        let accent = accent.as_str().unwrap_or("");
+        if !tessagraph_core::config::ACCENTS.contains(&accent) {
+            bail!("unknown colour `{accent}`");
+        }
+        cfg.accent = accent.to_string();
+    }
+    save_config(app, &cfg, &["project", "accent"])?;
+    app.hub.publish(json!({"type": "settings"}).to_string());
+    Ok(json!({"ok": true}).to_string())
+}
+
+/// Saves some keys of the configuration; the rest of the file does not move.
+fn save_config(app: &App, cfg: &tessagraph_core::config::Config, keys: &[&str]) -> Result<PathBuf> {
+    let path = Project::config_path(&app.root);
+    let text = std::fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
+    let text = tessagraph_core::config::with_keys(&text, cfg, keys)?;
+    write_atomic(&path, text.as_bytes())?;
+    Ok(path)
+}
+
 // ------------------------------------------------------------------ workflows
 fn workflow_json(app: &App) -> Result<String> {
     let cfg = Project::load(&app.root)?.config.clone();
@@ -3395,10 +3474,9 @@ fn save_workflow(app: &App, body: &str) -> Result<String> {
         cfg.doc_workflow = out;
     }
     cfg.verify()?;
-    let text = tessagraph_core::config::dump_yaml(&cfg)?;
-    write_atomic(&Project::config_path(&app.root), text.as_bytes())?;
+    let path = save_config(app, &cfg, &["workflow", "workflows", "doc_workflow"])?;
     app.hub.publish(json!({"type": "workflow"}).to_string());
-    Ok(json!({"ok": true, "persisted": Project::config_path(&app.root).display().to_string()}).to_string())
+    Ok(json!({"ok": true, "persisted": path.display().to_string()}).to_string())
 }
 
 // ------------------------------------------------------------------ baselines

@@ -79,10 +79,10 @@ test("1 · load /: clean console, zero external requests, CSP active", async ({ 
   expect(resp?.headers()["content-security-policy"] ?? "").toContain("default-src 'self'");
   await waitReady(page);
   try {
-    await expect(page.locator(".sideproject")).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator(".outline-item").first()).toBeVisible({ timeout: 30_000 });
   } catch (e) {
     // diagnostics: without this, a post-boot pageerror went unnoticed
-    throw new Error(`sideproject invisible: ${e} | PAGE ERRORS: ${errors.join(" | ").slice(0, 800)}`);
+    throw new Error(`outline invisible: ${e} | PAGE ERRORS: ${errors.join(" | ").slice(0, 800)}`);
   }
   // clean observation window: errors caused by the unblocking (fetch
   // aborted by the watchdog reload) are discarded before measuring
@@ -100,6 +100,7 @@ test("2 · baseline + inline diff + PDF/xlsx exports (clean VCS tree)", async ({
   const rl = await request.get("/api/doc/SRS/redline?from=rev-e2e&to=worktree");
   expect(rl.status()).toBe(200);
   // baseline click -> inline compare banner (0.1.7)
+  await page.locator(".baselines").click();
   await page.locator(".baseline-row", { hasText: "rev-e2e" }).first().click();
   await expect(page.locator(".cmp-banner")).toBeVisible();
   // exports: Document PDF, Diagrams A3/A4, Redline PDF, Excel
@@ -180,7 +181,7 @@ test("3 · WYSIWYG Document View: composite UID, TipTap + Rationale + title -> C
   page.on("console", (m) => consoleLog.push(m.type() + ":" + m.text().slice(0, 120)));
   try {
     await page.keyboard.press("Control+s");
-    await expect(page.locator("header")).toContainText("Save (0)", { timeout: 30_000 });
+    await expect(page.locator("header")).toContainText("All changes saved", { timeout: 30_000 });
     await waitReady(page);
     await expect(page.locator(".docpage")).toContainText("SONDE-E2E-DOC");
     await expect(page.locator("h1.doctitle")).toContainText("E2E title");
@@ -203,7 +204,7 @@ test("4 · Grid View: follows the document, statement + UID, persisted edit, cre
   let grilleClicked = false;
   for (let i = 0; i < 3 && !grilleClicked; i++) {
     grilleClicked = await page
-      .getByRole("button", { name: "Grid", exact: true })
+      .getByRole("button", { name: "Table", exact: true })
       .first()
       .click({ timeout: 15_000 })
       .then(() => true)
@@ -271,7 +272,7 @@ test("4 · Grid View: follows the document, statement + UID, persisted edit, cre
   await page.keyboard.type("TITRE-E2E-GRILLE");
   await page.keyboard.press("Enter");
   await page.waitForTimeout(600);
-  await page.locator("header button:has-text('Save')").first().click();
+  await page.locator("header .save").first().click();
   await page.waitForTimeout(1500);
   await page.waitForTimeout(400);
   await expect
@@ -281,9 +282,9 @@ test("4 · Grid View: follows the document, statement + UID, persisted edit, cre
     }, { timeout: 15_000 })
     .toContain("TITRE-E2E-GRILLE");
   // creation + Item in STP (targeted doc = current document, fix 0.1.7)
-  await page.locator("header select").first().selectOption("STP");
+  await page.locator(".docselect").first().selectOption("STP");
   await page.waitForTimeout(900);
-  await page.getByRole("button", { name: "+ Item ▾" }).click();
+  await page.locator(".additem").click();
   await page.locator(".objtitle").fill("Item E2E STP");
   await page.locator(".objsubmit").click();
   await page.waitForTimeout(1500);
@@ -296,7 +297,7 @@ test("4 · Grid View: follows the document, statement + UID, persisted edit, cre
 
 test("5 · Nested Workspaces: System / Tests, moving SRS, F5 + stable grid", async ({ page }) => {
   await ensureReady(page);
-  await page.getByRole("button", { name: "Grid", exact: true }).first().click();
+  await page.getByRole("button", { name: "Table", exact: true }).first().click();
   await page.waitForTimeout(900);
   const nBefore = (await gridSource(page)).length;
   // root workspace + nested sub-workspace
@@ -310,19 +311,17 @@ test("5 · Nested Workspaces: System / Tests, moving SRS, F5 + stable grid", asy
   await page.locator("input.folder-name").last().press("Enter");
   await page.waitForTimeout(900);
   // moving SRS into System / Tests
-  await page
-    .locator("div.group", { hasText: "SRS" })
-    .first()
-    .locator("select.docmove")
-    .selectOption({ label: "→ System / Tests" });
+  const srs = page.locator("div.group", { has: page.locator('.docrow[title="SRS"]') });
+  await srs.hover();
+  await srs.locator("select.docmove").selectOption({ label: "System / Tests" });
   await page.waitForTimeout(900);
   // F5: hierarchy intact AND grid strictly identical
   await waitReady(page);
   const side = page.locator(".oxyside");
   await expect(side).toContainText("System");
   await expect(side).toContainText("Tests");
-  await expect(side).toContainText("SRS");
-  await page.getByRole("button", { name: "Grid", exact: true }).first().click();
+  await expect(side.locator(".wsnode .docrow[title=\"SRS\"]")).toBeVisible();
+  await page.getByRole("button", { name: "Table", exact: true }).first().click();
   await page.waitForTimeout(900);
   const nAfter = (await gridSource(page)).length;
   expect(nAfter).toBe(nBefore);

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from "vue";
+import Icon from "./Icon.vue";
 import {
   store,
   type DoctreeNode,
@@ -18,13 +19,10 @@ import {
  * `System / Tests`, ...) to move a document anywhere. */
 const props = defineProps<{ node: DoctreeNode; depth: number }>();
 
-defineEmits<{ (e: "hovered", id: string): void }>();
-
 const open = ref(true);
 const creating = ref(false);
 const newName = ref("");
 const newNameInput = ref<HTMLInputElement | null>(null);
-const hover = ref(false);
 
 const paths = computed(() => doctreePaths());
 const pad = computed(() => `${props.depth * 10}px`);
@@ -52,6 +50,12 @@ function startCreate(): void {
   void nextTick(() => newNameInput.value?.focus());
 }
 
+function openText(id: string): void {
+  store.gridScope = "doc";
+  if (store.view === "home" || store.view === "trace") store.view = "document";
+  if (id !== store.docId) void openDoc(id);
+}
+
 async function remove(): Promise<void> {
   await removeWorkspaceNode(props.node.id);
 }
@@ -59,62 +63,44 @@ async function remove(): Promise<void> {
 
 <template>
   <div class="wsnode">
-    <div
-      class="foldrow flex w-full items-center rounded hover:bg-accent-soft"
-      :style="{ paddingLeft: pad }"
-      @mouseenter="hover = true; $emit('hovered', node.id)"
-      @mouseleave="hover = false"
-    >
-      <span class="foldtoggle flex min-w-0 flex-1 cursor-pointer items-center gap-1 px-2 py-1" @click="open = !open">
-        <span class="text-[10px] text-ink-soft">{{ open ? "▾" : "▸" }}</span>
-        <span class="truncate text-[13px] font-medium">{{ node.name }}</span>
+    <div class="foldrow docline flex items-center rounded hover:bg-accent-soft" :style="{ paddingLeft: pad }">
+      <button class="foldtoggle flex min-w-0 flex-1 items-center gap-1 px-2 py-1.5 text-left font-medium" :aria-expanded="open" @click="open = !open"><Icon :name="open ? 'down' : 'right'" :size="14" /><span class="truncate">{{ node.name }}</span></button>
+      <span class="doctools">
+        <button class="wsadd rounded p-1 text-accent" :aria-label="'New folder in ' + node.name" title="New folder inside" @click="startCreate"><Icon name="plus" :size="15" /></button>
+        <button class="foldx rounded p-1 text-ink-soft hover:text-warn" :aria-label="'Remove the folder ' + node.name" title="Remove the folder: its content moves up, nothing is lost" @click="remove"><Icon name="close" :size="15" /></button>
       </span>
-      <button
-        v-show="hover"
-        class="wsadd mr-0.5 h-4 w-4 shrink-0 rounded text-[11px] leading-none text-accent hover:bg-accent-soft"
-        title="Add a sub-workspace here"
-        @click.stop="startCreate"
-      >+</button>
-      <button
-        class="foldx mr-1 h-4 w-4 shrink-0 rounded text-[10px] leading-none text-ink-soft hover:bg-warn/10 hover:text-warn"
-        title="Remove — documents and sub-workspaces move up to the parent (never lost)"
-        @click.stop="remove"
-      >×</button>
     </div>
     <template v-if="open">
-      <div v-for="d in node.docs" :key="d" class="group flex items-center" :style="{ paddingLeft: padDocs }">
-        <button
-          class="docrow min-w-0 flex-1 truncate rounded py-0.5 pl-7 pr-1 text-left text-xs hover:bg-accent-soft"
-          :class="{ 'bg-accent-soft font-medium text-accent': d === store.docId }"
-          @click="openDoc(d)"
-        >{{ d }} · {{ docTitle(d) }}</button>
-        <select
-          aria-label="Move the document"
-          class="docmove mr-1 h-5 w-20 shrink-0 rounded border border-line bg-surface text-[10px] text-ink-soft"
-          :title="'Move ' + d"
-          @click.stop
-          :value="node.id"
-          @change="moveDoc(d, $event)"
-        >
-          <option value="">→ Unclassified</option>
-          <option v-for="p in paths" :key="p.id" :value="p.id">→ {{ p.label }}</option>
-        </select>
+      <div v-for="d in node.docs" :key="d" class="docline group flex items-center rounded hover:bg-accent-soft" :style="{ paddingLeft: padDocs }">
+        <button class="docrow min-w-0 flex-1 truncate py-1.5 pl-5 pr-1 text-left" :class="{ 'font-medium text-accent': d === store.docId }" :title="d" @click="openText(d)">{{ docTitle(d) }}</button>
+        <span class="doctools">
+          <select class="docmove h-6 w-20 rounded border border-line bg-surface text-xs" :aria-label="'Move ' + docTitle(d) + ' to a folder'" title="Move to a folder" :value="node.id" @change="moveDoc(d, $event)">
+            <option value="">No folder</option>
+            <option v-for="p in paths" :key="p.id" :value="p.id">{{ p.label }}</option>
+          </select>
+        </span>
       </div>
-      <p v-if="node.docs.length === 0" class="py-0.5 text-[11px] text-ink-soft" :style="{ paddingLeft: `calc(${padDocs} + 28px)` }">empty</p>
-      <div v-if="creating" class="flex items-center gap-1" :style="{ paddingLeft: padDocs }">
-        <input
-          v-model="newName"
-          ref="newNameInput"
-          aria-label="Sub-workspace name"
-          class="folder-name h-6 min-w-0 flex-1 rounded border border-line bg-surface px-2 text-xs outline-none focus:border-accent"
-          placeholder="sub-workspace name"
-          @keydown.enter="createChild"
-          @keydown.escape="creating = false"
-          @blur="createChild"
-        />
+      <p v-if="node.docs.length === 0 && node.children.length === 0 && !creating" class="py-1 text-ink-soft" :style="{ paddingLeft: `calc(${padDocs} + 20px)` }">Empty</p>
+      <div v-if="creating" :style="{ paddingLeft: padDocs }">
+        <input ref="newNameInput" v-model="newName" aria-label="Folder name" class="folder-name field h-8" placeholder="Folder name" @keydown.enter="createChild" @keydown.escape="creating = false" @blur="createChild" />
       </div>
-      <!-- Recursion: sub-workspaces, indented one level. -->
-      <WorkspaceNode v-for="c in node.children" :key="c.id" :node="c" :depth="depth + 1" @hovered="$emit('hovered', $event)" />
+      <!-- Folders inside this one, indented one level. -->
+      <WorkspaceNode v-for="c in node.children" :key="c.id" :node="c" :depth="depth + 1" />
     </template>
   </div>
 </template>
+
+<style scoped>
+.doctools {
+  display: flex;
+  align-items: center;
+  opacity: 0;
+  width: 0;
+  overflow: hidden;
+}
+.docline:hover .doctools,
+.docline:focus-within .doctools {
+  opacity: 1;
+  width: auto;
+}
+</style>

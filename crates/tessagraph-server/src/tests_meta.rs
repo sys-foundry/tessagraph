@@ -201,3 +201,57 @@ fn linkrels_baselines_creation_verification() {
     let liste: Value = serde_json::from_str(&crate::baselines_json(&app).expect("list")).expect("json");
     assert!(liste["rows"].as_array().expect("rows").iter().count() >= 1);
 }
+
+#[test]
+fn settings_change_the_name_and_the_colour_and_nothing_else() {
+    let app = app_for("settings");
+    let path = Project::config_path(&app.root);
+    let before = format!(
+        "# Kept\n{}\nunknown_setting: 1\n",
+        std::fs::read_to_string(&path).unwrap()
+    );
+    std::fs::write(&path, &before).unwrap();
+    let read = |app: &App| -> Value { serde_json::from_str(&crate::settings_json(app).unwrap()).unwrap() };
+    assert_eq!(read(&app)["accent"], "blue");
+    crate::save_settings(&app, &json!({"name": "Braking", "accent": "plum"}).to_string()).unwrap();
+    crate::invalidate_project(&app);
+    let now = read(&app);
+    assert_eq!(
+        (now["name"].as_str(), now["accent"].as_str()),
+        (Some("Braking"), Some("plum"))
+    );
+    let after = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        after.contains("# Kept") && after.contains("unknown_setting: 1"),
+        "{after}"
+    );
+    for bad in [
+        json!({"name": " "}),
+        json!({"name": "a\nb"}),
+        json!({"accent": "red;}"}),
+        json!({"accent": 3}),
+    ] {
+        assert!(crate::save_settings(&app, &bad.to_string()).is_err(), "{bad}");
+    }
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), after);
+}
+
+#[test]
+fn the_types_added_by_a_project_can_be_created() {
+    let app = app_for("types");
+    let mut schema: Value = serde_json::from_str(&crate::schema_json(&app)).unwrap();
+    schema["types"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id": "need", "label": "Need", "prefix": "BES"}));
+    crate::save_schema(&app, &schema.to_string()).unwrap();
+    crate::invalidate_project(&app);
+    let boot: Value = serde_json::from_str(&crate::bootstrap(&app).unwrap()).unwrap();
+    let kinds = boot["kinds"].as_array().unwrap();
+    assert!(
+        kinds.iter().any(|k| k["kind"] == "need" && k["prefix"] == "BES"),
+        "{kinds:?}"
+    );
+    let config = Project::load(&app.root).unwrap().config;
+    assert_eq!(config.prefix(tessagraph_core::model::Kind::new("need")), "BES");
+}

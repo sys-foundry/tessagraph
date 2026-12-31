@@ -76,7 +76,7 @@ function saveSecEdit(): void {
   const name = secDraft.value.trim();
   if (!name || name === old) return;
   pushSectionRename(old, name, docId.value);
-  store.status = `Section "${old}" -> "${name}" (PENDING — Ctrl+S)`;
+  store.status = `Section "${old}" -> "${name}": save to keep it`;
 }
 
 // ---- v0.1.7: inline compare mode (JSON redline, Oxynote style) ----
@@ -131,31 +131,31 @@ function cmpFor(id: string): CmpInfo | undefined {
   <div class="pb-10">
     <!-- v0.1.7: sober compare banner (baseline -> worktree) -->
     <div v-if="compare && !isSecond" class="cmp-banner mx-auto mt-4 flex w-full max-w-[860px] flex-wrap items-center gap-2 rounded border border-accent/40 bg-accent-soft px-3 py-2 text-xs">
-      <span class="font-semibold text-accent">Compare: {{ compare.from }} → {{ compare.to }}</span>
+      <span class="font-semibold text-accent">Compare: {{ compare.from }} → {{ compare.to === "worktree" ? "now" : compare.to }}</span>
       <span class="cmp-counts text-ink-soft">+{{ cmpCounts?.added ?? 0 }} added · -{{ cmpCounts?.removed ?? 0 }} removed · ~{{ cmpCounts?.changed ?? 0 }} changed</span>
       <button class="cmp-baseline-toggle rounded border border-line bg-surface px-2 py-0.5 text-ink-soft" @click="compare.baselineView = !compare.baselineView">
-        {{ compare.baselineView ? "Compare" : "Baseline state (read-only)" }}
+        {{ compare.baselineView ? "Show the changes" : "Show the frozen version" }}
       </button>
-      <a class="cmp-pdf rounded border border-line bg-surface px-2 py-0.5 text-ink-soft" :href="api.redlineUrl(store.docId, compare.from, compare.to)" target="_blank">Export PDF Redline</a>
+      <a class="cmp-pdf rounded border border-line bg-surface px-2 py-0.5 text-ink-soft" :href="api.redlineUrl(store.docId, compare.from, compare.to)" target="_blank">Changes as PDF</a>
       <button class="cmp-exit ml-auto rounded bg-accent px-2 py-0.5 text-white" @click="exitCompare">Exit</button>
     </div>
     <!-- v0.1.6: centered white page (max-width 860px, light shadow,
          document margins) — visual parity with the exported PDF. -->
-    <div class="docpage mx-auto mt-6 w-full max-w-[860px] rounded-lg px-12 py-10 shadow-[0_2px_16px_rgba(15,23,42,0.08)]">
+    <div class="docpage mx-auto mt-6 w-full max-w-[860px] border border-line px-6 py-10 md:px-14">
       <input
         v-if="titleEditing && !isSecond"
         v-model="titleDraft"
         aria-label="Document title"
-        class="doctitle-edit w-full bg-transparent text-2xl font-bold outline-none"
+        class="doctitle-edit w-full bg-transparent text-3xl font-semibold outline-none"
         @keydown.enter="saveTitle"
         @blur="saveTitle"
         @keydown.escape="titleEditing = false"
       />
-      <h1 v-else class="doctitle cursor-pointer text-2xl font-bold" :title="isSecond ? '' : 'Click to edit the title'" @click="!isSecond && startTitleEdit()">
+      <h1 v-else class="doctitle cursor-pointer text-3xl font-semibold" :title="isSecond ? '' : 'Click to edit the title'" @click="!isSecond && startTitleEdit()">
         {{ doc?.title ?? "" }}
       <!-- v0.1.11 — synthetic document: explicit read-only -->
-      <span v-if="docSynthetic && !isSecond" class="synthetic-badge mr-2 rounded border border-line bg-surface px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-ink-soft">Read-only</span></h1>
-      <p class="text-xs text-ink-soft">{{ docId }} — reading width, in-place editing</p>
+      <span v-if="docSynthetic && !isSecond" title="Made from the other documents" class="synthetic-badge mr-2 rounded border border-line bg-surface px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-ink-soft">Read-only</span></h1>
+      <p class="text-xs text-ink-soft">{{ docId }}</p>
 
       <section v-for="sec in grouped" :key="sec.name">
         <input
@@ -163,15 +163,16 @@ function cmpFor(id: string): CmpInfo | undefined {
           v-model="secDraft"
           aria-label="Section name"
           :ref="(el) => (el as HTMLInputElement | null)?.focus()"
-          class="secedit mt-6 w-full border-b border-accent bg-transparent pb-1 text-sm font-semibold uppercase tracking-wide text-ink-soft outline-none"
+          class="secedit mt-6 w-full border-b border-accent bg-transparent pb-1 text-xl font-semibold outline-none"
           @keydown.enter="saveSecEdit"
           @blur="saveSecEdit"
           @keydown.escape="secEditing = ''"
         />
         <h2
           v-else
-          class="sechdr mt-6 cursor-text border-b border-line pb-1 text-sm font-semibold uppercase tracking-wide text-ink-soft"
+          class="sechdr mt-8 cursor-text pb-1 text-xl font-semibold"
           title="Click to rename the section"
+          :data-section="sec.name"
           @click="startSecEdit(sec.name)"
         >{{ sec.name }}</h2>
         <template v-for="it in sec.items" :key="it.id">
@@ -183,11 +184,11 @@ function cmpFor(id: string): CmpInfo | undefined {
 
       <!-- v0.1.7: items removed between the baseline and the current state -->
       <section v-if="compare && removedRows.length" class="mt-8">
-        <h2 class="sechdr mt-6 border-b border-line pb-1 text-sm font-semibold uppercase tracking-wide text-ink-soft">Removed in "{{ compare.from }}"</h2>
+        <h2 class="sechdr mt-8 pb-1 text-xl font-semibold">Removed in "{{ compare.from }}"</h2>
         <ItemCard v-for="r in removedRows" :key="r.id" :item="r" :side="props.side" :cmp="{ state: 'removed' }" />
       </section>
 
-      <p v-if="cardItems.length === 0" class="pt-10 text-sm text-ink-soft">No items in this document.</p>
+      <p v-if="cardItems.length === 0" class="pt-10 text-sm text-ink-soft">This document is empty. Add its first item with the button above.</p>
     </div>
   </div>
 </template>

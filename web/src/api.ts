@@ -5,7 +5,7 @@
  */
 
 export interface BootstrapDto {
-  project: { name: string; key: string };
+  project: { name: string; key: string; accent?: string };
   kinds: { kind: string; label: string; prefix: string }[];
   statuses: string[];
   workflow: Record<string, string[]>;
@@ -275,6 +275,82 @@ export class HttpError extends Error {
   }
 }
 
+/** What the administration changes: name and colour of the project. */
+export interface SettingsDto {
+  name: string;
+  key: string;
+  accent: string;
+  accents: string[];
+  version: string;
+}
+
+export interface AttrDef {
+  id: string;
+  label: string;
+  type: "text" | "long_text" | "number" | "bool" | "date" | "enum" | "ref";
+  options: string[];
+  target: string;
+  required: boolean;
+  default: string;
+  help: string;
+  column: boolean;
+}
+
+export interface ItemType {
+  id: string;
+  label: string;
+  plural: string;
+  prefix: string;
+  color: string;
+  icon: string;
+  attrs: AttrDef[];
+  card: string;
+}
+
+export interface LinkType {
+  id: string;
+  label: string;
+  inverse: string;
+  from: string[];
+  to: string[];
+  cardinality: string;
+  help: string;
+  required_from: string[];
+}
+
+export interface Branding {
+  header_left: string;
+  header_center: string;
+  header_right: string;
+  footer_left: string;
+  footer_center: string;
+  footer_right: string;
+  paper: string;
+  logo: string;
+  accent: string;
+  draft_banner: string;
+}
+
+export interface SchemaDto {
+  types: ItemType[];
+  links: LinkType[];
+  branding: Branding;
+  counts: Record<string, number>;
+}
+
+/** Status -> statuses that it can go to. */
+export type Transitions = Record<string, string[]>;
+
+export interface WorkflowDto {
+  default: Transitions;
+  types: Record<string, { own: boolean; map: Transitions }>;
+}
+
+export interface DocTypesDto {
+  types: { id: string; label: string; template: string }[];
+  templates: string[];
+}
+
 export interface ProjectInfoDto {
   id: string;
   name: string;
@@ -287,6 +363,13 @@ export interface ProjectsDto {
   projects: ProjectInfoDto[];
 }
 
+const put = (path: string, body: unknown): Promise<Record<string, unknown>> =>
+  jfetch(path, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  }).then((r) => json<Record<string, unknown>>(r));
+
 export const api = {
   /** v0.1.11 — projects: registry level, NEVER scoped. Goes through the
    * guarded fetch: it is the FIRST request of every boot — without a
@@ -298,6 +381,16 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id, name }),
     }).then((r) => json<ProjectInfoDto>(r)),
+
+  settings: () => jfetch("/settings").then((r) => json<SettingsDto>(r)),
+  putSettings: (body: { name: string; accent: string }) => put("/settings", body),
+  schema: () => jfetch("/schema").then((r) => json<SchemaDto>(r)),
+  putSchema: (body: Pick<SchemaDto, "types" | "links" | "branding">) => put("/schema", body),
+  workflow: () => jfetch("/workflow").then((r) => json<WorkflowDto>(r)),
+  /** A `null` type follows the common rules again. */
+  putWorkflow: (body: { default: Transitions; types: Record<string, Transitions | null> }) => put("/workflow", body),
+  doctypes: () => jfetch("/doctypes").then((r) => json<DocTypesDto>(r)),
+  exportPreviewUrl: (doc: string) => `${base()}/export/preview?doc=${encodeURIComponent(doc)}`,
 
   bootstrap: () => jfetch("/bootstrap").then((r) => json<BootstrapDto>(r)),
   docView: (id: string) =>

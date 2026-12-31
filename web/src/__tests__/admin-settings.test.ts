@@ -1,0 +1,91 @@
+/** Administration: the changes in words, what is refused, and what is written. */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "../api";
+import { admin, applySettings, cancelSettings, changes, differences, idFrom, loadSettings, newAttr, refusal, type Draft } from "../admin/settings";
+
+const server = vi.hoisted(() => ({
+  settings: { name: "ACME", accent: "blue", accents: ["blue", "plum"] },
+  schema: {
+    types: [{ id: "risk", label: "Risk", prefix: "RSK", attrs: [{ id: "level", label: "Level", type: "text", options: [], target: "", required: false, default: "", help: "", column: false }] }],
+    links: [{ id: "covers", label: "Covers", from: "testcase", to: "requirement" }],
+    branding: { paper: "a4" },
+    counts: { risk: 3 },
+  },
+  workflow: { default: { draft: ["approved"], approved: ["draft"] }, types: { risk: { own: false, map: {} } } },
+}));
+
+vi.mock("../store", () => ({
+  store: { projectId: "p1", boot: { docs: [], kinds: [] } },
+  refreshAll: vi.fn(async () => {}),
+  loadProjects: vi.fn(async () => {}),
+}));
+
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+const pristine = clone(server);
+
+beforeEach(async () => {
+  Object.assign(server, clone(pristine));
+  vi.restoreAllMocks();
+  vi.spyOn(api, "settings").mockImplementation(async () => clone(server.settings) as never);
+  vi.spyOn(api, "schema").mockImplementation(async () => clone(server.schema) as never);
+  vi.spyOn(api, "workflow").mockImplementation(async () => clone(server.workflow) as never);
+  vi.spyOn(api, "doctypes").mockResolvedValue({ types: [], templates: [] });
+  for (const call of ["putSchema", "putWorkflow", "putSettings"] as const) vi.spyOn(api, call).mockResolvedValue(undefined as never);
+  admin.applied = false;
+  await loadSettings();
+});
+
+const draft = (): Draft => admin.draft as Draft;
+
+describe("administration settings", () => {
+  it("names each change", () => {
+    expect(changes.value).toEqual([]);
+    draft().name = "Brakes";
+    draft().schema.types[0]?.attrs.push(newAttr("Probability", "enum", ["low"], ["level"]));
+    draft().workflow.draft = [];
+    draft().own.risk = { draft: ["approved"], approved: [] };
+    expect(changes.value).toEqual([
+      "Project renamed “Brakes”",
+      "Risk: new field “Probability”",
+      "Draft to Approved no longer allowed",
+      "Risk: its own life cycle",
+      "Risk: Approved to Draft no longer allowed",
+    ]);
+    expect(differences(draft(), draft())).toEqual([]);
+  });
+
+  it("says why it cannot be applied, and writes nothing", async () => {
+    draft().name = " ";
+    expect(refusal.value).toBe("The project needs a name.");
+    await applySettings();
+    expect(api.putSettings).not.toHaveBeenCalled();
+  });
+
+  it("writes only the part that changed", async () => {
+    draft().accent = "plum";
+    await applySettings();
+    expect(api.putSettings).toHaveBeenCalledWith({ name: "ACME", accent: "plum" });
+    expect(api.putSchema).not.toHaveBeenCalled();
+    expect(api.putWorkflow).not.toHaveBeenCalled();
+    expect(admin.applied).toBe(true);
+  });
+
+  it("never overwrites what someone else changed, even when asked twice", async () => {
+    draft().accent = "plum";
+    server.settings.name = "Changed by a colleague";
+    await applySettings();
+    await applySettings();
+    expect(api.putSettings).not.toHaveBeenCalled();
+    expect(admin.error).toContain("Someone else");
+    cancelSettings();
+    await vi.waitFor(() => expect(draft().name).toBe("Changed by a colleague"));
+    expect(admin.error).toBe("");
+  });
+
+  it("makes an identifier from a name", () => {
+    expect(idFrom("Safety goal", [])).toBe("safety_goal");
+    expect(idFrom("Évaluation n°2", [])).toBe("evaluation_n_2");
+    expect(idFrom("Risk", ["risk", "risk_2"])).toBe("risk_3");
+    expect(idFrom("!!", [])).toBe("item");
+  });
+});

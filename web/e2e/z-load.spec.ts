@@ -86,13 +86,15 @@ test.describe.serial("20k load", () => {
     const svgText = await svg.text();
     expect(svgText).toContain("<svg");
     expect((svgText.match(/DD-\d+/g) ?? []).length, "DD nodes in the diagram").toBeGreaterThanOrEqual(5);
-    await page.getByRole("button", { name: "Diagrams", exact: true }).first().click();
+    await page.getByRole("button", { name: "Diagram", exact: true }).first().click();
     const img = page.locator('main img[alt^="Diagrams"]').first();
     await expect(img).toBeVisible({ timeout: 60_000 });
     const handle = await img.elementHandle();
     await expect.poll(async () => page.evaluate((el) => el.complete && el.naturalWidth > 0, handle), { timeout: 60_000 }).toBe(true);
-    await expect(page.locator(".trace-sum")).toContainText("cycles:");
-    await expect(page.locator(".trace-sum")).toContainText("orphans:");
+    await page.locator(".place", { hasText: "Traceability" }).click();
+    await expect(page.locator(".trace-sum")).toContainText("circular link", { timeout: 60_000 });
+    await expect(page.locator(".trace-sum")).toContainText("without any link");
+    await expect(page.locator(".tracetable tbody tr").first()).toBeVisible();
   });
 
   test("document baseline + PATCH + JSON and PDF redline — no browser", async ({ request }) => {
@@ -203,8 +205,8 @@ test.describe.serial("20k load", () => {
   test("Tantivy search on 20k: relevant hits", async ({ page }) => {
     await page.goto("/");
     await waitReady(page);
+    await page.keyboard.press("Control+k");
     await page.getByPlaceholder(/Search/).first().fill("load");
     await expect(page.locator(".searchhit").first()).toBeVisible({ timeout: 30_000 });
-    await page.getByPlaceholder(/Search/).first().fill("");
   });
 });

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { watch, reactive, computed, ref, type Ref } from "vue";
-import { store, selectedItem, pastState, editField, pushAttr, removeLink, pushLinks } from "../store";
+import { humanise, kindLabel } from "../labels";
+import { goToItem, store, uidOf, selectedItem, pastState, editField, pushAttr, removeLink, pushLinks } from "../store";
 import { api, type HistoryDto, type CommentsDto } from "../api";
 
 /** Right panel with tabs — v0.1.5: Properties / Review / History,
@@ -95,6 +96,9 @@ watch(
   },
 );
 
+/** Title of a linked item, or its number when it is not in the project. */
+const titleOf = (id: string): string => store.items.find((i) => i.id === id)?.title ?? id;
+
 const links = computed(() => selectedItem.value?.links ?? []);
 const attrs = computed(() => Object.entries(selectedItem.value?.attrs ?? {}));
 /** v0.1.20 — creation / edit of outgoing links (traceability):
@@ -144,25 +148,26 @@ function applyEditLink(id: string, oldRel: string, oldTo: string): void {
 
 <template>
   <aside class="flex w-72 shrink-0 flex-col border-l border-line bg-surface text-sm">
-    <div class="flex shrink-0 border-b border-line text-xs">
+    <div class="flex shrink-0 border-b border-line text-sm">
       <button class="rtab flex-1 py-2" :class="{ 'border-b-2 border-accent font-semibold text-accent': tab === 'props' }" @click="tab = 'props'">Properties</button>
       <button class="rtab flex-1 py-2" :class="{ 'border-b-2 border-accent font-semibold text-accent': tab === 'review' }" @click="tab = 'review'">Review</button>
       <button class="rtab flex-1 py-2" :class="{ 'border-b-2 border-accent font-semibold text-accent': tab === 'hist' }" @click="tab = 'hist'">History</button>
     </div>
 
-    <div class="min-h-0 flex-1 overflow-auto px-3 py-3 text-xs">
+    <div class="min-h-0 flex-1 overflow-auto px-4 py-4 text-sm">
       <template v-if="selectedItem">
         <!-- Properties -->
         <template v-if="tab === 'props'">
-          <h2 class="flex items-center gap-2 text-sm font-semibold">
-            {{ selectedItem.id }}
-            <span v-if="selectedItem.readonly" class="rounded bg-warn/10 px-1.5 py-0.5 text-[10px] text-warn">CSV — read-only</span>
+          <p class="text-xs text-ink-soft">{{ kindLabel(selectedItem.kind) }} {{ uidOf(selectedItem.id) }}</p>
+          <h2 class="flex items-center gap-2 text-base font-semibold">
+            {{ selectedItem.title }}
+            <span v-if="selectedItem.readonly" class="rounded bg-warn/10 px-1.5 py-0.5 text-[10px] text-warn">Read-only</span>
           </h2>
           <label for="prop-title" class="mt-2 block text-ink-soft">Title</label>
           <input id="prop-title" class="propin mt-0.5" :readonly="frozen" v-model="form.title" @input="edit('title')" />
           <label for="prop-status" class="mt-2 block text-ink-soft">Status</label>
           <select id="prop-status" class="propin mt-0.5" :disabled="frozen" v-model="form.status" @change="edit('status')">
-            <option v-for="s in store.boot?.statuses ?? []" :key="s" :value="s">{{ s }}</option>
+            <option v-for="s in store.boot?.statuses ?? []" :key="s" :value="s">{{ humanise(s) }}</option>
           </select>
           <label for="prop-context" class="mt-2 block text-ink-soft">Context</label>
           <input id="prop-context" class="propin mt-0.5" :readonly="frozen" v-model="form.context" @input="edit('context')" />
@@ -170,36 +175,36 @@ function applyEditLink(id: string, oldRel: string, oldTo: string): void {
           <input id="prop-owner" class="propin mt-0.5" :readonly="frozen" v-model="form.owner" @input="edit('owner')" />
           <label for="prop-section" class="mt-2 block text-ink-soft">Section</label>
           <input id="prop-section" class="propin mt-0.5" :readonly="frozen" v-model="form.section" @input="edit('section')" />
-          <h3 class="mt-3 text-xs font-semibold uppercase tracking-wide text-ink-soft">Attributes</h3>
-          <p v-for="[k, v] in attrs" :key="k" class="mt-0.5 break-all text-ink-soft"><b class="text-ink">{{ k }}</b>: {{ v }}</p>
-          <h3 class="mt-3 text-xs font-semibold uppercase tracking-wide text-ink-soft">Outgoing links</h3>
+          <h3 class="mt-3 text-sm font-semibold">Attributes</h3>
+          <p v-for="[k, v] in attrs" :key="k" class="mt-0.5 break-all text-ink-soft"><b class="font-medium text-ink">{{ humanise(k) }}</b> {{ v }}</p>
+          <h3 class="mt-3 text-sm font-semibold">Links</h3>
           <div v-for="l in links" :key="l.rel + l.to" class="mt-0.5 flex items-center gap-1">
             <template v-if="!frozen && editing === l.rel + '|' + l.to">
-              <select v-model="editRel" class="linkeditrel h-5 rounded border border-line bg-surface text-[11px]" :aria-label="'Edited relation of ' + selectedItem.id">
-                <option v-for="r in store.linkRels" :key="r.rel" :value="r.rel">{{ r.rel }}</option>
+              <select v-model="editRel" class="linkeditrel h-8 min-w-0 rounded border border-line bg-surface text-xs" :aria-label="'Edited relation of ' + selectedItem.id">
+                <option v-for="r in store.linkRels" :key="r.rel" :value="r.rel">{{ humanise(r.rel) }}</option>
               </select>
-              <input v-model="editTo" list="tessagraph-item-ids" class="linkeditto h-5 min-w-0 flex-1 rounded border border-line bg-surface px-1 text-[11px]" :aria-label="'New target (was: ' + l.to + ')'" @keydown.enter="applyEditLink(selectedItem!.id, l.rel, l.to)" @keydown.escape="editing = ''" />
+              <input v-model="editTo" list="tessagraph-item-ids" class="linkeditto h-8 min-w-0 flex-1 rounded border border-line bg-surface px-1 text-xs" :aria-label="'New target (was: ' + l.to + ')'" @keydown.enter="applyEditLink(selectedItem!.id, l.rel, l.to)" @keydown.escape="editing = ''" />
               <button class="h-5 w-5 rounded text-accent hover:bg-accent-soft" title="Apply edited link" @click="applyEditLink(selectedItem!.id, l.rel, l.to)">✓</button>
             </template>
             <template v-else>
-              <button class="linkgo flex-1 truncate rounded px-1 text-left text-accent hover:bg-accent-soft" :title="'Open ' + l.to" @click="store.selectedId = l.to">{{ l.rel }} → {{ l.to }}</button>
+              <button class="linkgo flex-1 truncate rounded px-1 text-left text-accent hover:bg-accent-soft" :title="'Open ' + l.to" @click="goToItem(l.to)"><span class="block text-xs text-ink-soft">{{ humanise(l.rel) }}</span>{{ titleOf(l.to) }}</button>
               <button v-if="!frozen" class="h-5 w-5 rounded text-ink-soft hover:bg-accent-soft" :title="'Edit ' + l.rel + ' → ' + l.to" @click="startEditLink(l.rel, l.to)">✎</button>
               <button v-if="!frozen" class="h-5 w-5 rounded text-ink-soft hover:bg-accent-soft" :title="'Remove ' + l.rel" @click="removeLink(selectedItem!.id, l.rel, l.to)">×</button>
             </template>
           </div>
-          <p v-if="links.length === 0" class="text-ink-soft">no links</p>
+          <p v-if="links.length === 0" class="text-ink-soft">No link yet.</p>
           <div v-if="!frozen" class="mt-1 flex items-center gap-1">
-            <select v-model="newRel" class="linknewrel h-5 rounded border border-line bg-surface text-[11px]" aria-label="New link relation">
-              <option v-for="r in store.linkRels" :key="r.rel" :value="r.rel">{{ r.rel }}</option>
+            <select v-model="newRel" class="linknewrel h-8 min-w-0 rounded border border-line bg-surface text-xs" aria-label="New link relation">
+              <option v-for="r in store.linkRels" :key="r.rel" :value="r.rel">{{ humanise(r.rel) }}</option>
             </select>
-            <input v-model="newTo" list="tessagraph-item-ids" placeholder="Target id" class="linknewto h-5 min-w-0 flex-1 rounded border border-line bg-surface px-1 text-[11px]" aria-label="New link target" @keydown.enter="addLink" />
+            <input v-model="newTo" list="tessagraph-item-ids" placeholder="Number" class="linknewto h-8 min-w-0 flex-1 rounded border border-line bg-surface px-1 text-xs" aria-label="New link target" @keydown.enter="addLink" />
             <button class="subbtn text-accent" data-testid="link-add" title="Add the link" @click="addLink">+ Link</button>
           </div>
           <datalist id="tessagraph-item-ids">
-            <option v-for="i in store.items" :key="i.id" :value="i.id" />
+            <option v-for="i in store.items" :key="i.id" :value="i.id">{{ i.title }}</option>
           </datalist>
           <div v-if="!frozen && store.split.open" class="mt-2">
-            <button class="subbtn text-accent" @click="store.split.selectedId && pushLinks(selectedItem!.id, store.linkRels[0]?.rel ?? 'derived_from', store.split.selectedId)">+ Link to selection B</button>
+            <button class="subbtn text-accent" @click="store.split.selectedId && pushLinks(selectedItem!.id, store.linkRels[0]?.rel ?? 'derived_from', store.split.selectedId)">+ Link to the item selected on the right</button>
           </div>
         </template>
 
@@ -211,12 +216,12 @@ function applyEditLink(id: string, oldRel: string, oldTo: string): void {
             <button class="dec-approve subbtn flex-1 text-accent" :disabled="frozen" @click="decide('approved')">Approve</button>
             <button class="dec-refuse subbtn flex-1 text-warn" :disabled="frozen" @click="decide('rejected')">Reject</button>
           </div>
-          <h3 class="mt-3 text-xs font-semibold uppercase tracking-wide text-ink-soft">Comments</h3>
+          <h3 class="mt-3 text-sm font-semibold">Comments</h3>
           <div v-for="t in comments?.threads ?? []" :key="String(t.uid ?? t.body)" class="cmt mt-1 rounded border border-line bg-canvas px-2 py-1">
             <span class="font-medium">{{ t.author ?? "?" }}</span>
             <span class="ml-1 text-ink-soft">{{ t.body }}</span>
           </div>
-          <p v-if="(comments?.threads ?? []).length === 0" class="text-ink-soft">no comments</p>
+          <p v-if="(comments?.threads ?? []).length === 0" class="text-ink-soft">No comment yet.</p>
           <textarea v-model="newComment" aria-label="New comment" class="newcmt mt-2 min-h-[2.4rem] w-full rounded border border-line bg-canvas px-2 py-1 outline-none focus:border-accent" placeholder="New comment…" />
           <button class="cmtsubmit mt-1 w-full rounded bg-accent px-2 py-1 text-white" @click="sendComment">Post</button>
         </template>
@@ -229,11 +234,11 @@ function applyEditLink(id: string, oldRel: string, oldTo: string): void {
             <span v-if="r.actor" class="ml-1">{{ r.actor }}</span>
             <span v-if="r.at" class="ml-1 text-ink-soft">{{ r.at }}</span>
           </div>
-          <p v-if="(history?.revisions ?? []).length === 0" class="hist-empty mt-1 text-ink-soft">no revision recorded</p>
+          <p v-if="(history?.revisions ?? []).length === 0" class="hist-empty mt-1 text-ink-soft">No change recorded yet.</p>
         </template>
       </template>
 
-      <p v-else class="text-ink-soft">Select an item to see its properties.</p>
+      <p v-else class="text-ink-soft">Click on an item of the document to see its details here.</p>
     </div>
   </aside>
 </template>

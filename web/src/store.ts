@@ -6,14 +6,17 @@
  * v0.1.6 — shared cache `bodies` (real grid bodies), `uidmap`
  * (composite UIDs), `doctree` (Oxynote-style tree), section renaming.
  */
-import { ref, reactive, computed, toRaw } from "vue";
+import { ref, reactive, computed, nextTick, toRaw } from "vue";
 import { api, routing, HttpError, type PatchConflictDto, type PendingEdit, type ItemDto, type DocView, type BootstrapDto, type LinkDto, type LinkRelDto, type CompareDto, type CompareField, type CompareSegment, type ProjectsDto } from "./api";
 
 /** v0.1.8 — last opened document, restored at boot: an F5 (typical
  * after filing a document) no longer switches the current document. */
 const DOC_KEY = "tessagraph.docId";
 
+/** Views of a document. */
 export type ViewName = "document" | "grid" | "diagram";
+/** What the main panel can show. */
+export type MainView = ViewName | "home" | "trace";
 
 /** Split View secondary panel state. */
 export interface SplitState {
@@ -88,7 +91,7 @@ interface StoreState {
   bodyRevs: Record<string, number>; // revision that each statement was read at
   uidmap: Record<string, string>; // v0.1.6: id -> composite UID (type-context-number)
   doctree: { nodes: DoctreeNode[] }; // v0.1.8: nested workspaces
-  view: ViewName;
+  view: MainView;
   docId: string;
   selectedId: string | null;
   leftOpen: boolean;
@@ -107,6 +110,9 @@ interface StoreState {
   statusFilter: string;
   kindFilter: string;
   searchOpen: boolean;
+  helpOpen: boolean;
+  /** The administration takes the whole window. */
+  adminOpen: boolean;
   dataMenuOpen: boolean;
   redlineOpen: boolean;
   importOpen: boolean;
@@ -114,6 +120,9 @@ interface StoreState {
   gridScope: "doc" | "all";
   compare: CompareState | null;
 }
+
+/** Whether the window has at least this width (the unit tests have no window). */
+const wide = (px: number): boolean => typeof window === "undefined" || window.innerWidth >= px;
 
 export const store = reactive<StoreState>({
   boot: null,
@@ -131,8 +140,9 @@ export const store = reactive<StoreState>({
   view: "document",
   docId: "",
   selectedId: null,
-  leftOpen: true,
-  rightOpen: true,
+  // On a narrow screen, the text comes first.
+  leftOpen: wide(1024),
+  rightOpen: wide(1200),
   split: { open: false, docId: "", view: "grid", selectedId: null, doc: null, folio: 0 },
   savedSides: null,
   linkRels: [],
@@ -147,6 +157,8 @@ export const store = reactive<StoreState>({
   statusFilter: "",
   kindFilter: "",
   searchOpen: false,
+  helpOpen: false,
+  adminOpen: false,
   dataMenuOpen: false,
   redlineOpen: false,
   importOpen: false,
@@ -1003,7 +1015,7 @@ export function toggleSplit(): void {
     }
     store.split.open = true;
     void openSplitDoc(store.split.docId);
-    store.status = "Split View: two panels, one PENDING queue";
+    store.status = "Two documents side by side";
   } else {
     store.split.open = false;
     store.split.doc = null;
@@ -1012,7 +1024,7 @@ export function toggleSplit(): void {
       store.rightOpen = store.savedSides.right;
       store.savedSides = null;
     }
-    store.status = "Split View closed";
+    store.status = "Second document closed";
   }
 }
 
@@ -1092,6 +1104,28 @@ export async function loadProjects(): Promise<ProjectsDto> {
 export const docSynthetic = computed(
   () => !!store.boot?.docs.find((d) => d.id === store.docId)?.synthetic,
 );
+
+/** A document is on screen, in one of its views (or the list of all items). */
+export const inDocument = computed(() => store.view !== "home" && store.view !== "trace");
+
+/** Every item, whatever its document, narrowed to a type or a status. */
+export function showItems(kind = "", status = ""): void {
+  store.kindFilter = kind;
+  store.statusFilter = status;
+  store.gridScope = "all";
+  store.view = "grid";
+}
+
+/** Goes to an item in its document, and brings it into sight. */
+export async function goToItem(id: string): Promise<void> {
+  store.view = "document";
+  await openItem(id);
+  await nextTick();
+  const show = (): void => document.querySelector(`main [data-item="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center" });
+  show();
+  // The texts take their height a little after the page.
+  setTimeout(show, 150);
+}
 
 /** The document view shows a past state: nothing of it can be edited. */
 export const pastState = computed(
