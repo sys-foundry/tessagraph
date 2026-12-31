@@ -114,6 +114,26 @@ describe("a session that ends", () => {
     form.unmount();
   });
 
+  it("keeps the edits when someone else signs in with the form", async () => {
+    Object.assign(session, { accounts: true, user: anna, expired: true });
+    store.pending = [{ id: "R-1", field: "title", value: "x", baseRevision: 1 }];
+    const form = mount(SignIn);
+    const signIn = async (login: string) => {
+      answers["/api/auth/login"] = [200, { user: { ...anna, login } }];
+      await form.find("#signin-login").setValue(login);
+      await form.find("#signin-password").setValue("a long password");
+      await form.find("form").trigger("submit");
+      await flushPromises();
+    };
+    await signIn("bob");
+    expect(form.find(".signin-error").text()).toContain("Sign in as anna");
+    expect([session.expired, session.user?.login, store.pending.length]).toEqual([true, "anna", 1]);
+    await signIn("anna");
+    expect([session.expired, store.pending.length]).toEqual([false, 1]);
+    store.pending = [];
+    form.unmount();
+  });
+
   it("shows a refusal of the server as it is written", async () => {
     session.accounts = true;
     answers["/api/auth/login"] = [401, { error: "wrong login or password" }];

@@ -16,6 +16,13 @@ const MIN_LENGTH = 12;
 function done(user: PersonDto): void {
   password.value = "";
   again.value = "";
+  // Another person would start the page again, and lose what is not saved.
+  const owner = session.user?.login;
+  if (session.expired && user.login !== owner && pendingCount.value > 0) {
+    login.value = owner ?? "";
+    session.error = `${user.login} is signed in here now. Sign in as ${owner} to keep what is not saved, or reload the page to drop it.`;
+    return;
+  }
   const next = welcome(user);
   if (next === "load") emit("ready");
   if (next === "restart") location.reload();
@@ -45,10 +52,6 @@ async function onFocus(): Promise<void> {
   if (!session.expired || busy.value) return;
   const user = await checkAgain().catch(() => null);
   if (!user || !session.expired) return;
-  if (user.login !== session.user?.login && pendingCount.value > 0) {
-    session.error = `${user.login} is signed in here now. Sign in as ${session.user?.login} to keep what is not saved.`;
-    return;
-  }
   done(user);
 }
 const root = ref<HTMLElement | null>(null);
