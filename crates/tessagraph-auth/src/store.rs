@@ -52,6 +52,8 @@ CREATE TABLE IF NOT EXISTS users(
   active       INTEGER NOT NULL DEFAULT 1,
   server_admin INTEGER NOT NULL DEFAULT 0,
   created_at   INTEGER NOT NULL,
+  groups       TEXT NOT NULL DEFAULT '[]',
+  groups_at    INTEGER NOT NULL DEFAULT 0,
   UNIQUE(issuer, subject)
 );
 CREATE TABLE IF NOT EXISTS invites(
@@ -73,9 +75,7 @@ CREATE TABLE IF NOT EXISTS tokens(
   name       TEXT NOT NULL,
   project    TEXT NOT NULL,
   role       TEXT NOT NULL,
-  expires_at INTEGER NOT NULL,
-  groups     TEXT NOT NULL,
-  groups_at  INTEGER NOT NULL
+  expires_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS grants(
   kind    TEXT NOT NULL,
@@ -620,11 +620,10 @@ impl Accounts {
                 return Err(Refused("this account is blocked: ask the server administrator").into());
             }
             user.name = clean_name(name, &login);
-            tx.execute("UPDATE users SET name = ?2 WHERE id = ?1", params![id, user.name])?;
-            // A token acts with the groups of its owner, as last seen.
+            // The tokens of a person act with these groups, as last seen.
             tx.execute(
-                "UPDATE tokens SET groups = ?2, groups_at = ?3 WHERE user_id = ?1",
-                params![id, serde_json::to_string(groups)?, now],
+                "UPDATE users SET name = ?2, groups = ?3, groups_at = ?4 WHERE id = ?1",
+                params![id, user.name, serde_json::to_string(groups)?, now],
             )?;
             open_session(tx, id, user, groups, now)
         })
@@ -697,17 +696,15 @@ impl Accounts {
             let (id, _) = known_user(tx, who.login())?;
             let life = i64::from(days).saturating_mul(24 * HOUR);
             tx.execute(
-                "INSERT INTO tokens(hash, user_id, name, project, role, expires_at, groups, groups_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                "INSERT INTO tokens(hash, user_id, name, project, role, expires_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
                     secret::digest(&value),
                     id,
                     name,
                     project,
                     role.as_str(),
-                    now.saturating_add(life),
-                    serde_json::to_string(&who.groups)?,
-                    now
+                    now.saturating_add(life)
                 ],
             )?;
             Ok(())
@@ -758,7 +755,7 @@ impl Accounts {
             .conn()
             .query_row(
                 &format!(
-                    "SELECT {USER_COLUMNS}, t.groups, t.project, t.role, t.groups_at FROM tokens t
+                    "SELECT {USER_COLUMNS}, u.groups, t.project, t.role, u.groups_at FROM tokens t
                      JOIN users u ON u.id = t.user_id
                      WHERE t.hash = ?1 AND t.expires_at > ?2 AND u.active = 1"
                 ),

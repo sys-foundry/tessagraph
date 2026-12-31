@@ -319,6 +319,14 @@ fn a_token_loses_the_groups_of_an_owner_who_stays_away() {
     assert_eq!(role(), None);
     enter();
     assert_eq!(role(), Some(Role::Reader));
+    // Out of the group: a session opened before does not bring it back.
+    a.sign_in_external("https://id.example", "s-1", "zoe", "", &[])
+        .unwrap();
+    let late = a.create_token(&who, "late", "brakes", Role::Reader, 366).unwrap();
+    for token in [&value, &late] {
+        let script = a.token(token).unwrap().unwrap();
+        assert_eq!(a.role_in(&script, "brakes").unwrap(), None);
+    }
 }
 
 #[test]
