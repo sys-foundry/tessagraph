@@ -641,33 +641,28 @@ fn run(cli: Cli) -> Result<()> {
             let _lock = Project::lock(&cli.root)?;
             let project = Project::load(&cli.root)?;
             let kind = Kind::from_str(&kind)?;
-            // Object-level context first; the document's is only a default.
-            let ctx = if !context.trim().is_empty() {
-                context.trim().to_ascii_uppercase()
-            } else {
-                project.doc_context(&doc).to_ascii_uppercase()
-            };
-            let id = project.next_id(kind, &ctx);
-            let pid = project.next_pid();
-            let mut item = ac::WorkItem::new(&id, kind, title);
-            item.pid = pid.clone();
-            item.context = if context.trim().is_empty() {
-                String::new()
-            } else {
-                context.trim().to_ascii_uppercase()
-            };
-            item.doc = doc;
-            item.section = section;
-            item.owner = owner;
-            for pair in attrs {
-                let (k, v) = pair
-                    .split_once('=')
-                    .with_context(|| format!("attribute `{pair}` must be KEY=VALUE"))?;
-                item.attrs.insert(k.trim().to_string(), v.trim().to_string());
-            }
-            project.save_new(&item)?;
-            println!("{}  {}", id, item.title);
-            println!("    {} · {}", item.id, project.item_path(&id).display());
+            let attrs = attrs
+                .iter()
+                .map(|pair| {
+                    let (k, v) = pair
+                        .split_once('=')
+                        .with_context(|| format!("attribute `{pair}` must be KEY=VALUE"))?;
+                    Ok((k.trim().to_string(), v.trim().to_string()))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let item = project.create(
+                kind,
+                tessagraph_core::store::NewItem {
+                    title,
+                    doc,
+                    section,
+                    owner,
+                    context,
+                    attrs,
+                },
+            )?;
+            println!("{}  {}", item.id, item.title);
+            println!("    {} · {}", item.id, project.item_path(&item.id).display());
             Ok(())
         }
 

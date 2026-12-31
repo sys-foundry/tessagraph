@@ -241,7 +241,6 @@ mod tests {
     #![allow(clippy::field_reassign_with_default, clippy::useless_vec)]
     use super::*;
     use crate::store::Project;
-    use std::collections::BTreeMap;
 
     /// Unique temporary root: no test shares another's tree.
     fn racine(tag: &str) -> PathBuf {
@@ -271,7 +270,7 @@ mod tests {
             root: root.to_path_buf(),
             config: crate::config::default_config("Test", "TST"),
             schema,
-            items: BTreeMap::new(),
+            items: Default::default(),
         }
     }
 

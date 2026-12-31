@@ -254,3 +254,17 @@ fn autres_sites_refuses() {
     assert_eq!(send("POST", "/api/comments", &own, &same), 200);
     std::fs::remove_dir_all(&base).ok();
 }
+
+/// A client that keeps its connections must not send its next request, a save
+/// perhaps, on one that the server is closing.
+#[test]
+fn a_response_says_that_the_connection_closes() {
+    let (port, base) = setup_multi(&[]);
+    let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    write!(s, "GET /api/projects HTTP/1.1\r\nHost: localhost\r\n\r\n").expect("write");
+    let mut buf = String::new();
+    s.read_to_string(&mut buf).expect("read");
+    let head = buf.split("\r\n\r\n").next().expect("head");
+    assert!(head.contains("Connection: close"), "{head}");
+    let _ = std::fs::remove_dir_all(&base);
+}

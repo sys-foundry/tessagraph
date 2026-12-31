@@ -439,6 +439,24 @@ fn a_project_may_refuse_own_approvals() {
 }
 
 #[test]
+fn a_large_project_is_judged_on_its_files() {
+    let site = site();
+    let anna = site.person("anna", Some(Role::Author));
+    let item = site.dir.join("open/items/REQ-1.md");
+    let text = std::fs::read_to_string(&item).unwrap();
+    std::fs::write(&item, text.replace("status: draft", "status: approved")).unwrap();
+    assert_eq!(site.get(&anna, "/api/p/open/items").status, 200);
+    let projects = site.reg.projects.read().unwrap();
+    // From here on, nobody looks at the files before a minute.
+    projects["open"].app.pretend_large(false);
+    // Taken back outside the server, which has not seen it.
+    std::fs::write(&item, text).unwrap();
+    let approve = json!({ "status": "approved" });
+    let reply = site.send(&anna, "PATCH", "/api/p/open/item/REQ-1", approve);
+    assert_eq!(reply.status, 403, "{}", reply.body);
+}
+
+#[test]
 fn a_token_opens_one_project_only() {
     let site = site();
     let anna = site.person("anna", Some(Role::Reviewer));

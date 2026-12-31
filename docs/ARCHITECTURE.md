@@ -51,6 +51,7 @@ workspace. `web/` holds the Vue 3 interface, in strict TypeScript.
 | Objects and links | `items/*.md`, `tables/` | They are the source |
 | Document structure, collections, baselines, settings | `.tessagraph/`, `collections/` | They are the source |
 | Index of objects, attributes and links | `.tessagraph/index.sqlite` | Yes, with `tessagraph index rebuild` |
+| Current version of the project, link graph | Memory of the server | Yes, when the server starts |
 | Full-text search | Memory of the server | Yes, when the server starts |
 | Comments, approvals, history of changes | `.tessagraph/index.sqlite` | **No** |
 
@@ -71,6 +72,9 @@ deletions. The command line can reach it; the web server does not use it yet.
 4. A write checks the workflow, refuses a field that somebody else changed in the
    meantime, rewrites only the lines that need it, updates the index, and sends
    an event to the open pages.
+
+Requests read an immutable version of the project, and a write publishes the
+next one: readers do not wait. See [Scaling](scale.md#the-web-server).
 
 In the browser, all changes wait in one queue. Saving sends one update per
 object. See [Editing](editing.md).
