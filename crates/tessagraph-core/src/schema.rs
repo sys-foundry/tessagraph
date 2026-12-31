@@ -133,7 +133,7 @@ impl ObjectType {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LinkType {
     pub id: String,
     pub label: String,

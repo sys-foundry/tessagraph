@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { HttpError, sessionApi } from "../api";
 import { message, session, welcome } from "../session";
-import { pendingCount, store } from "../store";
+import { openAdmin, pendingCount, store } from "../store";
 
 const root = ref<HTMLElement | null>(null);
 const open = ref(false);
@@ -78,6 +78,7 @@ onUnmounted(() => document.removeEventListener("click", onClick));
       </form>
       <div v-else class="mt-2 border-t border-line pt-1">
         <button v-if="!session.user.external" class="menulink w-full rounded text-left" @click="changing = true">Change password…</button>
+        <button v-if="store.projects.length" class="mytokens menulink w-full rounded text-left" @click="close(); openAdmin('tokens')">Access tokens for scripts…</button>
         <button class="signout menulink w-full rounded text-left" @click="signOut">Sign out</button>
       </div>
       <p v-if="error" class="mt-2 text-xs text-warn" role="alert">{{ error }}</p>

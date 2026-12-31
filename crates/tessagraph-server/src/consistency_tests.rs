@@ -682,3 +682,25 @@ fn the_traceability_table_shows_both_directions_and_the_gaps() {
     assert!(row(&ask("kind=requirement&others=testcase&missing=1"), "REQ-0100").is_some());
     assert!(crate::trace::linked(&app, "others=testcase").is_err());
 }
+
+#[test]
+fn the_settings_of_a_large_project_show_at_once() {
+    let app = std::sync::Arc::new(app());
+    app.watch();
+    app.pretend_large(false);
+    write_item(&app.root, "REQ-0002", "Lamp", "");
+    send(&app, Method::Put, "/api/settings", &json!({"accent": "plum"}));
+    let settings: Value = serde_json::from_str(&crate::settings_json(&app).unwrap()).unwrap();
+    assert_eq!(settings["accent"], "plum");
+    let mut schema: Value = serde_json::from_str(&crate::schema_json(&app)).unwrap();
+    schema["types"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id": "lamp", "label": "Lamp", "prefix": "LMP"}));
+    send(&app, Method::Put, "/api/schema", &schema);
+    let boot: Value = serde_json::from_str(&crate::bootstrap(&app).unwrap()).unwrap();
+    let kinds = boot["kinds"].as_array().unwrap();
+    assert!(kinds.iter().any(|k| k["prefix"] == "LMP"), "{boot}");
+    // Neither read the objects again.
+    assert!(!cached_project(&app).unwrap().items.contains_key("REQ-0002"));
+}

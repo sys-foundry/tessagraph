@@ -29,7 +29,7 @@ test("a decision and an accepted link reach the server", async ({ page, request 
   await page.evaluate((id) => {
     (window.__tg as { store: { selectedId: string } }).store.selectedId = id;
   }, source.id);
-  if (!(await page.locator("button.rtab").count())) await page.getByText("◨").first().click();
+  if (!(await page.locator("button.rtab").count())) await page.locator(".righttoggle").click();
 
   const note = page.locator(".linknote").filter({ hasText: "has changed since" }).first();
   await note.locator("button.linkread").click();

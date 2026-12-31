@@ -8,12 +8,14 @@ minor version may change file formats or commands.
 
 ### Added
 
+- Administration in the web interface: name and colour of the project, item types
+  and fields, life cycle, links, document templates and PDF layout.
+- Home page, table of all items and traceability page.
+- Outline of the open document in the menu, one search for everything, and a help
+  panel.
+- `accent` setting: main colour of the interface.
 - `Dockerfile`, to build a container image from the package of a release. See
   [Docker](docs/docker.md).
-- Accounts, with local passwords or an identity provider (OpenID Connect, tested
-  with Kanidm), a role per project, API tokens and a journal that shows later
-  changes. See [Accounts, roles and journal](docs/accounts.md).
-- `forbid_own_approval` in the project configuration.
 - `tessagraph links accept`, and **Read** then **Accept** next to a link in the web
   interface: say that a link still holds after its target has changed.
 - The Review tab lists the decisions taken on the object.
@@ -22,11 +24,18 @@ minor version may change file formats or commands.
 - Traceability table by pages (`GET /api/trace/linked`), and link targets
   proposed while you type (`GET /api/suggest`).
 - Opening a search result scrolls to the object.
+- Accounts, with local passwords or an identity provider (OpenID Connect, tested
+  with Kanidm), a role per project, API tokens and a journal that shows later
+  changes. See [Accounts, roles and journal](docs/accounts.md). The administration
+  has a page for each.
+- `forbid_own_approval` in the project configuration.
 
 ### Changed
 
-- `serve --host` beyond this machine and `serve --allow-host` now need `--accounts`,
-  or `--no-auth` when a proxy already authenticates every user.
+- Icons of the interface: [Tabler Icons](https://github.com/tabler/tabler-icons).
+- New navigation and colours. The Document, Grid and Diagrams views are now called
+  Text, Table and Diagram.
+- Creating a project is now in the administration.
 - The review file has a SHA-384 digest and an HMAC-SHA-384 seal. The digests and
   seals of 0.1.0 can still be verified. The signing key stays the same, but its
   short name changes, since it is now derived with SHA-384.
@@ -43,6 +52,8 @@ minor version may change file formats or commands.
 - On a very large project, a change made outside the server shows within about a
   minute instead of a second.
 - A large tree of workspaces starts folded.
+- `serve --host` beyond this machine and `serve --allow-host` now need `--accounts`,
+  or `--no-auth` when a proxy already authenticates every user.
 - New baselines hold SHA-384 digests. Those of 0.1, in SHA-256, can still be
   verified, compared and restored; 0.1 reports every object of a new baseline as
   changed.
@@ -51,6 +62,11 @@ minor version may change file formats or commands.
 
 ### Fixed
 
+- Saving the workflow no longer removes the comments and the unknown settings of
+  `config.yaml`.
+- A single project opens in the web interface when its folder name holds capitals,
+  spaces or underscores.
+- Item types added to a project can be chosen when creating an item.
 - A decision taken in the web interface is recorded as an approval, and appears in
   the review file.
 - The review file holds the replies to comments, every object and the whole audit

@@ -78,14 +78,14 @@ beforeEach(() => {
 describe("decision", () => {
   it("goes to the approvals, with the digest of what is on screen", async () => {
     const view = await panel("Review");
-    expect(view.text()).toContain("no decision");
+    expect(view.text()).toContain("No decision yet");
     await view.find("button.dec-approve").trigger("click");
     await flushPromises();
     expect(sent).toEqual([
       { path: "/approvals", body: { item: "REQ-1", actor: "local", meaning: "approved", seen: "r3@sha384-req" } },
     ]);
     expect(store.pendingAttrs).toEqual([]);
-    expect(view.find(".decision").text()).toContain("approved by local on revision 3");
+    expect(view.find(".decision").text()).toContain("Approved by local on revision 3");
     expect(view.find(".decision").text()).not.toContain("now");
   });
 
@@ -158,7 +158,7 @@ describe("link to check", () => {
     const view = await panel();
     expect(view.find(".linknote").text()).toContain("The target has changed since revision 1");
     await read(view);
-    for (const text of ["Press", "Press twice.", "bench: B2"]) expect(view.find(".linktarget").text()).toContain(text);
+    for (const text of ["Press", "Press twice.", "Bench: B2"]) expect(view.find(".linktarget").text()).toContain(text);
     // The target changes again, and somebody else changes the source.
     held["TC-1"] = { ...held["TC-1"], content: "r3@sha384-y" };
     held["REQ-1"] = { ...held["REQ-1"], title: "Brakes" };
@@ -230,5 +230,24 @@ describe("roles", () => {
     expect(await offered("reader")).toEqual([false, false]);
     expect(await offered("author")).toEqual([true, false]);
     expect(await offered("reviewer")).toEqual([true, true]);
+  });
+});
+
+describe("titles of the linked objects", () => {
+  it("are asked for once each", async () => {
+    const ids = ["TC-1", "TC-2", "TC-3", "GONE"];
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      const id = url.split("/item/")[1];
+      if (!id) return json({ rows: [] });
+      asked.push(id);
+      if (id === "GONE") return json({ error: "no item" }, 404);
+      await new Promise((done) => setTimeout(done, 5 * asked.length));
+      return json({ ...item({ id }), title: `Title of ${id}` });
+    });
+    store.items = [item({ links: [...ids, "TC-1"].map((to, n) => ({ rel: n < 4 ? "verified_by" : "covers", to })) })];
+    const view = mount(PropertiesPanel);
+    await vi.waitFor(() => expect(view.text()).toContain("Title of TC-3"));
+    expect(asked.sort()).toEqual([...ids].sort());
   });
 });
