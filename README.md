@@ -157,6 +157,18 @@ Tessagraph aims at the everyday core of these tools, not at every feature.
 [Comparison with Polarion](docs/polarion-comparison.md) goes feature by feature,
 with what is missing and when it is planned.
 
+## What guides us
+
+**Reliability, usability, compatibility.**
+
+- **Reliability**: your files are the only source of truth, and the index is
+  rebuilt from them. A baseline can be verified at any time. Every change to the
+  code goes through automatic tests.
+- **Usability**: one program to install, no database server to run, and the same
+  objects as a document or as a table.
+- **Compatibility**: Markdown, CSV, TOML and git, which other tools read too, and
+  exchange with Excel. ReqIF is on the [roadmap](ROADMAP.md).
+
 ## How it is built
 
 ```
