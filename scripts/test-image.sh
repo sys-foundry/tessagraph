@@ -12,39 +12,47 @@ fail() { echo "$1" >&2; exit 1; }
 
 WORK="$(mktemp -d)"
 SERVER=
-trap '[[ -z "$SERVER" ]] || docker rm -f "$SERVER" > /dev/null 2>&1 || true; rm -rf "$WORK"' EXIT
+COPY=
+trap 'docker rm -f $SERVER $COPY > /dev/null 2>&1 || true; rm -rf "$WORK"' EXIT
 # As root (some machines), files still go to an ordinary user.
 OWNER="$(id -u):$(id -g)"
 [[ "$(id -u)" -ne 0 ]] || OWNER=1234:1234
-mkdir "$WORK/demo"
-chown "$OWNER" "$WORK/demo"
+mkdir -p "$WORK/projects/demo"
+chown -R "$OWNER" "$WORK/projects"
 chmod 755 "$WORK"
 
 # No network, no privilege, nothing writable but the project and /tmp.
 LOCKED=(--rm --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges)
-tg() { docker run "${LOCKED[@]}" --user "$OWNER" -v "$WORK/demo:/project" "$IMAGE" "$@"; }
+tg() { docker run "${LOCKED[@]}" --user "$OWNER" -v "$WORK/projects/demo:/project" "$IMAGE" "$@"; }
 
 [[ "$(docker run "${LOCKED[@]}" "$IMAGE" --version)" == "tessagraph $VERSION" ]] || fail "the image does not hold version $VERSION"
-[[ "$(docker run "${LOCKED[@]}" --entrypoint id "$IMAGE" -u)" == 1000 ]] || fail "the image does not run as its own user"
+[[ "$(docker image inspect --format '{{.Config.User}}' "$IMAGE")" == 65532:65532 ]] || fail "the image does not run as its own user"
 [[ "$(docker image inspect --format '{{json .Config.ExposedPorts}}' "$IMAGE")" == null ]] || fail "the image publishes a port with docker run -P"
-docker run "${LOCKED[@]}" --entrypoint cat "$IMAGE" /usr/share/doc/tessagraph/LICENSE-APACHE \
-  /usr/share/doc/tessagraph/typst/LICENSE /usr/share/doc/tessagraph/typst/NOTICE > /dev/null
+
+# What the image holds: the licences, and no shell, interpreter nor package manager.
+COPY="$(docker create "$IMAGE")"
+docker export "$COPY" | tar -t > "$WORK/files"
+for file in LICENSE-APACHE typst/LICENSE typst/NOTICE; do
+  grep -qx "usr/share/doc/tessagraph/$file" "$WORK/files" || fail "$file is missing"
+done
+! grep -E '(^|/)bin/(sh|bash|dash|busybox|perl|python3?|apt|apt-get|dpkg|curl|wget)$' "$WORK/files" ||
+  fail "these programs should not be in the image"
 
 tg init "Image test" --key IMG
 tg new requirement "The image renders documents" --doc SRS -a priority=must -a verification=test
 tg check --strict
 tg doc import SRS
 tg render SRS --draft
-PDF="$(find "$WORK/demo/out" -name '*.pdf' | head -1)"
+PDF="$(find "$WORK/projects/demo/out" -name '*.pdf' | head -1)"
 [[ "$(head -c 5 "$PDF")" == "%PDF-" ]] || fail "no PDF"
-[[ -z "$(find "$WORK/demo" ! -user "${OWNER%:*}")" ]] || fail "some files do not belong to the user"
+[[ -z "$(find "$WORK/projects/demo" ! -user "${OWNER%:*}")" ]] || fail "some files do not belong to the user"
 
 # History of a repository that belongs to somebody else than the container user.
-hgit() { git -c safe.directory='*' -c user.name=test -c user.email=test@localhost -C "$WORK/demo" "$@"; }
+hgit() { git -c safe.directory='*' -c user.name=test -c user.email=test@localhost -C "$WORK/projects/demo" "$@"; }
 hgit init -q
 hgit add -A
 hgit commit -qm test
-SUBJECT="$(docker run "${LOCKED[@]}" --user 4321:4321 -v "$WORK/demo:/project:ro" --entrypoint git "$IMAGE" log --format=%s || true)"
+SUBJECT="$(docker run "${LOCKED[@]}" --user 4321:4321 -v "$WORK/projects/demo:/project:ro" --entrypoint git "$IMAGE" log --format=%s || true)"
 [[ "$SUBJECT" == test ]] ||
   fail "git refuses a repository of another user"
 tg render-redline SRS --from HEAD --to worktree -o out/redline.pdf
@@ -68,8 +76,10 @@ stop() {
   docker rm "$SERVER" > /dev/null
   SERVER=
 }
-serve -v "$WORK/demo:/project" --
+serve -v "$WORK/projects/demo:/project" --
 stop
-serve -v "$WORK:/projects" -- serve --host 0.0.0.0 --projects-dir /projects
+serve -v "$WORK/projects:/projects" -- serve --host 0.0.0.0 --projects-dir /projects
+curl -fsS -o /dev/null -H 'Content-Type: application/json' -d '{"id":"second","name":"Second"}' "http://127.0.0.1:$PORT/api/projects"
 stop
+[[ -n "$(git -c safe.directory='*' -C "$WORK/projects/second" log --oneline)" ]] || fail "the new project has no git history"
 echo "OK: rendered a PDF, read the history, served one and several projects, stopped on request"

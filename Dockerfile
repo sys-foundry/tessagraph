@@ -1,4 +1,4 @@
-# Container image of Tessagraph: the Debian package, installed on Debian 13.
+# Container image of Tessagraph: the Debian package on a hardened Debian 13 base.
 #
 # Put one tessagraph_<version>_amd64.deb next to this file, from a release or
 # from scripts/build-deb.sh, then:
@@ -6,7 +6,43 @@
 #   docker build --platform linux/amd64 -t tessagraph .
 #
 # How to run it: docs/docker.md
-FROM debian:13-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+# Unpack the packages: nothing is installed, no maintainer script runs.
+FROM debian:13-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS files
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+WORKDIR /packages
+
+# - git reads the history. Only the program itself: its scripts and its access
+#   to remote servers would bring a shell, Perl and curl.
+# - tini forwards the stop signal, which a program running as PID 1 ignores.
+RUN --mount=type=bind,target=/context <<'END'
+apt-get update
+apt-get download git libpcre2-8-0 tini
+cp /context/tessagraph_*_amd64.deb .
+mkdir -p /unpacked /owned/{project,projects} /image/{etc,usr/bin,usr/share/git-core,var/lib/dpkg/status.d}
+for deb in *.deb; do
+  name="$(dpkg-deb --field "$deb" Package)"
+  dpkg-deb --extract "$deb" "/unpacked/$name"
+  # The base image lists its packages in this folder: scanners read it.
+  dpkg-deb --field "$deb" > "/image/var/lib/dpkg/status.d/$name"
+  install -Dm644 {"/unpacked/$name",/image}"/usr/share/doc/$name/copyright"
+done
+cp -a /unpacked/{tessagraph,libpcre2-8-0}/. /image/
+cp -a /unpacked/git/usr/bin/git /unpacked/tini/usr/bin/tini-static /image/usr/bin/
+cp -a /unpacked/git/usr/share/git-core/templates /image/usr/share/git-core/
+END
+COPY <<END /image/etc/gitconfig
+# The mounted files often belong to another user than the one in the container:
+# without this, git refuses to read their history.
+[safe]
+	directory = /project
+	directory = /projects/*
+# A mounted repository does not run its own programs in the container.
+[core]
+	hooksPath = /dev/null
+END
+
+# Hardened base: Debian 13 packages without shell nor package manager.
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 
 LABEL org.opencontainers.image.title="Tessagraph" \
       org.opencontainers.image.description="Requirements management and traceability, with git as the database" \
@@ -14,31 +50,17 @@ LABEL org.opencontainers.image.title="Tessagraph" \
       org.opencontainers.image.documentation="https://github.com/sys-foundry/tessagraph/blob/main/docs/docker.md" \
       org.opencontainers.image.licenses="MIT OR Apache-2.0"
 
-# - The slim image drops /usr/share/doc: the licences of Tessagraph and of the
-#   Typst program it carries are kept.
-# - git reads the history; ca-certificates is for PostgreSQL over TLS.
-# - tini forwards the stop signal, which a program running as PID 1 ignores.
-RUN --mount=type=bind,target=/context \
-    apt-get update \
- && apt-get install -y --no-install-recommends \
-      -o DPkg::Options::=--path-include=/usr/share/doc/tessagraph/* \
-      /context/tessagraph_*_amd64.deb ca-certificates git tini \
- && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/apt /var/log/dpkg.log \
- && useradd --uid 1000 --user-group --no-create-home --home-dir /tmp --shell /usr/sbin/nologin tessagraph \
- && install -d -o tessagraph -g tessagraph /project /projects \
- # The mounted files often belong to another user than the one in the
- # container: without this, git refuses to read their history.
- && git config --system --add safe.directory /project \
- && git config --system --add safe.directory '/projects/*'
+COPY --from=files /image/ /
+COPY --from=files --chown=65532:65532 /owned/ /
 
 # Any user can run the image (--user): /tmp is the only home that all can write.
 ENV HOME=/tmp
-USER tessagraph
+USER 65532:65532
 WORKDIR /project
 
 # No EXPOSE: the server has no authentication, so `docker run -P` must not
 # publish it on every address of the host.
-ENTRYPOINT ["/usr/bin/tini", "--", "tessagraph"]
+ENTRYPOINT ["/usr/bin/tini-static", "--", "tessagraph"]
 
 # Inside the container, 127.0.0.1 cannot be reached from the host. The address
 # given to `docker run -p` decides who can connect: use 127.0.0.1.

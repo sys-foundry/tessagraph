@@ -1,7 +1,9 @@
 # Docker
 
-The image holds the Debian package of the same version, Typst and git included,
-on Debian 13. It is published with each release after 0.1.0, as
+The image holds the Debian package of the same version, Typst and git included.
+Its base is a hardened Debian 13 image,
+[distroless](https://github.com/GoogleContainerTools/distroless): no shell, no
+package manager, no Perl, no curl. It is published with each release after 0.1.0, as
 `ghcr.io/sys-foundry/tessagraph:<version>`; `latest` is the latest release.
 
 - [Open a project](#open-a-project)
@@ -91,7 +93,7 @@ docker run --rm --user "$(id -u):$(id -g)" \
 
 ## File owner
 
-By default, the program does not run as root. Without `--user`, it runs as the user 1000 and
+By default, the program does not run as root. Without `--user`, it runs as the user 65532 and
 cannot write in a folder that belongs to somebody else. With
 `--user "$(id -u):$(id -g)"`, the files it writes are yours.
 
@@ -121,5 +123,8 @@ container format. The package inside is checked with SHA-512.
 - The image is for `linux/amd64` only.
 - It is tested with Docker Engine on Linux. Podman, Docker without root and
   Docker Desktop are not tested.
+- There is no shell: `docker exec` cannot open a terminal in the container. To
+  look at your files, use your own machine.
+- git works on local history only, and does not run the hooks of your repository.
 - [jj](https://github.com/jj-vcs/jj) is not in the image: only git repositories
   have their history.
