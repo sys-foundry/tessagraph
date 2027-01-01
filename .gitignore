@@ -7,6 +7,9 @@ web/dist/
 # Dependencies
 web/node_modules/
 
+# Icon library, made from the npm package by web/icons.mjs
+web/public/assets/
+
 # Generated load corpus (scripts/gen-load-corpus.py itself stays versioned)
 corpora/
 

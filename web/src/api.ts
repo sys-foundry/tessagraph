@@ -6,7 +6,7 @@
 
 export interface BootstrapDto {
   project: { name: string; key: string; accent?: string };
-  kinds: { kind: string; label: string; prefix: string }[];
+  kinds: { kind: string; label: string; prefix: string; icon?: string }[];
   statuses: string[];
   workflow: Record<string, string[]>;
   docs: { id: string; title: string; kinds?: string[]; synthetic?: boolean }[];

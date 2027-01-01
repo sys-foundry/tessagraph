@@ -442,6 +442,19 @@ describe("administration", () => {
     expect(store.adminOpen).toBe(false);
   });
 
+  it("gives the keyboard back to the button once an icon is chosen", async () => {
+    await page("Item types");
+    await app.find("[data-type=requirement] button").trigger("click");
+    for (const leave of [() => click(".iconclose"), () => click(".iconchoice"), () => app.find(".iconpicker").trigger("keydown", { key: "Escape" })]) {
+      await click(".chooseicon");
+      expect(document.activeElement?.className).toContain("iconsearch");
+      await leave();
+      await flushPromises();
+      expect(app.find(".iconpicker").exists()).toBe(false);
+      expect(document.activeElement?.className).toContain("chooseicon");
+    }
+  });
+
   it("adds a type, a field and a link", async () => {
     await page("Item types");
     await app.find(".newtypelabel").setValue("Safety goal");

@@ -100,6 +100,12 @@ Add a line here in the same pull request as a new dependency.
 | `walkdir` | Project files | Walks through folders |
 | `craft-atomic`, `craft-jsonrpc` | Safe writes, automation messages | From `storytold/craft-libs`, at a fixed revision; MIT or Apache-2.0 |
 
+Packages of the web interface:
+
+| Package | Use | Why this one |
+|---|---|---|
+| `@tabler/icons` | Icons of the item types | Only drawings, turned into data files at build time: none of its code runs in the browser. Large library, MIT, at a fixed version |
+
 ## 8. Random inputs
 
 The Markdown converter reads text from users, so it is tested with random inputs.

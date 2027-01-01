@@ -4,11 +4,21 @@ import type { AttrDef, ItemType } from "../api";
 import { count } from "../labels";
 import { admin, idFrom, newAttr } from "./settings";
 import Icon from "../components/Icon.vue";
+import TypeIcon from "../components/TypeIcon.vue";
+import IconPicker from "./IconPicker.vue";
 
 const types = computed(() => admin.draft?.schema.types ?? []);
 const isNew = (t: ItemType): boolean => !admin.former?.schema.types.some((x) => x.id === t.id);
 const isNewAttr = (t: ItemType, a: AttrDef): boolean => !admin.former?.schema.types.find((x) => x.id === t.id)?.attrs.some((x) => x.id === a.id);
 const open = ref("");
+/** Type whose icon is being chosen. */
+const drawingOf = ref("");
+/** Its button, where the keyboard goes back: only one type is open at a time. */
+const chooser = ref<HTMLButtonElement[]>([]);
+function chosen(): void {
+  drawingOf.value = "";
+  chooser.value[0]?.focus();
+}
 
 const KINDS: { id: AttrDef["type"]; label: string }[] = [
   { id: "text", label: "Text" },
@@ -53,6 +63,7 @@ function drop<T>(list: T[], one: T): void {
       <section v-for="t in types" :key="t.id" class="typerow" :data-type="t.id">
         <button class="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-canvas" :aria-expanded="open === t.id" @click="open = open === t.id ? '' : t.id">
           <Icon :name="open === t.id ? 'down' : 'right'" :size="16" />
+          <TypeIcon :kind="t.id" :icon="t.icon" :size="20" />
           <strong class="w-40 truncate">{{ t.label }}</strong>
           <span class="w-28 text-sm text-ink-soft">{{ t.prefix }}-00001</span>
           <span class="min-w-0 flex-1 truncate text-sm text-ink-soft max-sm:hidden">{{ t.attrs.some((a) => a.required) ? "Required: " + t.attrs.filter((a) => a.required).map((a) => a.label).join(", ") : "Nothing required" }}</span>
@@ -60,6 +71,8 @@ function drop<T>(list: T[], one: T): void {
         </button>
         <div v-if="open === t.id" class="flex flex-col gap-4 bg-canvas px-4 py-4 sm:pl-11">
           <label class="max-w-sm text-sm font-medium">Name <input v-model="t.label" class="typelabel field mt-1 font-normal" /></label>
+          <div class="flex items-center gap-3 text-sm"><span class="font-medium">Icon</span> <button ref="chooser" type="button" class="chooseicon btn" :aria-expanded="drawingOf === t.id" @click="drawingOf = drawingOf === t.id ? '' : t.id"><TypeIcon :kind="t.id" :icon="t.icon" :size="20" /> Choose…</button></div>
+          <IconPicker v-if="drawingOf === t.id" v-model="t.icon" :kind="t.id" :label="t.label" @close="chosen" />
           <table v-if="t.attrs.length" class="w-full text-left text-sm">
             <thead class="text-xs text-ink-soft"><tr><th class="pb-1 font-semibold">Field</th><th class="pb-1 font-semibold">Kind</th><th class="pb-1 font-semibold">Required</th><th /></tr></thead>
             <tbody>

@@ -4,8 +4,8 @@
   "version": "0.2.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vue-tsc --noEmit && vite build",
+    "dev": "node icons.mjs && vite",
+    "build": "vue-tsc --noEmit && node icons.mjs && vite build",
     "typecheck": "vue-tsc --noEmit",
     "test": "vitest run",
     "e2e": "playwright test"
@@ -20,6 +20,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
+    "@tabler/icons": "3.65.0",
     "@tailwindcss/vite": "^4.1.0",
     "@vitejs/plugin-vue": "^6.0.0",
     "@vitest/coverage-v8": "^5.1.2",

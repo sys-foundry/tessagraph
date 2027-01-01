@@ -4,6 +4,7 @@ import { administers, can, openAdmin, DOCS_SHOWN, addWorkspaceNode, allNodeDocs,
 import { api, type BaselineRowDto } from "../api";
 import WorkspaceNode from "./WorkspaceNode.vue";
 import Icon from "./Icon.vue";
+import TypeIcon from "./TypeIcon.vue";
 
 /** Left menu: the four places, the documents in their folders, and the outline
  * of the one on screen. Versions and trash, less used, stay folded. */
@@ -193,7 +194,7 @@ async function addBaseline(): Promise<void> {
         <p class="px-3 py-1 text-xs font-semibold text-ink-soft">In this document</p>
         <template v-for="s in outline" :key="s.name">
           <button v-if="s.name" class="outline-section block w-full rounded px-3 py-1 text-left hover:bg-accent-soft" @click="goToSection(s.name)">{{ s.name }}</button>
-          <button v-for="i in s.items" :key="i.id" class="outline-item block w-full rounded py-1 pl-6 pr-3 text-left text-[13px] text-ink-soft hover:bg-accent-soft" :class="{ 'text-accent font-medium': i.id === store.selectedId }" @click="leave(); goToItem(i.id)">{{ i.title }}</button>
+          <button v-for="i in s.items" :key="i.id" class="outline-item flex w-full items-start gap-2 rounded py-1 pl-4 pr-3 text-left text-[13px] text-ink-soft hover:bg-accent-soft" :class="{ 'text-accent font-medium': i.id === store.selectedId }" @click="leave(); goToItem(i.id)"><TypeIcon :kind="i.kind" class="mt-0.5" /> <span class="min-w-0">{{ i.title }}</span></button>
         </template>
       </section>
 

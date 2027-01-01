@@ -12,7 +12,7 @@ component that is stored in this repository.
 | Marked | Markdown reading | MIT | <https://github.com/markedjs/marked> |
 | RevoGrid | Grid view | MIT | <https://github.com/revolist/revogrid> |
 | Floating UI | Menu position | MIT | <https://github.com/floating-ui/floating-ui> |
-| Tabler Icons | Icons of the interface, stored in `web/src/components/Icon.vue` | MIT | <https://github.com/tabler/tabler-icons> |
+| Tabler Icons | Icons of the interface, in `web/src/components/Icon.vue`, and icons of the item types | MIT | <https://github.com/tabler/tabler-icons> |
 | AG Grid Community | Grid, stored in `assets/aggrid` | MIT | <https://github.com/ag-grid/ag-grid> |
 | typst.ts | Typst preview, stored in `assets/ui` | Apache-2.0 | <https://github.com/Myriad-Dreamin/typst.ts> |
 

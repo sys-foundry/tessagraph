@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { can, store, loadRows } from "../store";
-import { count, humanise } from "../labels";
+import { count, humanise, kindLabel } from "../labels";
+import { drawing, iconOf } from "../icons";
 import { gridRows, gridAfterEdit, type GridEdit, type GridRow } from "../grid";
 
 const props = defineProps<{ side?: "main" | "second" | undefined }>();
@@ -11,15 +12,28 @@ const docId = computed(() => (props.side === "second" ? store.split.docId : stor
 /** The rows of a table are read-only: the file is their source. */
 const readonly = (cell: { model?: { readonly?: boolean } }): boolean => (cell.model?.readonly ?? false) || !can("author");
 
-const columns = [
+/** The type in the words of the project, with its icon. */
+const kindCell = (drawings: Record<string, string>) => (h: (tag: string, given: object, inside: unknown[]) => unknown, cell: { model?: { kind?: string } }): unknown => {
+  const kind = cell.model?.kind ?? "";
+  const line = { width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", style: { flexShrink: "0" } };
+  const path = drawings[kind] ?? "";
+  return h("span", { style: { display: "flex", alignItems: "center", gap: "6px" } }, [h("svg", line, [h("path", { d: path }, [])]), kindLabel(kind)]);
+};
+/** Kinds of the rows, as one text: the same until a kind comes or goes. The files
+ * may hold a kind that the project does not declare. */
+const rowKinds = computed(() => [...new Set(source.value.map((r) => r.kind))].sort((a, b) => a.localeCompare(b)).join(" "));
+const drawings = computed(() => Object.fromEntries(rowKinds.value.split(" ").map((kind) => [kind, drawing(iconOf(kind, store.boot?.kinds.find((k) => k.kind === kind)?.icon))])));
+
+// Made again once the icons are read: the grid then draws its cells again.
+const columns = computed(() => [
   { name: "Number", prop: "uid", size: 150, readonly: true },
-  { name: "Type", prop: "kind", size: 105, readonly: true },
+  { name: "Type", prop: "kind", size: 130, readonly: true, cellTemplate: kindCell(drawings.value) },
   { name: "Title", prop: "title", size: 240, readonly },
   { name: "Status", prop: "status", size: 90, readonly },
   { name: "Text", prop: "statement", size: 200, readonly },
   { name: "Rationale", prop: "rationale", size: 120, readonly },
   { name: "Section", prop: "section", size: 90, readonly },
-];
+]);
 
 /** v0.1.7 — scope: by default the grid shows only the current document
  * (`store.docId`), switchable to "All items"; clicking an Artefacts kind

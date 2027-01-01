@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TypeIcon from "../components/TypeIcon.vue";
 import { computed, ref, watch } from "vue";
 import { goToItem, store, uidOf } from "../store";
 import { api, type LinkedDto, type TraceCounts } from "../api";
@@ -71,7 +72,7 @@ watch(
     </div>
     <div class="overflow-x-auto rounded-md border border-line bg-surface">
       <table class="tracetable w-full border-collapse text-left text-sm">
-        <thead><tr class="border-b border-line text-xs text-ink-soft"><th class="px-4 py-3 font-semibold">{{ kindLabel(kind) }}</th><th v-for="c in columns" :key="c" class="px-4 py-3 font-semibold">{{ kindLabel(c) }}</th></tr></thead>
+        <thead><tr class="border-b border-line text-xs text-ink-soft"><th class="px-4 py-3 font-semibold"><span class="flex items-center gap-1.5"><TypeIcon :kind="kind" /> {{ kindLabel(kind) }}</span></th><th v-for="c in columns" :key="c" class="px-4 py-3 font-semibold"><span class="flex items-center gap-1.5"><TypeIcon :kind="c" /> {{ kindLabel(c) }}</span></th></tr></thead>
         <tbody>
           <tr v-for="r in table?.items ?? []" :key="r.id" class="border-b border-line align-top last:border-0">
             <td class="px-4 py-3"><button class="text-left font-medium hover:text-accent" @click="goToItem(r.id)"><span class="block text-xs font-normal text-ink-soft">{{ uidOf(r.id) }}</span>{{ r.title }}</button></td>
