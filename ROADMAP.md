@@ -28,10 +28,11 @@ open an [issue](https://github.com/sys-foundry/tessagraph/issues).
   who did what. Comments and approvals carry the name of the signed-in person.
 - **Access tokens** for scripts and other tools, with the rights of their owner.
 - **Administration pages** in the web interface: people and roles, then object
-  types, attributes, workflow, document types and templates. The server already
-  has the routes for the project settings; the interface does not use them yet.
-- **A server ready for large projects.** Today the server and the page load every
-  object of a project. They must ask the index for what is on screen.
+  types, attributes, workflow, document types and templates.
+- **An icon for each object type**, chosen with a search among the Tabler Icons
+  built into the application, and stored with the project.
+- **A server ready for large projects.** In 0.1.0, the server and the page load
+  every object of a project. They now ask for what is on screen.
 - **A container image** with each release.
 - **Inventory of the cryptography**, done with this version because accounts add
   passwords, sessions and tokens.
@@ -50,6 +51,12 @@ They are fixed for 0.2.0:
 - `doc release` and `collection release` write the release into a file that the
   baseline has just frozen, so `baseline verify` fails right after a release.
 
+The printed sheets are corrected in the same version. Measured on a PDF of 0.1.0,
+their frame and title block do not follow ISO 5457 and ISO 7200 closely enough: the
+thickness of the lines, the place of the centring marks and of the grid, the height
+of the characters, the missing trimming marks, an author always left empty, and no
+field for the person who approves.
+
 ## 0.3.0: write as in a word processor
 
 - One continuous page to type in, instead of one editor for each object, with
@@ -61,22 +68,60 @@ They are fixed for 0.2.0:
 - Import of a Word document, with its headings turned into sections and its
   paragraphs into objects.
 
-## 0.4.0: test and approve
+## 0.4.0: draw, link and approve
+
+- **Diagrams generated from the data.** A diagram is a view of the objects of the
+  project, placed automatically, not a drawing kept beside them. Today it can only
+  show the objects of one document. What is missing:
+  - objects taken from several documents, so that the same project has a functional
+    view of its systems and a view of its equipment, with the function (`=`), product
+    (`-`) and location (`+`) aspects of IEC 81346;
+  - a palette with a search: drag an object onto the sheet and it takes its place
+    with the links it already has, or create it if it does not exist;
+  - links made on the diagram, with the same rules as everywhere else;
+  - a better automatic layout, with nested blocks and named flows, that keeps the
+    order you choose and does not shuffle a sheet when one block is added;
+  - cross-references that follow each change, and lead to the other sheet with a
+    click;
+  - one small text file for each sheet, which says what to show and in which order.
+- **Links made in two clicks**, in a document, a table or a diagram: click the
+  padlock of an object, then the padlock of another one, even in another document.
+  A menu asks for the type of link when several are possible.
+- **Links reviewed apart from the text.** A link is proposed by one person and
+  approved by another, one by one or many at once, without a new revision of the
+  objects it joins. The approval records who, when, and the exact content at both
+  ends; a change at either end asks for a new check. The text of an approved object
+  no longer changes unless the object goes back to draft. Today nothing prevents
+  it, and a new link raises the revision of the object.
+- Review campaigns for a document or a baseline: reviewers, due date, progress.
+- **Collections of documents.** A baseline says what the project was at one
+  moment. A collection says what goes together for a purpose: the specification,
+  the test plan and the risk file of a release or of an audit, each at the
+  baseline chosen for it. Today a collection only lists objects, on the command
+  line. What is missing:
+  - documents as members, each at a given baseline or in its current state;
+  - pages in the web interface to create, fill, compare and print a collection;
+  - a closed state that holds: today, a released collection can still gain or
+    lose objects, and a new release replaces the former one without a trace;
+  - a check that shows the links leaving the collection, before it is closed;
+  - a review campaign on a whole collection, and a new collection started from
+    a former one for the next release.
+
+## 0.5.0: test and sign
 
 - Test steps and expected results as real fields, edited in the interface.
 - Test runs executed in the browser, step by step, with evidence attached and a
   defect created from a failure.
 - Import of automated results in the JUnit XML format.
-- Review campaigns for a document or a baseline: reviewers, due date, progress.
 - Statuses of your own, and conditions on a transition, such as "all links are
   checked" or "two approvals".
 - Electronic signature: the person signs in again to sign a given revision, and
   the meaning of the signature is kept.
 - Notifications by e-mail for the objects and documents that you follow.
 
-## 0.5.0: trace and reuse
+## 0.6.0: trace and reuse
 
-- Coverage matrix, impact analysis, suspect objects and collections in the web
+- Coverage matrix, impact analysis, and the list of suspect objects in the web
   interface. They exist today on the command line or in the API.
 - Saved searches, shared with the project, and filters on any attribute.
 - Dashboards: coverage, progress and open risks, on screen and as PDF.
@@ -85,7 +130,7 @@ They are fixed for 0.2.0:
   proposed later.
 - Branches of a document, compared and merged in the interface.
 
-## 0.6.0: exchange with other tools
+## 0.7.0: exchange with other tools
 
 - ReqIF import and export, which is also the way out of Polarion, Codebeamer or
   DOORS.
@@ -108,7 +153,12 @@ They are fixed for 0.2.0:
 ## Later
 
 - Product variants, chosen by features.
+- An idea, not decided: icons for the statuses and for the values of a field.
 - Risk analysis tables such as FMEA, with their computed levels.
+- Ideas for instrumentation and control, not decided: lists of inputs and outputs,
+  cables and terminals; cause and effect matrices; safety attributes of IEC 61511;
+  equipment models of ISA-88; exchange with PLCopen XML, AutomationML, DEXPI and
+  electrical CAD.
 - Faster or optional engines for search and storage. The current search engine,
   Tantivy, is a solid base; no change is planned.
 

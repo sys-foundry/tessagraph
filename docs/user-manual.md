@@ -132,7 +132,7 @@ the file of the collection, in `collections/`.
 |---|---|
 | `render [doc] [--all] [--draft] [-o folder]` | Print documents as PDF |
 | `render-redline <doc> --from A --to B -o file.pdf` | Print the differences between two states |
-| `render-diagram <doc> -o file.pdf [--format a3\|a4]` | Print the traceability diagram, as PDF and SVG |
+| `render-diagram <doc> -o file.pdf [--format a3\|a4]` | Print the [diagram](#architecture-diagrams) of a document, as PDF and SVG |
 | `doc list`, `show`, `import`, `add`, `move`, `remove`, `release` | Manage the structure of a document |
 | `collection list`, `show`, `new`, `query`, `members`, `release` | Manage named sets of objects |
 | `baseline create`, `list`, `show`, `diff`, `verify`, `restore` | Freeze, compare and restore a state |
@@ -170,7 +170,8 @@ A document can be shown in three ways, with the buttons above it:
 
 - **Text**: read and edit the specification section by section.
 - **Table**: one row per item, with editable cells.
-- **Diagram**: the links, drawn on A3 or A4 sheets. A bar changes sheet and zoom.
+- **Diagram**: the items and their links, laid out on A3 or A4 sheets. Made for
+  [system architectures](#architecture-diagrams). A bar changes sheet and zoom.
 
 ![Traceability: what each requirement is linked to](images/traceability-view.png)
 
@@ -267,6 +268,61 @@ differs:
 ```bash
 tessagraph serve --accounts /srv/tessagraph/accounts.sqlite --allow-host https://alm.example.org:8443
 ```
+
+## Architecture diagrams
+
+Diagrams are meant to show the architecture of a system over several sheets, as in
+a set of engineering drawings: an A3 or A4 frame, an ISO 7200 title block, and
+references from one sheet to another.
+
+Each block is an object of type `arch`, and each arrow is a link between two objects
+of the document. A link to an object outside the document is not drawn. Declare a
+relation between blocks, and a document to hold them, in
+`.tessagraph/config.yaml`. Add these entries to the lists that are already there:
+
+```yaml
+links:
+  sends_to: {from: arch, to: arch}
+
+docs:
+- id: SAD
+  title: System architecture
+  kinds: [arch]
+  template: spec
+```
+
+If the project has its own types, in `.tessagraph/schema.yaml`, the relation must be
+declared in that file: `link` then refuses a relation that is only in `config.yaml`.
+
+Then create the blocks, link them and print the sheets:
+
+```bash
+tessagraph new arch "Front radar" --doc SAD --section "1 Perception"
+tessagraph new arch "Sensor fusion" --doc SAD --section "1 Perception"
+tessagraph link ARC-0001 sends_to ARC-0002
+tessagraph doc import SAD
+tessagraph render-diagram SAD -o out/SAD-diagram.pdf --format a3
+```
+
+In `link`, use the identifiers that the two `new` commands printed. Run `doc import`
+once only, to create the structure of the document: run again, it rebuilds that
+structure, and its revision and release are lost.
+
+![First sheet of a system architecture](images/architecture-pdf.png)
+
+`→ F2 / B2` means that the arrow continues on sheet 2, in cell B2 of the frame.
+
+> [!NOTE]
+> The layout is automatic. Blocks are sorted by the `section` written in each object,
+> then by identifier, in alphabetical order: `10 Radar` comes before `2 Camera`.
+> `doc move` does not change that field, so it does not move a block to another
+> sheet. A sheet holds eight blocks with `render-diagram`, but six in the web interface
+> and in the PDF that it exports, so sheet numbers can differ. You cannot place a block by hand, put a block inside
+> another, or name what travels on an arrow.
+> The [roadmap](../ROADMAP.md) plans richer diagrams for 0.4.0. In a document that holds
+> requirements, the same view draws the links between them.
+
+![Diagram view of a specification, with the links between its items](images/diagram-view.png)
 
 ## Printed documents
 
