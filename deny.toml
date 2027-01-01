@@ -26,6 +26,28 @@ allow = [
     "Unlicense",
 ]
 confidence-threshold = 0.9
+# EPL-2.0 is accepted for the diagram layout engine and its parts only, used
+# unmodified. Its notice is in THIRD-PARTY-LICENSES.md.
+exceptions = [
+    { crate = "elk-layout", allow = ["EPL-2.0"] },
+    { crate = "org-eclipse-elk-alg-common", allow = ["EPL-2.0"] },
+    { crate = "org-eclipse-elk-alg-disco", allow = ["EPL-2.0"] },
+    { crate = "org-eclipse-elk-alg-force", allow = ["EPL-2.0"] },
+    { crate = "org-eclipse-elk-alg-graphviz-dot", allow = ["EPL-2.0"] },
+    { crate = "org-eclipse-elk-alg-graphviz-layouter", allow = ["EPL-2.0"] },
+    { crate = "org-eclipse-elk-alg-layered", allow = ["EPL-2.0"] },
+    { crate = "org-eclipse-elk-alg-libavoid", allow = ["EPL-2.0"] },
+    { crate = "org-eclipse-elk-alg-mrtree", allow = ["EPL-2.0"] },
+    { crate = "org-eclipse-elk-alg-radial", allow = ["EPL-2.0"] },
+    { crate = "org-eclipse-elk-alg-rectpacking", allow = ["EPL-2.0"] },
+    { crate = "org-eclipse-elk-alg-spore", allow = ["EPL-2.0"] },
+    { crate = "org-eclipse-elk-alg-topdownpacking", allow = ["EPL-2.0"] },
+    { crate = "org-eclipse-elk-alg-vertiflex", allow = ["EPL-2.0"] },
+    { crate = "org-eclipse-elk-conn-gmf", allow = ["EPL-2.0"] },
+    { crate = "org-eclipse-elk-core", allow = ["EPL-2.0"] },
+    { crate = "org-eclipse-elk-graph", allow = ["EPL-2.0"] },
+    { crate = "org-eclipse-elk-graph-json", allow = ["EPL-2.0"] },
+]
 
 [bans]
 # Two versions of the same crate = two audit surfaces: warned.

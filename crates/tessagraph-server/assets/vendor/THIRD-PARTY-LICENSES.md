@@ -1,4 +1,6 @@
-# Third-party components of the web interface
+# Third-party components
+
+## Web interface
 
 The program serves these components itself: nothing is loaded from a CDN.
 Exact versions are in `web/package-lock.json`, or in the file itself for a
@@ -20,6 +22,19 @@ The server also embeds a copy of
 [tiny_http](https://github.com/tiny-http/tiny-http), under MIT or Apache-2.0, in
 `crates/tiny_http`. The licences of the Rust dependencies are checked in the CI
 against the list in `deny.toml`.
+
+## Diagram layout
+
+The program contains `elk-layout` 0.12.7 and its `org-eclipse-elk-*` parts, a Rust
+port of the [Eclipse Layout Kernel](https://eclipse.dev/elk/), without any change.
+They are offered under EPL-2.0 or GPL-3.0-or-later; Tessagraph uses and
+distributes them under the
+[Eclipse Public License 2.0](https://www.eclipse.org/legal/epl-2.0/).
+
+Their source code is available from <https://crates.io/crates/elk-layout/0.12.7>
+and <https://github.com/openedges/elk-rs>. Their contributors give no warranty and
+accept no liability, as the licence says. This licence covers these components
+only: the code of Tessagraph stays under MIT or Apache-2.0.
 
 ## Tabler Icons
 

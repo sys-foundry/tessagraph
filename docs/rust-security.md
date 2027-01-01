@@ -91,6 +91,7 @@ Add a line here in the same pull request as a new dependency.
 | `rayon` | Reading the files at the start | Spreads the work over the processors |
 | `similar` | Redlines | Text comparison |
 | `svg` | Diagrams | Produces valid SVG |
+| `elk-layout` | Placing the blocks and links of diagrams | Port of the Eclipse Layout Kernel in Rust: nested blocks, right-angled links, order kept. EPL-2.0, accepted for it and its parts only, used unmodified; exact version pinned |
 | `calamine`, `rust_xlsxwriter` | Excel | Reading and writing, in Rust |
 | `sha2` | Hashes | RustCrypto implementation |
 | `base64` | Digests written in item files | Standard encoder, already used by other crates of this list |

@@ -96,6 +96,8 @@ If a script sends decisions to `POST /api/approvals`, see **Changed** below.
 - On a very large project, a change made outside the server shows within about a
   minute instead of a second.
 - A large tree of workspaces starts folded.
+- Diagrams are laid out by `elk-layout`, a Rust port of the Eclipse Layout Kernel
+  (EPL-2.0, see [third-party licences](crates/tessagraph-server/assets/vendor/THIRD-PARTY-LICENSES.md)).
 - `serve --host` beyond this machine and `serve --allow-host` now need `--accounts`,
   or `--no-auth` when a proxy already authenticates every user.
 - New baselines hold SHA-384 digests. Those of 0.1, in SHA-256, can still be

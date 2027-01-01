@@ -2,13 +2,9 @@
 //! partitioning with off-page connectors (cross references, row
 //! A–F / column 1–8, ISO 5457) and deterministic SVG rendering.
 //!
-//! ENGINE: the `LayoutEngine` trait isolates the algorithm from the public API.
-//! The first implementation (`OrthogonalLayeredEngine`, pure Rust,
-//! deterministic: layers by relaxation along the edges, Manhattan
-//! routing) is operational and tested. The `elkrs` adaptation (ELK port:
-//! metadata registers, JSON import/export) is planned behind
-//! the same trait — the dependency is already declared — but is not
-//! wired in this cycle (see MIGRATION_TESSAGRAPH.md §9, accepted gap).
+//! ENGINE: the `LayoutEngine` trait isolates the algorithm from the rest.
+//! `ElkEngine` uses `elk-layout`, a Rust port of the Eclipse Layout Kernel:
+//! layers from left to right, nested groups, right-angled links.
 //!
 //! Geometry: floating-point additions/multiplications bounded by construction
 //! (constant dimensions, positive margins) and indexations always within
@@ -37,6 +33,9 @@ use std::collections::HashMap;
 use std::path::Path;
 use tessagraph_core::store::Project;
 
+mod elk;
+pub use elk::ElkEngine;
+
 /// Constant dimensions and spacings of the rendering (guaranteed determinism).
 pub const BLOCK_W: f64 = 170.0;
 pub const BLOCK_H: f64 = 56.0;
@@ -44,10 +43,9 @@ pub const GAP_X: f64 = 90.0;
 pub const GAP_Y: f64 = 36.0;
 pub const MARGIN: f64 = 30.0;
 
-/// Connector boxes: height, gap between two of them and distance to the edge.
+/// Connector boxes: height, and gap between a link and what it passes.
 const CONN_H: f64 = 30.0;
 const CONN_GAP: f64 = 8.0;
-const CONN_EDGE: f64 = 4.0;
 
 const LETTERS: [&str; 6] = ["A", "B", "C", "D", "E", "F"];
 
@@ -60,6 +58,26 @@ pub enum PortSide {
     South,
 }
 
+impl PortSide {
+    fn elk(self) -> &'static str {
+        match self {
+            PortSide::West => "WEST",
+            PortSide::East => "EAST",
+            PortSide::North => "NORTH",
+            PortSide::South => "SOUTH",
+        }
+    }
+
+    fn opposite(self) -> Self {
+        match self {
+            PortSide::West => PortSide::East,
+            PortSide::East => PortSide::West,
+            PortSide::North => PortSide::South,
+            PortSide::South => PortSide::North,
+        }
+    }
+}
+
 /// A diagram block (an item of the repository).
 #[derive(Debug, Clone)]
 pub struct Block {
@@ -68,6 +86,8 @@ pub struct Block {
     pub kind: String,
     /// Hierarchical / partitioning grouping (section of the document).
     pub unit: String,
+    /// Label of the group that surrounds this block with others, if any.
+    pub group: Option<String>,
 }
 
 /// A typed edge between two blocks, ports optionally constrained.
@@ -76,6 +96,8 @@ pub struct DiagramEdge {
     pub from: String,
     pub to: String,
     pub rel: String,
+    /// What travels on the link, written on its line. Empty: nothing written.
+    pub flow: String,
     pub from_side: Option<PortSide>,
     pub to_side: Option<PortSide>,
 }
@@ -97,6 +119,16 @@ pub enum ConnDir {
     Out,
     /// Entry on the destination folio (← Fi).
     In,
+}
+
+impl ConnDir {
+    /// Side of the block where the reference stands.
+    fn side(self) -> PortSide {
+        match self {
+            ConnDir::Out => PortSide::East,
+            ConnDir::In => PortSide::West,
+        }
+    }
 }
 
 /// Off-page connector: grid cell (letter + number) and peer folio.
@@ -169,6 +201,21 @@ pub struct Rect {
 pub struct Route {
     pub points: Vec<(f64, f64)>,
     pub label: String,
+    pub flow: Option<Flow>,
+}
+
+/// Name of what travels on a link, and where it is written.
+#[derive(Debug, Clone)]
+pub struct Flow {
+    pub name: String,
+    pub rect: Rect,
+}
+
+/// Frame around the blocks of a group.
+#[derive(Debug, Clone)]
+pub struct PlacedGroup {
+    pub label: String,
+    pub rect: Rect,
 }
 
 /// Layout result of a folio: frames, orthogonal polylines and
@@ -186,11 +233,12 @@ pub struct Layout {
     pub width: f64,
     pub height: f64,
     pub rects: Vec<PlacedBlock>,
+    pub groups: Vec<PlacedGroup>,
     pub routes: Vec<Route>,
     pub conn_boxes: Vec<ConnBox>,
 }
 
-/// Layout engine — isolated behind a trait to plug in `elkrs`
+/// Layout engine — isolated behind a trait, to change it
 /// without touching either the partitioning or the SVG rendering. The folio is passed
 /// mutable: the grid cells of the connectors are recomputed from
 /// their real coordinates after the layout.
@@ -249,14 +297,6 @@ fn connector_column_width(folio: &Folio, side: ConnDir) -> f64 {
         .filter(|c| c.dir == side)
         .map(connector_width)
         .fold(0.0, f64::max)
-}
-
-/// Bottom of the connectors of a side once stacked, 0 when it has none.
-fn connector_column_bottom(folio: &Folio, side: ConnDir) -> f64 {
-    match folio.connectors.iter().filter(|c| c.dir == side).count() {
-        0 => 0.0,
-        n => MARGIN + n as f64 * (CONN_H + CONN_GAP) - CONN_GAP,
-    }
 }
 
 /// Cuts a title into word lines (`max_chars` per line, at most
@@ -377,233 +417,6 @@ pub fn partition(g: &DiagramGraph, max_blocks: usize) -> Result<Vec<Folio>> {
     Ok(folios)
 }
 
-fn anchor(r: &Rect, s: PortSide) -> (f64, f64) {
-    match s {
-        PortSide::West => (r.x, r.y + r.h / 2.0),
-        PortSide::East => (r.x + r.w, r.y + r.h / 2.0),
-        PortSide::North => (r.x + r.w / 2.0, r.y),
-        PortSide::South => (r.x + r.w / 2.0, r.y + r.h),
-    }
-}
-
-fn step(p: (f64, f64), s: PortSide, d: f64) -> (f64, f64) {
-    match s {
-        PortSide::West => (p.0 - d, p.1),
-        PortSide::East => (p.0 + d, p.1),
-        PortSide::North => (p.0, p.1 - d),
-        PortSide::South => (p.0, p.1 + d),
-    }
-}
-
-/// 90° orthogonal routing: clearance of both ports then bends according
-/// to the relative orientation of the sides (horizontal/horizontal, vertical/vertical
-/// or mixed). Coinciding points are deduplicated.
-fn route_ortho(a: (f64, f64), sa: PortSide, b: (f64, f64), sb: PortSide) -> Vec<(f64, f64)> {
-    let off = 34.0;
-    let a1 = step(a, sa, off);
-    let b1 = step(b, sb, off);
-    let mut pts = vec![a, a1];
-    let ha = matches!(sa, PortSide::East | PortSide::West);
-    let hb = matches!(sb, PortSide::East | PortSide::West);
-    if ha && hb {
-        let forward = sa == PortSide::East && sb == PortSide::West;
-        let backward = sa == PortSide::West && sb == PortSide::East;
-        if (forward && b1.0 >= a1.0) || (backward && b1.0 <= a1.0) {
-            let mid = (a1.0 + b1.0) / 2.0;
-            pts.push((mid, a1.1));
-            pts.push((mid, b1.1));
-        } else {
-            // Same side (or backwards): U-turn via the extreme.
-            let mx = if sa == PortSide::East {
-                a1.0.max(b1.0)
-            } else {
-                a1.0.min(b1.0)
-            };
-            pts.push((mx, a1.1));
-            pts.push((mx, b1.1));
-        }
-        pts.push(b1);
-    } else if !ha && !hb {
-        let down_a = sa == PortSide::South;
-        let aligned = if down_a { b1.1 >= a1.1 } else { b1.1 <= a1.1 };
-        if aligned {
-            pts.push((a1.0, b1.1));
-        } else {
-            let my = if down_a { a1.1.max(b1.1) } else { a1.1.min(b1.1) };
-            pts.push((a1.0, my));
-            pts.push((b1.0, my));
-        }
-        pts.push(b1);
-    } else if ha {
-        pts.push((b1.0, a1.1));
-        pts.push(b1);
-    } else {
-        pts.push((a1.0, b1.1));
-        pts.push(b1);
-    }
-    pts.push(b);
-    let mut out: Vec<(f64, f64)> = Vec::new();
-    for p in pts {
-        match out.last() {
-            Some(q) if (q.0 - p.0).abs() < 0.01 && (q.1 - p.1).abs() < 0.01 => {}
-            _ => out.push(p),
-        }
-    }
-    out
-}
-
-/// Orthogonal layered implementation, pure Rust, deterministic: the layer
-/// of a block is the longest chain of edges leading to it (relaxation);
-/// blocks of the same layer stack vertically in folio order.
-pub struct OrthogonalLayeredEngine;
-
-impl LayoutEngine for OrthogonalLayeredEngine {
-    fn layout(&self, folio: &mut Folio) -> Result<Layout> {
-        if folio.blocks.is_empty() {
-            bail!("folio {} without blocks", folio.index);
-        }
-        let mut layer: HashMap<String, usize> = HashMap::new();
-        for b in &folio.blocks {
-            layer.insert(b.id.clone(), 0);
-        }
-        for _ in 0..folio.blocks.len() {
-            for e in &folio.edges {
-                if let (Some(lf), Some(lt)) = (layer.get(&e.from).copied(), layer.get(&e.to).copied()) {
-                    if lf + 1 > lt {
-                        layer.insert(e.to.clone(), lf + 1);
-                    }
-                }
-            }
-        }
-        let nlayers = layer.values().copied().max().unwrap_or(0) + 1;
-        // Connector boxes stand in gutters of their own, on either side of the
-        // blocks: they never cover one, and the links have room to turn.
-        let in_w = connector_column_width(folio, ConnDir::In);
-        let out_w = connector_column_width(folio, ConnDir::Out);
-        let left = if in_w > 0.0 {
-            CONN_EDGE + in_w + GAP_X
-        } else {
-            MARGIN
-        };
-        let right = if out_w > 0.0 {
-            CONN_EDGE + out_w + GAP_X
-        } else {
-            MARGIN
-        };
-        let mut col: Vec<usize> = vec![0; nlayers];
-        let mut rects: HashMap<String, Rect> = HashMap::new();
-        let mut placed: Vec<PlacedBlock> = Vec::new();
-        for b in &folio.blocks {
-            let l = layer.get(&b.id).copied().unwrap_or(0);
-            let x = left + l as f64 * (BLOCK_W + GAP_X);
-            let y = MARGIN + col[l] as f64 * (BLOCK_H + GAP_Y);
-            col[l] += 1;
-            // The block height is fitted to its text BEFORE the layout:
-            // no title can overflow its rectangle.
-            let lines = wrap_text(&b.label, 26, 3);
-            let h = BLOCK_H.max(40.0 + lines.len() as f64 * 13.0);
-            let r = Rect { x, y, w: BLOCK_W, h };
-            rects.insert(b.id.clone(), r);
-            placed.push(PlacedBlock {
-                id: b.id.clone(),
-                lines,
-                rect: r,
-            });
-        }
-        let width = left + nlayers as f64 * BLOCK_W + (nlayers as f64 - 1.0) * GAP_X + right;
-        // As high as the tallest column, blocks or connectors.
-        let bottom = [ConnDir::In, ConnDir::Out]
-            .into_iter()
-            .map(|side| connector_column_bottom(folio, side))
-            .chain(placed.iter().map(|b| b.rect.y + b.rect.h))
-            .fold(0.0, f64::max);
-        let height = bottom + MARGIN;
-
-        let mut routes: Vec<Route> = Vec::new();
-        for e in &folio.edges {
-            if e.from == e.to {
-                continue;
-            }
-            let (ra, rb) = match (rects.get(&e.from), rects.get(&e.to)) {
-                (Some(a), Some(b)) => (a, b),
-                _ => continue,
-            };
-            let sa = e.from_side.unwrap_or(PortSide::East);
-            let sb = e.to_side.unwrap_or(PortSide::West);
-            let pa = anchor(ra, sa);
-            let pb = anchor(rb, sb);
-            routes.push(Route {
-                points: route_ortho(pa, sa, pb, sb),
-                label: e.rel.clone(),
-            });
-        }
-
-        // Off-page connectors: one box per reference in its gutter, linked to
-        // the carrying block. Each box aims at the centre of its block; the
-        // ones that would touch are spread out, downwards then back up, which
-        // always fits because the folio is as high as the whole stack.
-        let mut tops: Vec<f64> = folio
-            .connectors
-            .iter()
-            .map(|c| match rects.get(&c.block_id) {
-                Some(rb) => rb.y + rb.h / 2.0 - CONN_H / 2.0,
-                None => MARGIN,
-            })
-            .collect();
-        for side in [ConnDir::Out, ConnDir::In] {
-            let mut order: Vec<usize> = (0..folio.connectors.len())
-                .filter(|&k| folio.connectors[k].dir == side)
-                .collect();
-            order.sort_by(|&a, &b| tops[a].total_cmp(&tops[b]));
-            let mut free_from = MARGIN;
-            for &k in &order {
-                tops[k] = tops[k].max(free_from);
-                free_from = tops[k] + CONN_H + CONN_GAP;
-            }
-            let mut free_to = height - MARGIN;
-            for &k in order.iter().rev() {
-                tops[k] = tops[k].min(free_to - CONN_H);
-                free_to = tops[k] - CONN_GAP;
-            }
-        }
-        let mut conn_boxes: Vec<ConnBox> = Vec::new();
-        for (c, &y) in folio.connectors.iter_mut().zip(&tops) {
-            let w = connector_width(c);
-            let x = match c.dir {
-                ConnDir::Out => width - w - CONN_EDGE,
-                ConnDir::In => CONN_EDGE,
-            };
-            let r = Rect { x, y, w, h: CONN_H };
-            // The grid cell depends on the real position.
-            c.cell = cell_at(r.x, r.y, r.w, r.h, width, height);
-            if let Some(rb) = rects.get(&c.block_id) {
-                let (from, to) = match c.dir {
-                    ConnDir::Out => (rb, &r),
-                    ConnDir::In => (&r, rb),
-                };
-                routes.push(Route {
-                    points: route_ortho(
-                        anchor(from, PortSide::East),
-                        PortSide::East,
-                        anchor(to, PortSide::West),
-                        PortSide::West,
-                    ),
-                    label: c.rel.clone(),
-                });
-            }
-            conn_boxes.push(ConnBox { rect: r });
-        }
-
-        Ok(Layout {
-            width,
-            height,
-            rects: placed,
-            routes,
-            conn_boxes,
-        })
-    }
-}
-
 /// Gives each connector the grid cell where it is printed. `cell` receives the
 /// centre of its box, in the coordinates of the folio: only the page knows where
 /// it places the drawing in its grid. To call before `match_connectors`.
@@ -683,7 +496,7 @@ pub fn match_connectors(folios: &mut [Folio]) {
 /// Layout of a folio with the default engine (the grid cells of the
 /// connectors are recomputed from their real positions).
 pub fn layout_folio(folio: &mut Folio) -> Result<Layout> {
-    OrthogonalLayeredEngine.layout(folio)
+    ElkEngine.layout(folio)
 }
 
 /// Builds the diagram graph of a document from the repository: blocks
@@ -706,6 +519,7 @@ pub fn trace_graph(p: &Project, doc: &str) -> Result<DiagramGraph> {
                 label: item.title.clone(),
                 kind: item.kind.label(),
                 unit,
+                group: None,
             });
             ids.insert(item.id.clone());
         }
@@ -721,6 +535,7 @@ pub fn trace_graph(p: &Project, doc: &str) -> Result<DiagramGraph> {
                     from: item.id.clone(),
                     to: l.to.clone(),
                     rel: l.rel.clone(),
+                    flow: String::new(),
                     from_side: None,
                     to_side: None,
                 });
@@ -774,6 +589,30 @@ pub fn render_svg(laid: &Layout, folio: &Folio, path: &Path) -> Result<Vec<Strin
                 ),
         ),
     );
+    for g in &laid.groups {
+        doc = doc
+            .add(
+                Rectangle::new()
+                    .set("x", g.rect.x)
+                    .set("y", g.rect.y)
+                    .set("width", g.rect.w)
+                    .set("height", g.rect.h)
+                    .set("rx", 6)
+                    .set("fill", "#f8faf9")
+                    .set("stroke", "#5a6f68")
+                    .set("stroke-dasharray", "6 4")
+                    .set("stroke-width", 1.0),
+            )
+            .add(
+                SvgText::new(g.label.as_str())
+                    .set("x", g.rect.x + 10.0)
+                    .set("y", g.rect.y + 20.0)
+                    .set("font-family", "sans-serif")
+                    .set("font-size", 11.0)
+                    .set("font-weight", "bold")
+                    .set("fill", "#33413c"),
+            );
+    }
     for r in &laid.routes {
         let pts: Vec<String> = r.points.iter().map(|(x, y)| format!("{x:.1},{y:.1}")).collect();
         doc = doc.add(
@@ -783,6 +622,16 @@ pub fn render_svg(laid: &Layout, folio: &Folio, path: &Path) -> Result<Vec<Strin
                 .set("stroke", "#5a6f68")
                 .set("stroke-width", 1.3)
                 .set("marker-end", "url(#arrow-h)"),
+        );
+    }
+    for flow in laid.routes.iter().filter_map(|r| r.flow.as_ref()) {
+        doc = doc.add(
+            SvgText::new(flow.name.as_str())
+                .set("x", flow.rect.x + 3.0)
+                .set("y", flow.rect.y + 10.5)
+                .set("font-family", "sans-serif")
+                .set("font-size", 10.0)
+                .set("fill", "#33413c"),
         );
     }
     for b in &laid.rects {
@@ -913,6 +762,7 @@ mod tests {
                 label: format!("Block {i}"),
                 kind: "Architecture".to_string(),
                 unit: "3.1".to_string(),
+                group: None,
             });
         }
         let mut edges = Vec::new();
@@ -921,6 +771,7 @@ mod tests {
                 from: format!("B{i:03}"),
                 to: format!("B{:03}", i + 1),
                 rel: "covers".to_string(),
+                flow: String::new(),
                 from_side: None,
                 to_side: None,
             });
@@ -952,12 +803,14 @@ mod tests {
                 label: "Electronically assisted emergency braking of the vehicle in any weather".into(),
                 kind: "Architecture".into(),
                 unit: "9.9".into(),
+                group: None,
             });
             for (from, to) in [("B006", id.as_str()), (id.as_str(), "B001")] {
                 g.edges.push(DiagramEdge {
                     from: from.into(),
                     to: to.into(),
                     rel: "covers".into(),
+                    flow: String::new(),
                     from_side: None,
                     to_side: None,
                 });
@@ -1204,6 +1057,7 @@ mod tests {
                 label: format!("Block {i}"),
                 kind: "Architecture".to_string(),
                 unit: (if i <= 4 { "3.1" } else { "3.2" }).to_string(),
+                group: None,
             });
         }
         for (i, j) in [(1usize, 5usize), (2, 6), (3, 7)] {
@@ -1211,6 +1065,7 @@ mod tests {
                 from: format!("B{i:03}"),
                 to: format!("B{j:03}"),
                 rel: "covers".to_string(),
+                flow: String::new(),
                 from_side: None,
                 to_side: None,
             });
