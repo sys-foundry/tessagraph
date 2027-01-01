@@ -337,6 +337,24 @@ tessagraph render-redline SRS --from v1.0 --to worktree -o out/redline.pdf
 exist yet, create it with `tessagraph doc import SRS`. For a redline, a state is
 a baseline name, a git or jj revision, or `worktree`.
 
+Diagrams are printed on A3 or A4 sheets in landscape, with the frame, grid and
+marks of ISO 5457 and the title block of ISO 7200. The title block takes the
+owner, the people and the code from the file `.tessagraph/docs/<DOC>.yaml`:
+
+```yaml
+attrs:
+  legal_owner: ACME
+  doc_code: ACME-SAD-001
+  creator: Camille Martin
+  approver: Dominique Leroy
+```
+
+Without them, the owner is the name of the project, the code is `KEY-DOC`, and the
+people stay empty: the command tells you so, because ISO 7200 asks for them. The
+names are printed as written; they do not prove an approval. Print at 100 %, without
+"fit to page". Most printers cannot reach the edge of the sheet, where the trimming
+marks are.
+
 The templates are in the `templates/` folder of the project. `tessagraph.typ`
 holds the visual identity: colours, fonts and cover page. To put back the
 original templates, run `render --repair-templates`; this **overwrites** your own

@@ -8,6 +8,7 @@ minor version may change file formats or commands.
 
 ### Added
 
+- Owner, creator and approver of a document, for the title block of its diagrams.
 - Administration in the web interface: name and colour of the project, item types
   and fields, life cycle, links, document templates and PDF layout.
 - Home page, table of all items and traceability page.
@@ -38,6 +39,12 @@ minor version may change file formats or commands.
 
 ### Changed
 
+- The printed diagrams follow ISO 5457 and ISO 7200 more closely: grid in the
+  border and fields of 50 mm from the axes of the sheet, 0.7 mm frame, centring
+  and trimming marks, sheet size, and the title block fields that ISO 7200 asks
+  for. References between sheets use the new grid.
+- The identification number of a diagram is the code of its document, or
+  `KEY-DOC`, instead of the short id of the document alone.
 - Icons of the interface: [Tabler Icons](https://github.com/tabler/tabler-icons).
 - New navigation and colours. The Document, Grid and Diagrams views are now called
   Text, Table and Diagram.
