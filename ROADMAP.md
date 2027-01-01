@@ -45,28 +45,36 @@ The [changelog](CHANGELOG.md) gives the detail.
 - Import of a Word document, with its headings turned into sections and its
   paragraphs into objects.
 
-## 0.4.0: draw, link and approve
+## 0.4.0: draw and compare
 
-- **Diagrams generated from the data.** A diagram is a view of the objects of the
-  project, placed automatically, not a drawing kept beside them. Today it can only
-  show the objects of one document. What is missing:
-  - objects taken from several documents, so that the same project has a functional
-    view of its systems and a view of its equipment, with the function (`=`), product
-    (`-`) and location (`+`) aspects of IEC 81346;
-  - a palette with a search: drag an object onto the sheet and it takes its place
-    with the links it already has, or create it if it does not exist;
-  - links made on the diagram, with the same rules as everywhere else;
-  - a better automatic layout, with nested blocks and named flows, that keeps the
-    order you choose and does not shuffle a sheet when one block is added;
-  - two versions of a diagram compared on the sheet itself, with what was added,
-    removed or changed marked: blocks and links that did not change keep their place
-    and their route, so that only the real differences stand out;
-  - cross-references that follow each change, and lead to the other sheet with a
-    click;
-  - one small text file for each sheet, which says what to show and in which order.
-- **Links made in two clicks**, in a document, a table or a diagram: click the
-  padlock of an object, then the padlock of another one, even in another document.
-  A menu asks for the type of link when several are possible.
+**Diagrams generated from the data.** A diagram is a view of the objects of the
+project, placed automatically, not a drawing kept beside them. Today it can only
+show the objects of one document. What is missing:
+
+- **Objects taken from several documents**, so that the same project has a functional
+  view of its systems and a view of its equipment, with the function (`=`), product
+  (`-`) and location (`+`) aspects of IEC 81346.
+- **Frames** around the blocks, by redundant division or by location, side by side in
+  bands, with one level of nesting.
+- **Interfaces as objects**: an interface joins two blocks, holds the table of its
+  signals, and follows a typical that gives its look. The line on the sheet stays
+  single; the signals are in the table.
+- **Sheets kept in git**: one small text file says what a sheet shows, another keeps
+  the place of each block and the route of each link. Adding a block leaves the
+  others where they are. The direction of reading is a choice, downwards at first.
+- **A palette with a search**: drag an object onto the sheet and it takes its place
+  with the links it already has, or create it if it does not exist. Each gesture
+  answers at once, with the mouse or the keyboard.
+- **Links made in two clicks**, in a document, a table or a diagram: click the padlock
+  of an object, then the padlock of another one, even in another document. A menu asks
+  for the type of link when several are possible.
+- **Two versions compared on the sheet itself**, on screen and as PDF, with what was
+  added, removed or changed marked. Blocks and links that did not change keep their
+  place and their route, so that only the real differences stand out.
+- Cross-references that follow each change, and lead to the other sheet with a click.
+
+## 0.5.0: approve and assemble
+
 - **Links reviewed apart from the text.** A link is proposed by one person and
   approved by another, one by one or many at once, without a new revision of the
   objects it joins. The approval records who, when, and the exact content at both
@@ -87,7 +95,14 @@ The [changelog](CHANGELOG.md) gives the detail.
   - a review campaign on a whole collection, and a new collection started from
     a former one for the next release.
 
-## 0.5.0: test and keep safe
+## 0.6.0: complete diagrams
+
+- Blocks arranged in a matrix of two by two, for redundant divisions.
+- Security zones and conduits, in the sense of IEC 62443, apart from the divisions.
+- Closed boxes: a block that stands for its content, with a sheet for the detail.
+- The look of a block chosen by a rule on its properties.
+
+## 0.7.0: test and keep safe
 
 - Test steps and expected results as real fields, edited in the interface.
 - Test runs executed in the browser, step by step, with evidence attached and a
@@ -103,7 +118,7 @@ The [changelog](CHANGELOG.md) gives the detail.
   elsewhere and checks it. An upgrade is tried on a copy first, with a documented
   way back.
 
-## 0.6.0: trace
+## 0.8.0: trace
 
 - **A sheet that follows the links.** Needs, requirements, design and tests stand
   side by side, one level of links after the other, and are edited in place as in a
@@ -127,7 +142,7 @@ The [changelog](CHANGELOG.md) gives the detail.
   one, a value without a unit. The project chooses the rules; no AI is involved.
 - A warning when a new object looks like an existing one, while its title is typed.
 
-## 0.7.0: approve and prove
+## 0.9.0: approve and prove
 
 - Statuses of your own, and conditions on a transition, such as "all links are
   checked" or "two approvals".
@@ -136,7 +151,7 @@ The [changelog](CHANGELOG.md) gives the detail.
 - Checklists for a review: each reviewer answers the same questions, and the
   answers stay with the approval.
 - Notifications by e-mail for the objects and documents that you follow.
-- **Risk analysis** such as FMEA, as a view of the sheet of 0.6.0: computed levels,
+- **Risk analysis** such as FMEA, as a view of the sheet of 0.8.0: computed levels,
   and links to the requirements that reduce the risk and the tests that prove it.
 - **An audit file in one export**: the chain from the requirement and the risk to
   the test and its evidence, with the approvals, for one baseline or collection.
@@ -146,7 +161,7 @@ The [changelog](CHANGELOG.md) gives the detail.
   function is tested, and its known limits. It helps such a case; it is not a
   certificate.
 
-## 0.8.0: exchange with other tools
+## 0.10.0: exchange with other tools
 
 - **Move a project from Polarion, and back to it**, so that trying Tessagraph
   commits nobody:
@@ -173,7 +188,7 @@ The [changelog](CHANGELOG.md) gives the detail.
 - **Code next to the requirements**: the files changed for a requirement, and the
   commits that name none.
 
-## 0.9.0: reuse
+## 0.11.0: reuse
 
 - Links between objects of different projects.
 - Reuse of a document in another project, with the changes of the original
@@ -183,14 +198,14 @@ The [changelog](CHANGELOG.md) gives the detail.
   ISO 26262, ISO 14971, IEC 62304 and IEC 61511. They give a structure and rules, not
   the text of the standard.
 
-## 0.10.0: make it last
+## 0.12.0: make it last
 
 - File formats and API that no longer change without a migration.
 - The target of 100 people and a million objects still met with all the functions
   above, and measured again in [Benchmark](docs/benchmark.md).
 - Cryptography aligned with CNSA 2.0.
 - The tool qualification file complete, and produced again for each version.
-- Upgrade, backup and restore rehearsed from every version since 0.5.0.
+- Upgrade, backup and restore rehearsed from every version since 0.7.0.
 
 ## Later
 
@@ -210,7 +225,7 @@ The [changelog](CHANGELOG.md) gives the detail.
 - A wiki or a language for scripted pages: documents, dashboards and Typst
   templates cover the need.
 - Answering as a Polarion server, with its API or its file formats. Calling the
-  Polarion API to move a project is another matter, planned in 0.8.0.
+  Polarion API to move a project is another matter, planned in 0.10.0.
 
 ## Cryptography
 
