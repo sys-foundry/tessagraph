@@ -180,7 +180,7 @@ The [changelog](CHANGELOG.md) gives the detail.
   ISO 26262, ISO 14971, IEC 62304 and IEC 61511. They give a structure and rules, not
   the text of the standard.
 
-## 1.0
+## 0.10.0: make it last
 
 - File formats and API that no longer change without a migration.
 - The target of 100 people and a million objects still met with all the functions
