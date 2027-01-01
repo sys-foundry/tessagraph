@@ -95,6 +95,7 @@ command line. **No**: absent.
 |---|---|---|
 | Excel round trip | **Partly**: export, and import of new objects | 0.7.0 |
 | ReqIF | **No** | 0.7.0 |
+| Moving a project from Polarion, and back | **No** | 0.7.0, through the Polarion REST API |
 | REST API with personal tokens | **Partly**: personal tokens, but an undocumented API | 0.7.0 for a stable API |
 | MCP server for AI assistants | **Partly**: an entry point without tools | 0.7.0 |
 | Connectors: Jira, Teamcenter, Simulink | **No** | Links to tickets in 0.7.0; no connector planned |

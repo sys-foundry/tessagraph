@@ -109,8 +109,21 @@ The [changelog](CHANGELOG.md) gives the detail.
 
 ## 0.7.0: exchange with other tools
 
-- ReqIF import and export, which is also the way out of Polarion, Codebeamer or
-  DOORS.
+- **Move a project from Polarion, and back to it**, so that trying Tessagraph
+  commits nobody:
+  - through the Polarion REST API, by a command that can be run again: documents,
+    objects, fields, links, attached files, comments, test cases and their results;
+  - a trial run first, then a report of what was moved, changed or left out;
+  - the Polarion identifier kept on each object, to follow old references and to
+    find the same object on the way back;
+  - the past stays where it was: Polarion offers no way to write old revisions or
+    former approvals, so they are archived, not replayed.
+
+  MCP is not the channel for the bulk of the data: an AI assistant would read each
+  object, at a cost, without a guarantee that nothing is missing. It can help before
+  and after, to match fields and statuses, or to question the result.
+- ReqIF import and export, for Codebeamer, DOORS and exchanges with a partner. It
+  carries requirements and their links, not test results or reviews.
 - Editing an exported Excel file and importing it back over the same objects.
   The same for Word comes after.
 - A documented and stable HTTP API, with webhooks.
@@ -146,7 +159,8 @@ The [changelog](CHANGELOG.md) gives the detail.
   do this well, and a link to them is enough.
 - A wiki or a language for scripted pages: documents, dashboards and Typst
   templates cover the need.
-- The Polarion API, or its file formats.
+- Answering as a Polarion server, with its API or its file formats. Calling the
+  Polarion API to move a project is another matter, planned in 0.7.0.
 
 ## Cryptography
 
