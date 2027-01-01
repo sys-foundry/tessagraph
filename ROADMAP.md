@@ -116,8 +116,8 @@ The [changelog](CHANGELOG.md) gives the detail.
   - a trial run first, then a report of what was moved, changed or left out;
   - the Polarion identifier kept on each object, to follow old references and to
     find the same object on the way back;
-  - the past stays where it was: Polarion offers no way to write old revisions or
-    former approvals, so they are archived, not replayed.
+  - the past kept as an archive, not replayed: the Polarion API writes neither old
+    revisions nor the date of a former approval.
 
   MCP is not the channel for the bulk of the data: an AI assistant would read each
   object, at a cost, without a guarantee that nothing is missing. It can help before
