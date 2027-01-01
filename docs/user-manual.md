@@ -261,6 +261,9 @@ docs:
   template: spec
 ```
 
+If the project has its own types, in `.tessagraph/schema.yaml`, the relation must be
+declared in that file: `link` then refuses a relation that is only in `config.yaml`.
+
 Then create the blocks, link them and print the sheets:
 
 ```bash
@@ -277,13 +280,14 @@ structure, and its revision and release are lost.
 
 ![First sheet of a system architecture](images/architecture-pdf.png)
 
-`→ F2 / B1` means that the arrow continues on sheet 2, in cell B1 of the frame.
+`→ F2 / B2` means that the arrow continues on sheet 2, in cell B2 of the frame.
 
 > [!NOTE]
-> The layout is automatic. Blocks are sorted by section, then by identifier, in
-> alphabetical order: `10 Radar` comes before `2 Camera`. A sheet holds eight blocks
-> with `render-diagram`, but six in the web interface and in the PDF that it exports,
-> so sheet numbers can differ. You cannot place a block by hand, put a block inside
+> The layout is automatic. Blocks are sorted by the `section` written in each object,
+> then by identifier, in alphabetical order: `10 Radar` comes before `2 Camera`.
+> `doc move` does not change that field, so it does not move a block to another
+> sheet. A sheet holds eight blocks with `render-diagram`, but six in the web interface
+> and in the PDF that it exports, so sheet numbers can differ. You cannot place a block by hand, put a block inside
 > another, or name what travels on an arrow.
 > The [roadmap](../ROADMAP.md) plans richer diagrams for 0.4.0. In a document that holds
 > requirements, the same view draws the links between them.
