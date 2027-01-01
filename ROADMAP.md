@@ -58,6 +58,9 @@ The [changelog](CHANGELOG.md) gives the detail.
   - links made on the diagram, with the same rules as everywhere else;
   - a better automatic layout, with nested blocks and named flows, that keeps the
     order you choose and does not shuffle a sheet when one block is added;
+  - two versions of a diagram compared on the sheet itself, with what was added,
+    removed or changed marked: blocks and links that did not change keep their place
+    and their route, so that only the real differences stand out;
   - cross-references that follow each change, and lead to the other sheet with a
     click;
   - one small text file for each sheet, which says what to show and in which order.
