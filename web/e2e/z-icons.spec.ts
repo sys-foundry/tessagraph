@@ -13,8 +13,9 @@ test("choose the icon of a type", async ({ page }) => {
   await page.locator(".iconsearch").fill("steering");
   await page.locator('.iconchoice[title="steering-wheel"]').click();
   await expect(page.locator(".applybar")).toContainText("Requirement: icon “steering-wheel”");
-  const drawn = await type.locator(".typeicon path").first().getAttribute("d");
-  expect(drawn).toMatch(/^M/);
+  const path = type.locator(".typeicon path").first();
+  await expect(path).toHaveAttribute("d", /^M/);
+  const drawn = await path.getAttribute("d");
   await page.locator(".applyadmin").click();
   await expect(page.locator(".applied")).toBeVisible();
   await page.locator(".leaveadmin").click();

@@ -13,6 +13,12 @@ const isNewAttr = (t: ItemType, a: AttrDef): boolean => !admin.former?.schema.ty
 const open = ref("");
 /** Type whose icon is being chosen. */
 const drawingOf = ref("");
+/** Its button, where the keyboard goes back: only one type is open at a time. */
+const chooser = ref<HTMLButtonElement[]>([]);
+function chosen(): void {
+  drawingOf.value = "";
+  chooser.value[0]?.focus();
+}
 
 const KINDS: { id: AttrDef["type"]; label: string }[] = [
   { id: "text", label: "Text" },
@@ -65,8 +71,8 @@ function drop<T>(list: T[], one: T): void {
         </button>
         <div v-if="open === t.id" class="flex flex-col gap-4 bg-canvas px-4 py-4 sm:pl-11">
           <label class="max-w-sm text-sm font-medium">Name <input v-model="t.label" class="typelabel field mt-1 font-normal" /></label>
-          <div class="flex items-center gap-3 text-sm"><span class="font-medium">Icon</span> <button type="button" class="chooseicon btn" :aria-expanded="drawingOf === t.id" @click="drawingOf = drawingOf === t.id ? '' : t.id"><TypeIcon :kind="t.id" :icon="t.icon" :size="20" /> Choose…</button></div>
-          <IconPicker v-if="drawingOf === t.id" v-model="t.icon" :kind="t.id" :label="t.label" @close="drawingOf = ''" />
+          <div class="flex items-center gap-3 text-sm"><span class="font-medium">Icon</span> <button ref="chooser" type="button" class="chooseicon btn" :aria-expanded="drawingOf === t.id" @click="drawingOf = drawingOf === t.id ? '' : t.id"><TypeIcon :kind="t.id" :icon="t.icon" :size="20" /> Choose…</button></div>
+          <IconPicker v-if="drawingOf === t.id" v-model="t.icon" :kind="t.id" :label="t.label" @close="chosen" />
           <table v-if="t.attrs.length" class="w-full text-left text-sm">
             <thead class="text-xs text-ink-soft"><tr><th class="pb-1 font-semibold">Field</th><th class="pb-1 font-semibold">Kind</th><th class="pb-1 font-semibold">Required</th><th /></tr></thead>
             <tbody>

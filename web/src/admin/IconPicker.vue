@@ -26,7 +26,9 @@ watch(q, async () => {
     shown.value = STEP;
     why.value = "";
   } catch {
-    if (mine === run) why.value = "The icons cannot be read. Try again.";
+    if (mine !== run) return;
+    found.value = [];
+    why.value = "The icons cannot be read. Try again.";
   }
 }, { immediate: true });
 onMounted(() => input.value?.focus());
@@ -63,7 +65,7 @@ const USUAL = [
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="drawing(name)" /></svg>
       </button>
     </div>
-    <p class="iconcount text-xs text-ink-soft" role="status">{{ !q.trim() ? "Often used. Type a word, in English, to search the whole library." : found.length ? count(found.length, "icon") : "No icon has this name. Try another word." }}</p>
+    <p v-if="!why" class="iconcount text-xs text-ink-soft" role="status">{{ !q.trim() ? "Often used. Type a word, in English, to search the whole library." : found.length ? count(found.length, "icon") : "No icon has this name. Try another word." }}</p>
     <button v-if="found.length > shown" type="button" class="moreicons btn self-start" @click="shown += STEP">Show more</button>
   </div>
 </template>

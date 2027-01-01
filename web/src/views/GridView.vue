@@ -19,7 +19,10 @@ const kindCell = (drawings: Record<string, string>) => (h: (tag: string, given: 
   const path = drawings[kind] ?? "";
   return h("span", { style: { display: "flex", alignItems: "center", gap: "6px" } }, [h("svg", line, [h("path", { d: path }, [])]), kindLabel(kind)]);
 };
-const drawings = computed(() => Object.fromEntries((store.boot?.kinds ?? []).map((k) => [k.kind, drawing(iconOf(k.kind, k.icon))])));
+/** Kinds of the rows, as one text: the same until a kind comes or goes. The files
+ * may hold a kind that the project does not declare. */
+const rowKinds = computed(() => [...new Set(source.value.map((r) => r.kind))].sort().join(" "));
+const drawings = computed(() => Object.fromEntries(rowKinds.value.split(" ").map((kind) => [kind, drawing(iconOf(kind, store.boot?.kinds.find((k) => k.kind === kind)?.icon))])));
 
 // Made again once the icons are read: the grid then draws its cells again.
 const columns = computed(() => [

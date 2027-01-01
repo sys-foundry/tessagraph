@@ -19,7 +19,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     const name = /icons\/(\w+)\.json$/.exec(url)?.[1] ?? "";
     asked.push(name);
-    return down || !files[name] ? new Response("", { status: 503 }) : new Response(JSON.stringify(files[name]));
+    return down || !files[name] ? new Response("", { status: down ? 503 : 404 }) : new Response(JSON.stringify(files[name]));
   }));
 });
 
@@ -43,6 +43,10 @@ describe("icon of a type", () => {
     expect((await typeIcon("requirement", "constructor")).path()).toBe("M-cube");
     expect((await typeIcon("requirement", "../secret")).path()).toBe("M-cube");
     expect(asked.every((a) => a === "c")).toBe(true);
+    // No file for this first sign: asked once.
+    expect((await typeIcon("requirement", "9-lives")).path()).toBe("M-cube");
+    expect((await typeIcon("requirement", "9-lives")).path()).toBe("M-cube");
+    expect(asked.filter((a) => a === "9")).toHaveLength(1);
   });
 
   it("draws nothing without the library, and asks again later", async () => {
@@ -50,6 +54,20 @@ describe("icon of a type", () => {
     expect((await typeIcon("safety_goal")).path()).toBe("");
     down = false;
     expect((await typeIcon("safety_goal")).path()).toBe("M-cube");
+  });
+});
+
+describe("table", () => {
+  it("draws the icon of a type that the project does not declare", async () => {
+    const { store } = await import("../store");
+    const row = (id: string, kind: string) => ({ id, uid: id, kind, title: id, status: "draft", revision: 1, owner: "", doc: "D", section: "", context: "", links: [], attrs: {}, body_md: "" });
+    Object.assign(store, { boot: { kinds: [{ kind: "requirement", label: "Requirement", prefix: "R", icon: "car" }] }, items: [row("R1", "requirement"), row("H1", "hazard")], docId: "D", gridScope: "doc" });
+    const grid = mount((await import("../views/GridView.vue")).default, { global: { stubs: { RevoGrid: { name: "TestGrid", props: ["columns"], template: "<i />" } } } });
+    await flushPromises();
+    const column = grid.getComponent({ name: "TestGrid" }).props("columns").find((c: { prop: string }) => c.prop === "kind");
+    const h = (tag: string, given: { d?: string }, inside: unknown[]): string => (tag === "path" ? String(given.d) : inside.join(" "));
+    expect(column.cellTemplate(h, { model: { kind: "requirement" } })).toBe("M-car Requirement");
+    expect(column.cellTemplate(h, { model: { kind: "hazard" } })).toBe("M-cube Hazard");
   });
 });
 
@@ -91,6 +109,8 @@ describe("choice of an icon", () => {
     await box.get(".iconsearch").setValue("car");
     await flushPromises();
     expect(box.get("[role=alert]").text()).toContain("cannot be read");
+    expect(box.find(".iconchoice").exists()).toBe(false);
+    expect(box.find(".iconcount").exists()).toBe(false);
     down = false;
     await box.get(".iconsearch").setValue("cars");
     await box.get(".iconsearch").setValue("car");

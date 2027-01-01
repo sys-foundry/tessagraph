@@ -22,6 +22,8 @@ const own = (from: Drawings | undefined, name: string): string | undefined => (f
 
 async function read(part: string): Promise<Drawings> {
   const reply = await fetch(`/assets/icons/${part}.json`);
+  // No icon starts with this sign.
+  if (reply.status === 404 && part.length === 1) return {};
   if (!reply.ok) throw new Error(`HTTP ${reply.status}`);
   return (await reply.json()) as Drawings;
 }
