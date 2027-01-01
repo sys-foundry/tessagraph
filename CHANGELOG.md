@@ -27,6 +27,8 @@ minor version may change file formats or commands.
 - Traceability table by pages (`GET /api/trace/linked`), and link targets
   proposed while you type (`GET /api/suggest`).
 - Opening a search result scrolls to the object.
+- Releases are signed with ML-DSA-87 and ECDSA P-384. See
+  [Check a download](docs/user-manual.md#check-a-download).
 - Accounts, with local passwords or an identity provider (OpenID Connect, tested
   with Kanidm), a role per project, API tokens and a journal that shows later
   changes. See [Accounts, roles and journal](docs/accounts.md). The administration

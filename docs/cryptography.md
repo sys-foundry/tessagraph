@@ -38,7 +38,7 @@ asks for ML-KEM-1024 alone, which web browsers do not offer.
 | Connection to PostgreSQL | TLS 1.2 or later. Key exchanges in this order: `SecP384r1MLKEM1024`, `X25519MLKEM768`, P-384, P-521, X25519, P-256 | Hybrid, if [the server is set up for it](#postgresql) |
 | Web server | None: it speaks HTTP, on `127.0.0.1` by default | Depends on [the reverse proxy](#web-server) |
 | Files and databases on disk | Not encrypted by Tessagraph | Depends on [the disk](#data-on-disk) |
-| Release files | SHA-512 checksums, without a signature | Partly |
+| Release files | SHA-512 checksums, signed twice: ML-DSA-87 and ECDSA P-384. See [Check a download](user-manual.md#check-a-download) | Hybrid, from 0.2.0 |
 | Git repository | SHA-1 by default, chosen by git | No, see below |
 
 Two kinds of digests are not security measures: the ones that tell the server that
