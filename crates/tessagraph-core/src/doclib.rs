@@ -399,14 +399,20 @@ pub fn check(p: &Project) -> Result<Vec<Finding>> {
         for section in &doc.sections {
             for id in &section.items {
                 if !seen.insert(id) {
+                    // `doc move` needs the object itself.
+                    let repair = if p.items.contains_key(id) {
+                        format!(
+                            "keep one place with `tessagraph doc move {} {id} --section <section>`",
+                            doc.id
+                        )
+                    } else {
+                        format!("and does not exist: bring its file back, or remove it with `tessagraph doc remove {} {id}`", doc.id)
+                    };
                     push(
                         "E-D003",
                         Severity::Error,
                         &doc.id,
-                        format!(
-                            "`{id}` appears more than once in the document — keep one place with `tessagraph doc move {} {id} --section <section>`",
-                            doc.id
-                        ),
+                        format!("`{id}` appears more than once in the document — {repair}"),
                     );
                 } else if !p.items.contains_key(id) {
                     push(
@@ -446,8 +452,7 @@ pub fn check(p: &Project) -> Result<Vec<Finding>> {
                 Severity::Error,
                 &collection.id,
                 format!(
-                    "the collection lists `{id}`, which does not exist — bring its file back, or delete the line in `{COLLECTIONS_DIR}/{}.yaml`",
-                    collection.id
+                    "the collection lists `{id}`, which does not exist — bring its file back, or delete the line in the file of the collection, in `{COLLECTIONS_DIR}/`"
                 ),
             );
         }
@@ -742,7 +747,9 @@ mod tests {
             revision: 1,
         };
         // ghost (E-D002) + duplicate (E-D003)
-        doc.sections[0].items = vec!["GHOST".into(), "REQ-0001".into(), "REQ-0001".into()];
+        doc.sections[0].items = ["GHOST", "GHOST", "REQ-0001", "REQ-0001"]
+            .map(String::from)
+            .to_vec();
         doc.save(&root).unwrap();
         let mut req = WorkItem::new("REQ-0001", Kind::Requirement(), "r");
         req.doc = "SRS".into();
@@ -777,7 +784,19 @@ mod tests {
             finding.map(|f| f.message.as_str()).unwrap_or_default()
         };
         assert!(message("E-D002").contains("`tessagraph doc remove SRS GHOST`"));
-        assert!(message("E-C001").contains("`collections/C1.yaml`"));
+        let twice: Vec<&str> = findings
+            .iter()
+            .filter(|f| f.code == "E-D003")
+            .map(|f| f.message.as_str())
+            .collect();
+        assert_eq!(twice.len(), 2);
+        assert!(twice
+            .iter()
+            .any(|m| m.contains("`tessagraph doc remove SRS GHOST`")));
+        assert!(twice
+            .iter()
+            .any(|m| m.contains("`tessagraph doc move SRS REQ-0001 ")));
+        assert!(message("E-C001").contains("`collections/`"));
         assert!(codes.contains(&"W-D005 SRS".to_string()));
         assert!(codes.contains(&"E-C001 C1".to_string()));
     }

@@ -99,7 +99,7 @@ The built-in kinds are `requirement`, `arch`, `testcase`, `risk`, `defect`,
 `check` also reads the documents and collections. When one of them lists an object
 that does not exist, bring back the file of the object from git, or remove it from
 the list: `tessagraph doc remove <doc> <object>` for a document, its line in
-`collections/<name>.yaml` for a collection.
+the file of the collection, in `collections/`.
 
 ### Documents and baselines
 
