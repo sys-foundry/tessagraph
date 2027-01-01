@@ -84,30 +84,66 @@ The [changelog](CHANGELOG.md) gives the detail.
   - a review campaign on a whole collection, and a new collection started from
     a former one for the next release.
 
-## 0.5.0: test and sign
+## 0.5.0: test and keep safe
 
 - Test steps and expected results as real fields, edited in the interface.
 - Test runs executed in the browser, step by step, with evidence attached and a
   defect created from a failure.
+- Tests with parameters: the same test played with several sets of values, and a
+  result kept for each.
+- Tests away from the network: a run goes out as an Excel file, is filled on site,
+  and comes back. A result for a test that changed meanwhile is reported, not
+  imported in silence.
 - Import of automated results in the JUnit XML format.
+- **Backup, restore and upgrade that you can rehearse.** One command saves all that
+  a server needs, the accounts and the journal included; another restores it
+  elsewhere and checks it. An upgrade is tried on a copy first, with a documented
+  way back.
+
+## 0.6.0: trace
+
+- **A sheet that follows the links.** Needs, requirements, design and tests stand
+  side by side, one level of links after the other, and are edited in place as in a
+  spreadsheet:
+  - create an object, or link an existing one, from its cell: the type and the link
+    are known from the column, and only what the project allows is offered;
+  - choose the levels, the columns and the filters, and save them as a view, shared
+    and versioned with the project;
+  - start from a document, a collection or a search, at the current state or at a
+    baseline;
+  - rows loaded as you scroll, so that a large project stays fluid.
+- **Requirements traceability matrices (RTM)**, as ready-made views of this sheet:
+  coverage gaps and suspect links stand out, and the matrix comes out in Excel and
+  PDF. It lists the links that exist, not one cell for each possible pair: that is
+  what slows down `tessagraph matrix` today.
+- Impact analysis in the web interface, and **a change tried before it is saved**:
+  see which objects would become suspect. Then the list of suspect objects, handled
+  one by one or many at once.
+- Saved searches, shared with the project, and filters on any attribute.
+- **Checks on the wording of requirements**: vague words, several requirements in
+  one, a value without a unit. The project chooses the rules; no AI is involved.
+- A warning when a new object looks like an existing one, while its title is typed.
+
+## 0.7.0: approve and prove
+
 - Statuses of your own, and conditions on a transition, such as "all links are
   checked" or "two approvals".
 - Electronic signature: the person signs in again to sign a given revision, and
   the meaning of the signature is kept.
+- Checklists for a review: each reviewer answers the same questions, and the
+  answers stay with the approval.
 - Notifications by e-mail for the objects and documents that you follow.
-
-## 0.6.0: trace and reuse
-
-- Coverage matrix, impact analysis, and the list of suspect objects in the web
-  interface. They exist today on the command line or in the API.
-- Saved searches, shared with the project, and filters on any attribute.
+- **Risk analysis** such as FMEA, as a view of the sheet of 0.6.0: computed levels,
+  and links to the requirements that reduce the risk and the tests that prove it.
+- **An audit file in one export**: the chain from the requirement and the risk to
+  the test and its evidence, with the approvals, for one baseline or collection.
 - Dashboards: coverage, progress and open risks, on screen and as PDF.
-- Links between objects of different projects.
-- Reuse of a document in another project, with the changes of the original
-  proposed later.
-- Branches of a document, compared and merged in the interface.
+- **A first tool qualification file**, for teams that have to justify their tools
+  under ISO 26262, EN 50128 or IEC 61508: what Tessagraph is meant to do, how each
+  function is tested, and its known limits. It helps such a case; it is not a
+  certificate.
 
-## 0.7.0: exchange with other tools
+## 0.8.0: exchange with other tools
 
 - **Move a project from Polarion, and back to it**, so that trying Tessagraph
   commits nobody:
@@ -131,6 +167,18 @@ The [changelog](CHANGELOG.md) gives the detail.
   assistant can search, read and propose changes with the rights of its user. A
   few tools for real tasks, with a preview before each write.
 - Links to tickets and commits of a forge, then OSLC.
+- **Code next to the requirements**: the files changed for a requirement, and the
+  commits that name none.
+
+## 0.9.0: reuse
+
+- Links between objects of different projects.
+- Reuse of a document in another project, with the changes of the original
+  proposed later.
+- Branches of a document, compared and merged in the interface.
+- **Project templates**, to start from a model, with some arranged for a standard:
+  ISO 26262, ISO 14971, IEC 62304 and IEC 61511. They give a structure and rules, not
+  the text of the standard.
 
 ## 1.0
 
@@ -138,14 +186,13 @@ The [changelog](CHANGELOG.md) gives the detail.
 - The target of 100 people and a million objects still met with all the functions
   above, and measured again in [Benchmark](docs/benchmark.md).
 - Cryptography aligned with CNSA 2.0.
-- A tested upgrade, backup and restore procedure.
+- The tool qualification file complete, and produced again for each version.
+- Upgrade, backup and restore rehearsed from every version since 0.5.0.
 
 ## Later
 
 - Product variants, chosen by features.
-- Project templates, to start a project from a model.
 - An idea, not decided: icons for the statuses and for the values of a field.
-- Risk analysis tables such as FMEA, with their computed levels.
 - Ideas for instrumentation and control, not decided: lists of inputs and outputs,
   cables and terminals; cause and effect matrices; safety attributes of IEC 61511;
   equipment models of ISA-88; exchange with PLCopen XML, AutomationML, DEXPI and
@@ -160,7 +207,7 @@ The [changelog](CHANGELOG.md) gives the detail.
 - A wiki or a language for scripted pages: documents, dashboards and Typst
   templates cover the need.
 - Answering as a Polarion server, with its API or its file formats. Calling the
-  Polarion API to move a project is another matter, planned in 0.7.0.
+  Polarion API to move a project is another matter, planned in 0.8.0.
 
 ## Cryptography
 
