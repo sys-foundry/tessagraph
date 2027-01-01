@@ -319,7 +319,7 @@ structure, and its revision and release are lost.
 > sheet. A sheet holds eight blocks with `render-diagram`, but six in the web interface
 > and in the PDF that it exports, so sheet numbers can differ. You cannot place a block by hand, put a block inside
 > another, or name what travels on an arrow.
-> The [roadmap](../ROADMAP.md) plans richer diagrams for 0.4.0. In a document that holds
+> The [roadmap](../ROADMAP.md) plans richer diagrams for 0.4.0 and 0.6.0. In a document that holds
 > requirements, the same view draws the links between them.
 
 ![Diagram view of a specification, with the links between its items](images/diagram-view.png)
