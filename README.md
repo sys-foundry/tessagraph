@@ -183,7 +183,7 @@ with what is missing and when it is planned.
 - **Reliability.** Your files are the reference, and git keeps every version you
   commit. The search index can be rebuilt from them at any time.
 - **Usability.** One program to install and no database to run. You edit a
-  specification in the browser, as a page or as a grid.
+  specification in the browser, as a page or as a table.
 - **Compatibility.** Items are Markdown files or CSV tables that any text editor
   opens. Documents go to PDF and Excel.
 
