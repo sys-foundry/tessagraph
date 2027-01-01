@@ -122,8 +122,8 @@ The [changelog](CHANGELOG.md) gives the detail.
 ## 1.0
 
 - File formats and API that no longer change without a migration.
-- The target of 100 people and a million objects reached and published in
-  [Benchmark](docs/benchmark.md).
+- The target of 100 people and a million objects still met with all the functions
+  above, and measured again in [Benchmark](docs/benchmark.md).
 - Cryptography aligned with CNSA 2.0.
 - A tested upgrade, backup and restore procedure.
 
