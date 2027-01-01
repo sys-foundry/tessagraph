@@ -3185,7 +3185,7 @@ dependencies = [
 
 [[package]]
 name = "tessagraph-auth"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "getrandom 0.4.4",
@@ -3203,7 +3203,7 @@ dependencies = [
 
 [[package]]
 name = "tessagraph-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3220,7 +3220,7 @@ dependencies = [
 
 [[package]]
 name = "tessagraph-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -3240,7 +3240,7 @@ dependencies = [
 
 [[package]]
 name = "tessagraph-dto"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3248,7 +3248,7 @@ dependencies = [
 
 [[package]]
 name = "tessagraph-index"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "openssl",
@@ -3264,7 +3264,7 @@ dependencies = [
 
 [[package]]
 name = "tessagraph-layout"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "svg",
@@ -3273,7 +3273,7 @@ dependencies = [
 
 [[package]]
 name = "tessagraph-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "imbl",
@@ -3296,7 +3296,7 @@ dependencies = [
 
 [[package]]
 name = "tessagraph-typst"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "similar",

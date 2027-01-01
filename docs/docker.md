@@ -6,7 +6,7 @@ Its base is a hardened Debian 13 image,
 package manager, no Perl, no curl.
 
 There is no image to download yet: [build it](#build-the-image) first, from the
-package of a release after 0.1.0.
+package of a release, 0.2.0 or later.
 
 - [Build the image](#build-the-image)
 - [Work alone](#work-alone)

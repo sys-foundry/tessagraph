@@ -4,7 +4,7 @@ This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 version numbers follow [Semantic Versioning](https://semver.org/). Before 1.0, a
 minor version may change file formats or commands.
 
-## [Unreleased]
+## [0.2.0] - 2027-01-01
 
 ### Added
 
@@ -117,4 +117,5 @@ First public release.
 - Debian 13 package, with SHA-512 checksums.
 - Experimental: copy of the index to PostgreSQL, automation entry point.
 
-[0.1.0]: https://github.com/sys-foundry/tessagraph/releases
+[0.2.0]: https://github.com/sys-foundry/tessagraph/releases/tag/v0.2.0
+[0.1.0]: https://github.com/sys-foundry/tessagraph/releases/tag/v0.1.0

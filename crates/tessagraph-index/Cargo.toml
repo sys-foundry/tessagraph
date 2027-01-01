@@ -7,7 +7,7 @@ repository.workspace = true
 description = "SQLite index over an Tessagraph item tree — makes 10^6 artefacts queryable without loading them"
 
 [dependencies]
-tessagraph-core = { path = "../tessagraph-core", version = "0.1.0" }
+tessagraph-core = { path = "../tessagraph-core", version = "0.2.0" }
 anyhow = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
