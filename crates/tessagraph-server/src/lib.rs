@@ -430,7 +430,9 @@ impl Registry {
         if !project_dir_valid(&dir.join(id)) {
             return None;
         }
-        let app = load_app(dir.join(id)).ok()?;
+        let app = load_app(dir.join(id))
+            .inspect_err(|e| eprintln!("cannot open the project `{id}`: {e:#}"))
+            .ok()?;
         let name = project_display_name(&app.root);
         let mut map = self.projects.write().unwrap_or_else(|e| e.into_inner());
         let entry = map.entry(id.to_string()).or_insert_with(|| ProjectEntry {
@@ -1168,6 +1170,14 @@ fn handle_as(
         drop(refresh_app_states(app));
     }
     let writing = writes.then(|| app.write_lock.lock().unwrap_or_else(|e| e.into_inner()));
+    if writes {
+        // A newer version may have taken over the project since the start, for
+        // instance with a `git pull`. A missing file is reported by the route.
+        let config = std::fs::read_to_string(Project::config_path(&app.root)).unwrap_or_default();
+        if let Err(e) = tessagraph_core::config::check_format(&config) {
+            return respond_error(request, 409, &e.to_string());
+        }
+    }
     if let (Some(entry), true) = (entry, writes) {
         if let Some((status, reason)) = entry.inspect(app, &method, &path, &mut bytes)? {
             entry.access.refused(entry.who, entry.project, &method, &path)?;

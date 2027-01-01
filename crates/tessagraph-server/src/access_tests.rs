@@ -715,3 +715,17 @@ fn the_accounts_file_stays_out_of_the_projects() {
         assert!(crate::open_accounts(&link).is_err());
     }
 }
+
+/// The check of the rights reads the project: the format comes before it.
+#[test]
+fn a_decision_on_a_newer_format_says_to_update() {
+    let (site, rita, _) = four_eyes();
+    let seen = site.get(&rita, "/api/p/open/item/REQ-2").json()["content"].clone();
+    let config = tessagraph_core::store::Project::config_path(&site.dir.join("open"));
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, format!("format: 99\n{text}")).unwrap();
+    let sign = json!({ "item": "REQ-2", "meaning": "approved", "seen": seen });
+    let reply = site.send(&rita, "POST", "/api/p/open/approvals", sign);
+    assert_eq!(reply.status, 409, "{}", reply.body);
+    assert!(reply.body.contains("format"), "{}", reply.body);
+}

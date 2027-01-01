@@ -24,6 +24,12 @@ to the [`Dockerfile`](../Dockerfile), with a single version of the package. Then
 
 ```bash
 sha512sum --check SHA512SUMS
+```
+
+From 0.2.0, you can also [check the signatures](user-manual.md#check-a-download).
+Then build the image:
+
+```bash
 docker build --platform linux/amd64 -t tessagraph .
 ```
 

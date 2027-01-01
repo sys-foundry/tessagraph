@@ -1374,6 +1374,9 @@ fn run(cli: Cli) -> Result<()> {
                 project.config.project, project.config.key
             );
             println!("  rules       {} error(s), {} warning(s)", errors, warnings);
+            if errors > 0 {
+                println!("              `tessagraph check` lists them");
+            }
             println!(
                 "  coverage    {}/{} must requirements verified ({:.0}%)",
                 coverage.verified,

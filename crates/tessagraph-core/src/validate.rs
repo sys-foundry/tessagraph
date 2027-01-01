@@ -411,6 +411,16 @@ pub fn check(p: &Project) -> Vec<Finding> {
         );
     }
 
+    match crate::doclib::check(p) {
+        Ok(found) => findings.extend(found),
+        Err(e) => findings.push(Finding {
+            code: "E-D006",
+            severity: Severity::Error,
+            item: String::new(),
+            message: format!("documents and collections could not be read: {e:#}"),
+        }),
+    }
+
     // Items whose file name drifted are caught at load time; duplicates too.
 
     findings.sort_by(|a, b| {
