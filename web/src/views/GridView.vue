@@ -21,7 +21,7 @@ const kindCell = (drawings: Record<string, string>) => (h: (tag: string, given: 
 };
 /** Kinds of the rows, as one text: the same until a kind comes or goes. The files
  * may hold a kind that the project does not declare. */
-const rowKinds = computed(() => [...new Set(source.value.map((r) => r.kind))].sort().join(" "));
+const rowKinds = computed(() => [...new Set(source.value.map((r) => r.kind))].sort((a, b) => a.localeCompare(b)).join(" "));
 const drawings = computed(() => Object.fromEntries(rowKinds.value.split(" ").map((kind) => [kind, drawing(iconOf(kind, store.boot?.kinds.find((k) => k.kind === kind)?.icon))])));
 
 // Made again once the icons are read: the grid then draws its cells again.
