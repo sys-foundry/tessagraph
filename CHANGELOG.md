@@ -4,7 +4,38 @@ This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 version numbers follow [Semantic Versioning](https://semver.org/). Before 1.0, a
 minor version may change file formats or commands.
 
-## [Unreleased]
+## [0.2.0] - 2027-01-01
+
+Tessagraph is now made for a team: accounts and roles, a new interface with an
+administration, reviews that hold together, and a server that answers a hundred
+people on a million objects.
+
+### Upgrading from 0.1.0
+
+Stop the server and commit your projects. Copy also their
+`.tessagraph/index.sqlite`, which holds the comments and decisions, and
+`.tessagraph/signing.key`, the key of your seals: git ignores both. Then [check the
+download](docs/user-manual.md#check-a-download) and install the package over the old
+one. Nothing else has to be converted. In each project:
+
+1. **Choose how people reach the server.** `serve` refuses to start with `--host`
+   on another address or with `--allow-host`, until you add
+   [`--accounts`](docs/accounts.md), or `--no-auth` when a proxy already
+   authenticates everyone. Nothing changes if you work alone on your machine.
+2. **Run `tessagraph links accept --missing` once**, after you have
+   looked at what `tessagraph suspects` says, then commit. From then on, a link is
+   suspect when its target has changed.
+3. **Run `tessagraph check`.** It now reports documents and collections that list an
+   object which does not exist. `check` and `gate` can therefore fail, in your CI
+   too, on a project that passed before. Each message says how to repair it.
+4. **Update everyone who works on the project at the same time.** 0.1.0 reports
+   every object of a baseline made by 0.2.0 as changed, and it erases what step 2
+   wrote in an object when it changes the links of that object. The baselines,
+   digests and seals of 0.1.0 can still be verified with 0.2.0.
+5. **Take the decisions of the web interface again.** 0.1.0 kept them without the
+   name of the person: the review file lists them apart and does not count them.
+
+If a script sends decisions to `POST /api/approvals`, see **Changed** below.
 
 ### Added
 
@@ -125,4 +156,5 @@ First public release.
 - Debian 13 package, with SHA-512 checksums.
 - Experimental: copy of the index to PostgreSQL, automation entry point.
 
+[0.2.0]: https://github.com/sys-foundry/tessagraph/releases
 [0.1.0]: https://github.com/sys-foundry/tessagraph/releases

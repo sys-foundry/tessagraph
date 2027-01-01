@@ -1,27 +1,27 @@
 # Benchmark
 
-These numbers come from `tessagraph bench`, run on version 0.1.0. They show the
+These numbers come from `tessagraph bench`, run on version 0.2.0. They show the
 order of magnitude to expect, not a guarantee.
 
-**Machine**: 4 virtual CPUs (Intel Xeon, 2.60 GHz), 15 GB of memory, Linux
+**Machine**: 4 virtual CPUs (Intel Xeon, 2.80 GHz), 15 GB of memory, Linux
 x86-64. **Data**: generated objects of seven kinds, with two lines of text each.
 
 ## Index and queries
 
 | Measure | 100,000 objects | 1,000,000 objects |
 |---|---|---|
-| First index of all files | 5.7 s | 64 s |
-| Next index, nothing changed | 0.5 s | 6.5 s |
-| Size of the index | 80 MB | 794 MB |
+| First index of all files | 9.7 s | 107 s |
+| Next index, nothing changed | 0.6 s | 6.7 s |
+| Size of the index | 88 MB | 887 MB |
 | First object of the list | 0.4 ms | 0.3 ms |
-| 100 objects with a given status | 1.1 ms | 1.8 ms |
-| 100 objects with a common word | 0.8 ms | 1.3 ms |
-| 100 objects of a given kind | 20 ms | 177 ms |
+| 100 objects with a given status | 1.7 ms | 1.8 ms |
+| 100 objects with a common word | 1.6 ms | 1.8 ms |
+| 100 objects of a given kind | 1.7 ms | 1.7 ms |
 
-Peak memory stays near 640 MB for a million objects.
+Peak memory stays near 620 MB for a million objects.
 
-Filtering by kind is slower because the result is sorted without a suitable
-index. This can be improved.
+Version 0.1.0, on the same machine, makes its first index of 100,000 objects in
+9.1 s, and needs 25 ms to find 100 objects of a given kind.
 
 The text query looks for a word that every object contains, so the first hundred
 matches come at once. A rare word makes SQLite read all the texts and takes
@@ -37,7 +37,7 @@ All of them receive the live events. The project holds a million objects, in
 
 **Machine**: 4 virtual CPUs (Intel Xeon, 2.10 GHz), 15 GB of memory. The
 simulated people run on the same machine. Times are in milliseconds, as seen by
-the client, for the version after 0.1.0.
+the client, for version 0.2.0.
 
 | Action | Half of the answers | 95 % | 99 % | Slowest |
 |---|---|---|---|---|
@@ -65,7 +65,7 @@ On 100,000 objects, it starts in 4 s.
 
 | Measure | 20,000 objects | 100,000 objects | 1,000,000 objects |
 |---|---|---|---|
-| Rules, computed in the index | 0.02 s | 0.12 s | 0.9 s |
+| Rules, computed in the index | 0.06 s | 0.2 s | 1.5 s |
 | Coverage, computed in the index | 0.01 s | 0.03 s | 0.2 s |
 
 These two lines measure the index, which `bench` queries directly. The commands
@@ -73,11 +73,11 @@ below read the files instead:
 
 | Command | 20,000 objects | 100,000 objects | 1,000,000 objects |
 |---|---|---|---|
-| `tessagraph check` | 0.4 s | 2.4 s | 28 s |
-| `tessagraph gate` | 0.5 s | 2.5 s | 29 s |
-| `tessagraph stats` | 0.6 s | 2.1 s | Not measured |
-| `tessagraph suspects` | 0.4 s | 2.4 s | Not measured |
-| `tessagraph matrix` | 1.4 s | 35 s | Not measured |
+| `tessagraph check` | 0.4 s | 1.9 s | 20 s |
+| `tessagraph gate` | 0.4 s | 1.9 s | 14 s |
+| `tessagraph stats` | 0.4 s | 1.5 s | Not measured |
+| `tessagraph suspects` | 0.3 s | 1.7 s | Not measured |
+| `tessagraph matrix` | 1.9 s | 47 s | Not measured |
 
 These times are for files that the system already holds in memory. When they
 come from the disk, a run takes longer: the first `check` of a million objects

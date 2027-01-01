@@ -1,6 +1,6 @@
 # User manual
 
-This manual covers the 0.1 series: the `tessagraph` command and its web
+This manual covers the 0.2 series: the `tessagraph` command and its web
 interface. If you are new, start with [Getting started](getting-started.md).
 
 - [Installation](#installation)
@@ -525,7 +525,7 @@ standard input and output:
 tessagraph mcp --automation-read-root /srv/projects --automation-write-root /srv/projects
 ```
 
-In 0.1 it offers **no tool**: every request gets the "method not found" error
+It offers **no tool** yet: every request gets the "method not found" error
 (`-32601`). It refuses to start without both folders, and it refuses messages
 over 1 MiB.
 

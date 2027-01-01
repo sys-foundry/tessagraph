@@ -13,12 +13,12 @@ path = "src/main.rs"
 [dependencies]
 unicode-normalization = "0.1.26"
 craft-jsonrpc = { git = "https://github.com/storytold/craft-libs", rev = "8625c2b5c9f94f10e4b44aaaf2b3e37fcb473e30", version = "0.1.0" }
-tessagraph-auth = { path = "../tessagraph-auth", version = "0.1.0" }
-tessagraph-core = { path = "../tessagraph-core", version = "0.1.0" }
-tessagraph-index = { path = "../tessagraph-index", version = "0.1.0" }
-tessagraph-server = { path = "../tessagraph-server", version = "0.1.0" }
-tessagraph-typst = { path = "../tessagraph-typst", version = "0.1.0" }
-tessagraph-layout = { path = "../tessagraph-layout", version = "0.1.0" }
+tessagraph-auth = { path = "../tessagraph-auth", version = "0.2.0" }
+tessagraph-core = { path = "../tessagraph-core", version = "0.2.0" }
+tessagraph-index = { path = "../tessagraph-index", version = "0.2.0" }
+tessagraph-server = { path = "../tessagraph-server", version = "0.2.0" }
+tessagraph-typst = { path = "../tessagraph-typst", version = "0.2.0" }
+tessagraph-layout = { path = "../tessagraph-layout", version = "0.2.0" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 serde_json = "1.0.157"

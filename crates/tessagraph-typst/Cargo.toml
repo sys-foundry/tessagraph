@@ -7,8 +7,8 @@ repository.workspace = true
 description = "Moteur de rendu Typst WYSIWYG autonome (export document PDF)"
 
 [dependencies]
-tessagraph-core = { path = "../tessagraph-core", version = "0.1.0" }
-tessagraph-dto = { path = "../tessagraph-dto", version = "0.1.0" }
+tessagraph-core = { path = "../tessagraph-core", version = "0.2.0" }
+tessagraph-dto = { path = "../tessagraph-dto", version = "0.2.0" }
 anyhow = "1"
 similar = "3"
 

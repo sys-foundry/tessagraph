@@ -13,12 +13,12 @@ walkdir = "3"
 # them in hard-coded `include_bytes!`).
 include_dir = "0.7"
 similar = "3"
-tessagraph-core = { path = "../tessagraph-core", version = "0.1.0" }
-tessagraph-index = { path = "../tessagraph-index", version = "0.1.0" }
-tessagraph-auth = { path = "../tessagraph-auth", version = "0.1.0" }
-tessagraph-dto = { path = "../tessagraph-dto", version = "0.1.0" }
-tessagraph-layout = { path = "../tessagraph-layout", version = "0.1.0" }
-tessagraph-typst = { path = "../tessagraph-typst", version = "0.1.0" }
+tessagraph-core = { path = "../tessagraph-core", version = "0.2.0" }
+tessagraph-index = { path = "../tessagraph-index", version = "0.2.0" }
+tessagraph-auth = { path = "../tessagraph-auth", version = "0.2.0" }
+tessagraph-dto = { path = "../tessagraph-dto", version = "0.2.0" }
+tessagraph-layout = { path = "../tessagraph-layout", version = "0.2.0" }
+tessagraph-typst = { path = "../tessagraph-typst", version = "0.2.0" }
 anyhow = "1"
 imbl = "7"
 petgraph = "0.8"

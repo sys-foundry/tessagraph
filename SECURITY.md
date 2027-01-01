@@ -14,7 +14,7 @@ release, and the details are published with it.
 
 | Version | Security fixes |
 |---|---|
-| Latest 0.1 release | Yes |
+| Latest 0.2 release | Yes |
 | Older releases | No: update to the latest one |
 
 ## Scope

@@ -82,8 +82,8 @@ The package includes Typst, which produces the PDF documents.
 
 ### Docker
 
-[Build the image](docs/docker.md#build-the-image) from the package of a release
-after 0.1.0. Then, to work alone, from the folder of your project:
+[Build the image](docs/docker.md#build-the-image) from the package of a release,
+0.2.0 or later. Then, to work alone, from the folder of your project:
 
 ```sh
 docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:7801:7801 \
@@ -183,7 +183,7 @@ with what is missing and when it is planned.
 - **Reliability.** Your files are the reference, and git keeps every version you
   commit. The search index can be rebuilt from them at any time.
 - **Usability.** One program to install and no database to run. You edit a
-  specification in the browser, as a page or as a grid.
+  specification in the browser, as a page or as a table.
 - **Compatibility.** Items are Markdown files or CSV tables that any text editor
   opens. Documents go to PDF and Excel.
 
@@ -202,10 +202,10 @@ the [design rationale](docs/architecture-rationale.md) explains the choices.
 
 ## Project status
 
-Version 0.1.0 is the first public release. File formats can still change before
-1.0; the [changelog](CHANGELOG.md) will say so.
+File formats can still change before 1.0. The [changelog](CHANGELOG.md) says what
+to do when you update: [from 0.1.0](CHANGELOG.md#upgrading-from-010).
 
-- **Accounts and roles are new**, and not in 0.1.0. They protect the web server,
+- **Accounts and roles are new** in 0.2.0. They protect the web server,
   not the git repository of a project: see [their limits](docs/accounts.md#limits).
 - **PostgreSQL is experimental.** The command line can copy the index to
   PostgreSQL and query it. The web server does not use it.
