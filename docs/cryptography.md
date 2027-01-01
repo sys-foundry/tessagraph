@@ -13,7 +13,7 @@ libraries it uses.
 
 A hybrid exchange combines a post-quantum algorithm with a classical one: an
 attacker has to break both. It is the choice of this project. The strict CNSA 2.0
-[profile for TLS](https://datatracker.ietf.org/doc/draft-becker-cnsa2-tls-profile/)
+[profile for TLS](https://www.ietf.org/archive/id/draft-becker-cnsa2-tls-profile-06.html)
 asks for ML-KEM-1024 alone, which web browsers do not offer.
 
 | Name in TLS | Content | Level |
