@@ -186,6 +186,7 @@ const ROUTES: &[(&str, &str, Role)] = &[
     ("PUT", "presentation", Role::Admin),
     ("PUT", "doctypes/NONE", Role::Admin),
     ("PUT", "schema", Role::Admin),
+    ("PUT", "settings", Role::Admin),
     ("POST", "something-new", Role::Admin),
 ];
 

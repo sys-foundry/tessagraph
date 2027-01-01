@@ -515,11 +515,13 @@ pub struct CommentsDto {
     pub approvals: Vec<ApprovalDto>,
 }
 
-/// A traceability relation from the project schema (`links:` section of
-/// `config.yaml`) — typed vocabulary for the "Link A → B" control.
+/// A traceability relation of the project, from one type to another: typed vocabulary for the "Link A → B" control.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LinkRelDto {
     pub rel: String,
+    /// Words shown.
+    #[serde(default)]
+    pub label: String,
     pub from: String,
     pub to: String,
 }
@@ -545,6 +547,9 @@ pub struct BootstrapKindDto {
 pub struct ProjectInfoDto {
     pub name: String,
     pub key: String,
+    /// Main colour of the interface, by name.
+    #[serde(default)]
+    pub accent: String,
 }
 
 /// Bootstrap (`GET /api/bootstrap`). The index aggregates (`attr_keys`,

@@ -5,6 +5,8 @@ import { useEditor, EditorContent, type Editor } from "@tiptap/vue-3";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
 import { TableKit } from "@tiptap/extension-table";
+import { humanise, kindLabel } from "../labels";
+import Icon from "./Icon.vue";
 import { sameStatement, savedMarkdown } from "../markdown";
 import type { ItemDto } from "../api";
 
@@ -35,6 +37,9 @@ const rationale = computed({
     if (!readonly.value) pushAttr(props.item.id, { rationale: v });
   },
 });
+
+/** An empty rationale only takes room on the item one works on. */
+const showRationale = computed(() => !readonly.value && (isSelected.value || rationale.value !== ""));
 
 function onRationale(ev: Event): void {
   rationale.value = (ev.target as HTMLTextAreaElement).value;
@@ -144,35 +149,33 @@ const statusClass = computed(() => {
        (WYSIWYG parity with the PDF), selection marked by the left bar.
        v0.1.7: diff tints (cmp-added / cmp-removed / cmp-changed). -->
   <article
-    class="card my-4 cursor-pointer border-l-2 border-transparent py-2 pl-3 pr-1"
-    :class="[isSelected ? 'border-accent selected' : '', cmp ? 'cmp-' + cmp.state : '']"
+    class="card -mx-4 my-2 rounded-md px-4 py-2"
+    :data-item="item.id"
+    :class="[isSelected ? 'selected bg-canvas' : '', cmp ? 'cmp-' + cmp.state : '']"
     @click="select"
   >
-    <!-- v0.1.6: ONE header line only — composite UID (monospace, like
-         the PDF) + type + editable title, then Rev. and STATUS on the right. -->
-    <div class="flex items-center gap-2">
-      <span class="card-uid shrink-0 rounded bg-canvas px-1.5 py-0.5 font-mono text-[11px] text-ink-soft">{{ uidOf(item.id) }}</span>
-      <span class="shrink-0 text-[10px] uppercase tracking-wide text-ink-soft">{{ item.kind }}</span>
-      <input
-        aria-label="Item title"
-        class="item-title min-w-0 flex-1 bg-transparent font-semibold outline-none"
-        :value="item.title"
-        :readonly="readonly || !!cmp"
-        @input="editField(item.id, 'title', ($event.target as HTMLInputElement).value)"
-        @click.stop
-      />
-      <span v-if="!locked && !cmp" class="ordtools shrink-0 gap-1">
-        <button v-if="!item.readonly && can('author')" class="h-6 w-6 rounded text-ink-soft hover:bg-accent-soft" title="Move up" @click.stop="moveItem(item.id, -1)">↑</button>
-        <button v-if="!item.readonly && can('author')" class="h-6 w-6 rounded text-ink-soft hover:bg-accent-soft" title="Move down" @click.stop="moveItem(item.id, 1)">↓</button>
-        <button class="h-6 w-6 rounded text-ink-soft hover:bg-accent-soft" title="Copy item (Paste duplicates it)" @click.stop="copyItem(item.id)">⧉</button>
-        <button v-if="!item.readonly && can('author')" class="h-6 w-6 rounded text-ink-soft hover:bg-accent-soft" title="Move to trash (restorable)" @click.stop="trashConfirm(item.id)">🗑</button>
-      </span>
-      <span class="ml-auto flex shrink-0 items-center gap-1">
-        <span class="pill-rev rounded bg-canvas px-1.5 py-0.5 text-[10px] text-ink-soft">Rev. {{ item.revision }}</span>
-        <span class="pill-status rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase" :class="statusClass">{{ item.status }}</span>
-        <span v-if="item.readonly" class="rounded bg-warn/10 px-1.5 py-0.5 text-[10px] text-warn">CSV</span>
+    <!-- Number, type and status in small; the title is what one reads. -->
+    <div class="flex h-6 items-center gap-2 text-xs text-ink-soft">
+      <span class="card-uid shrink-0">{{ uidOf(item.id) }}</span>
+      <span class="shrink-0">{{ kindLabel(item.kind) }}</span>
+      <span class="pill-status shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium" :class="statusClass" :title="'Revision ' + item.revision">{{ humanise(item.status) }}</span>
+      <span v-if="item.readonly" class="shrink-0 rounded bg-warn/10 px-1.5 py-0.5 text-[11px] text-warn" title="Comes from a table file: edit the file">Read-only</span>
+      <span v-if="!locked && !cmp" class="ordtools ml-auto shrink-0 gap-1">
+        <button v-if="!readonly" class="flex h-6 w-6 items-center justify-center rounded hover:bg-accent-soft" title="Move up" aria-label="Move up" @click.stop="moveItem(item.id, -1)"><Icon name="up" :size="15" /></button>
+        <button v-if="!readonly" class="flex h-6 w-6 items-center justify-center rounded hover:bg-accent-soft" title="Move down" aria-label="Move down" @click.stop="moveItem(item.id, 1)"><Icon name="downward" :size="15" /></button>
+        <button class="rounded px-1.5 hover:bg-accent-soft" title="Copy, then paste it from the Item menu" @click.stop="copyItem(item.id)">Copy</button>
+        <button v-if="!readonly" class="flex h-6 w-6 items-center justify-center rounded hover:bg-accent-soft hover:text-warn" title="Move to the trash" aria-label="Move to the trash" @click.stop="trashConfirm(item.id)"><Icon name="trash" :size="15" /></button>
       </span>
     </div>
+    <input
+      aria-label="Item title"
+      class="item-title w-full bg-transparent text-[17px] font-semibold outline-none"
+      :value="item.title"
+      :readonly="readonly || !!cmp"
+      @input="editField(item.id, 'title', ($event.target as HTMLInputElement).value)"
+      @focus="select"
+      @click.stop
+    />
     <!-- v0.1.7: Compare mode — changed-field badges (before -> after)
          and inline word-by-word diff (green underlined additions, red
          struck-through removals), instead of the TipTap editor. -->
@@ -199,8 +202,8 @@ const statusClass = computed(() => {
         <button class="h-6 w-7 rounded text-xs font-bold hover:bg-accent-soft" title="Bold" @click="editor.chain().focus().toggleBold().run()">B</button>
         <button class="h-6 w-7 rounded text-xs italic hover:bg-accent-soft" title="Italic" @click="editor.chain().focus().toggleItalic().run()">I</button>
         <button class="h-6 w-7 rounded text-xs hover:bg-accent-soft" title="Heading" @click="editor.chain().focus().toggleHeading({ level: 2 }).run()">H2</button>
-        <button class="h-6 w-7 rounded text-xs hover:bg-accent-soft" title="List" @click="editor.chain().focus().toggleBulletList().run()">•—</button>
-        <button class="h-6 w-7 rounded text-xs hover:bg-accent-soft" title="Table" @click="editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()">▦</button>
+        <button class="h-6 w-7 rounded text-xs hover:bg-accent-soft" title="List" aria-label="List" @click="editor.chain().focus().toggleBulletList().run()"><Icon name="list" :size="15" class="mx-auto" /></button>
+        <button class="h-6 w-7 rounded text-xs hover:bg-accent-soft" title="Table" aria-label="Table" @click="editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()"><Icon name="table" :size="15" class="mx-auto" /></button>
       </div>
       <!-- The rich editor does not know a part of this text: Markdown as is. -->
       <template v-if="asSource">
@@ -217,9 +220,9 @@ const statusClass = computed(() => {
       </template>
       <editor-content v-else-if="editor" :editor="editor" class="prose-sm tiptap-body" />
       <!-- Rationale: shown again under the statement, editable via PENDING. -->
-      <label v-if="!readonly" :for="'rationale-' + item.id" class="mt-2 block border-t border-line pt-2 text-[10px] font-semibold uppercase tracking-wide text-ink-soft">Rationale</label>
+      <label v-if="showRationale" :for="'rationale-' + item.id" class="mt-2 block text-xs font-semibold text-ink-soft">Rationale</label>
       <textarea
-        v-if="!readonly"
+        v-if="showRationale"
         :id="'rationale-' + item.id"
         class="rationale mt-1 min-h-[2.2rem] w-full resize-y rounded border border-line bg-canvas px-2 py-1 text-xs outline-none focus:border-accent"
         placeholder="Why this item…"
@@ -256,11 +259,11 @@ const statusClass = computed(() => {
 /* v0.1.7 — inline diff tints (Oxynote / redline style). */
 .cmp-added {
   background: #f0fdf4;
-  border-left-color: #22c55e;
+  border-left: 3px solid #22c55e;
 }
 .cmp-removed {
   background: #fef2f2;
-  border-left-color: #ef4444;
+  border-left: 3px solid #ef4444;
 }
 .cmp-removed .diffbody,
 .cmp-removed .item-title {
@@ -268,7 +271,7 @@ const statusClass = computed(() => {
 }
 .cmp-changed {
   background: #fffbeb;
-  border-left-color: #f59e0b;
+  border-left: 3px solid #f59e0b;
 }
 .seg-insert {
   background: #dcfce7;
