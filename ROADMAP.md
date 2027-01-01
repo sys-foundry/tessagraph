@@ -21,41 +21,17 @@ open an [issue](https://github.com/sys-foundry/tessagraph/issues).
 - **Cryptography follows CNSA 2.0**, in hybrid form where relevant: see
   [Cryptography](#cryptography).
 
-## 0.2.0: work as a team
+## Delivered
 
-- **Accounts, rights and audit trail.** Sign-in through an existing identity
-  provider rather than a home-made one, roles for each project, and a record of
-  who did what. Comments and approvals carry the name of the signed-in person.
-- **Access tokens** for scripts and other tools, with the rights of their owner.
-- **Administration pages** in the web interface: people and roles, then object
-  types, attributes, workflow, document types and templates.
-- **An icon for each object type**, chosen with a search among the Tabler Icons
-  built into the application, and stored with the project.
-- **A server ready for large projects.** In 0.1.0, the server and the page load
-  every object of a project. They now ask for what is on screen.
-- **A container image** with each release.
-- **Inventory of the cryptography**, done with this version because accounts add
-  passwords, sessions and tokens.
+- **0.2.0, work as a team** (1 January 2027): accounts, roles, access tokens and a
+  journal; administration pages and an icon for each object type; a server that
+  answers a hundred people on a million objects; a `Dockerfile`; signed releases; the
+  inventory of the cryptography. Reviews and suspect links were made reliable, and
+  the printed sheets follow ISO 5457 and ISO 7200 more closely.
+- **0.1.0, first public version** (31 December 2026): objects, links, documents,
+  baselines, reviews and the release gate.
 
-Four defects of 0.1.0 came first, because reviews and traceability rely on them.
-They are fixed for 0.2.0:
-
-- A decision taken in the web interface (reviewed, approved, rejected) is stored
-  as an attribute of the object. It is missing from the approvals and from the
-  sealed review file.
-- The sealed review file leaves out the replies to comments, and stops without a
-  message after 500 objects and 200 entries of the audit trail.
-- An object is suspect when the *file* of its target was changed on a later day. A
-  change on the same day goes unnoticed, and a `git clone` resets the dates, so
-  the warning disappears. The link now records the content that was accepted.
-- `doc release` and `collection release` write the release into a file that the
-  baseline has just frozen, so `baseline verify` fails right after a release.
-
-The printed sheets are corrected in the same version. Measured on a PDF of 0.1.0,
-their frame and title block do not follow ISO 5457 and ISO 7200 closely enough: the
-thickness of the lines, the place of the centring marks and of the grid, the height
-of the characters, the missing trimming marks, an author always left empty, and no
-field for the person who approves.
+The [changelog](CHANGELOG.md) gives the detail.
 
 ## 0.3.0: write as in a word processor
 
@@ -63,7 +39,8 @@ field for the person who approves.
   free text between objects.
 - Pictures and attached files, added by paste or by drag and drop.
 - Every attribute editable in the interface, and rows of tables too.
-- Comments on a passage of text, and mentions of a person.
+- Comments on a passage of text, replies in the interface, and mentions of a
+  person.
 - See who is on the same document, and work on it together without conflicts.
 - Import of a Word document, with its headings turned into sections and its
   paragraphs into objects.
@@ -153,6 +130,7 @@ field for the person who approves.
 ## Later
 
 - Product variants, chosen by features.
+- Project templates, to start a project from a model.
 - An idea, not decided: icons for the statuses and for the values of a field.
 - Risk analysis tables such as FMEA, with their computed levels.
 - Ideas for instrumentation and control, not decided: lists of inputs and outputs,
