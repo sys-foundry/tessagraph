@@ -12,25 +12,26 @@ people on a million objects.
 
 ### Upgrading from 0.1.0
 
-Commit your projects and copy their `.tessagraph/index.sqlite` and
-`.tessagraph/signing.key`, which git ignores: the first holds the comments and
-decisions, the second your seals. Stop the server, [check the
+Stop the server and commit your projects. Copy also their
+`.tessagraph/index.sqlite`, which holds the comments and decisions, and
+`.tessagraph/signing.key`, the key of your seals: git ignores both. Then [check the
 download](docs/user-manual.md#check-a-download) and install the package over the old
-one. Then:
+one. Nothing else has to be converted. In each project:
 
 1. **Choose how people reach the server.** `serve` refuses to start with `--host`
    on another address or with `--allow-host`, until you add
    [`--accounts`](docs/accounts.md), or `--no-auth` when a proxy already
    authenticates everyone. Nothing changes if you work alone on your machine.
-2. **Run `tessagraph links accept --missing` once** in each project, after you have
+2. **Run `tessagraph links accept --missing` once**, after you have
    looked at what `tessagraph suspects` says, then commit. From then on, a link is
    suspect when its target has changed.
 3. **Run `tessagraph check`.** It now reports documents and collections that list an
    object which does not exist. `check` and `gate` can therefore fail, in your CI
    too, on a project that passed before. Each message says how to repair it.
-4. **Update everyone who works on a project at the same time.** 0.1.0 does not
-   understand the baselines made by 0.2.0: it reports every object as changed. The
-   baselines, digests and seals of 0.1.0 can still be verified with 0.2.0.
+4. **Update everyone who works on the project at the same time.** 0.1.0 reports
+   every object of a baseline made by 0.2.0 as changed, and it erases what step 2
+   wrote in an object when it changes the links of that object. The baselines,
+   digests and seals of 0.1.0 can still be verified with 0.2.0.
 5. **Take the decisions of the web interface again.** 0.1.0 kept them without the
    name of the person: the review file lists them apart and does not count them.
 
