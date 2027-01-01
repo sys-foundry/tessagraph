@@ -693,23 +693,13 @@ impl Index {
         }
         // E-R001 / W-R002 — must requirements and their verification
         {
-            let fwd = cfg.rels_between(Kind::Requirement(), Kind::Testcase());
-            let bwd = cfg.rels_between(Kind::Testcase(), Kind::Requirement());
-            let fwd_list = sql_list(&fwd);
-            let bwd_list = sql_list(&bwd);
             let sql = format!(
-                "SELECT i.id,
-                   (SELECT COUNT(*) FROM links l JOIN items t ON t.id = l.dst
-                     WHERE l.uid = i.uid AND t.kind = 'testcase' AND l.rel IN ({fwd_list})) +
-                   (SELECT COUNT(*) FROM links l CROSS JOIN items t ON t.uid = l.uid
-                     WHERE t.kind = 'testcase' AND l.rel IN ({bwd_list}) AND l.dst = i.id) AS n_tests,
-                   (SELECT COUNT(*) FROM links l JOIN items t ON t.id = l.dst
-                     WHERE l.uid = i.uid AND t.kind = 'testcase' AND l.rel IN ({fwd_list}) AND t.status = 'verified') +
-                   (SELECT COUNT(*) FROM links l CROSS JOIN items t ON t.uid = l.uid
-                     WHERE t.kind = 'testcase' AND l.rel IN ({bwd_list}) AND l.dst = i.id AND t.status = 'verified') AS n_verified
+                "SELECT i.id, {} AS n_tests, {} AS n_verified
                  FROM items i
                  WHERE i.kind = 'requirement' AND i.status IN ('approved','implemented','verified')
-                   AND EXISTS (SELECT 1 FROM attrs a WHERE a.uid = i.uid AND a.key = 'priority' AND a.value = 'must')"
+                   AND EXISTS (SELECT 1 FROM attrs a WHERE a.uid = i.uid AND a.key = 'priority' AND a.value = 'must')",
+                count_tests(cfg, ""),
+                count_tests(cfg, "AND t.status = 'verified'"),
             );
             let mut stmt = tx.prepare(&sql)?;
             let rows = stmt.query_map([], |r| {
@@ -746,24 +736,18 @@ impl Index {
     }
 
     pub fn coverage(&self, cfg: &Config) -> Result<Coverage> {
-        // CROSS JOIN keeps this order in SQLite: from the links to the item, not
-        // through every test case for each requirement.
-        let fwd = sql_list(&cfg.rels_between(Kind::Requirement(), Kind::Testcase()));
-        let bwd = sql_list(&cfg.rels_between(Kind::Testcase(), Kind::Requirement()));
         let sql = format!(
             "SELECT COUNT(*),
                SUM(CASE WHEN n_tests > 0 THEN 1 ELSE 0 END),
                SUM(CASE WHEN n_verified > 0 THEN 1 ELSE 0 END)
              FROM (
-               SELECT i.uid,
-                 (SELECT COUNT(*) FROM links l JOIN items t ON t.id = l.dst WHERE l.uid = i.uid AND t.kind='testcase' AND l.rel IN ({fwd})) +
-                 (SELECT COUNT(*) FROM links l CROSS JOIN items t ON t.uid = l.uid WHERE t.kind='testcase' AND l.rel IN ({bwd}) AND l.dst = i.id) AS n_tests,
-                 (SELECT COUNT(*) FROM links l JOIN items t ON t.id = l.dst WHERE l.uid = i.uid AND t.kind='testcase' AND l.rel IN ({fwd}) AND t.status='verified') +
-                 (SELECT COUNT(*) FROM links l CROSS JOIN items t ON t.uid = l.uid WHERE t.kind='testcase' AND l.rel IN ({bwd}) AND l.dst = i.id AND t.status='verified') AS n_verified
+               SELECT i.uid, {} AS n_tests, {} AS n_verified
                FROM items i
                WHERE i.kind='requirement' AND i.status <> 'obsolete'
                  AND EXISTS (SELECT 1 FROM attrs a WHERE a.uid=i.uid AND a.key='priority' AND a.value='must')
-             )"
+             )",
+            count_tests(cfg, ""),
+            count_tests(cfg, "AND t.status = 'verified'"),
         );
         let (total, covered, verified): (i64, i64, i64) = self.conn.query_row(&sql, [], |r| {
             Ok((
@@ -1046,6 +1030,21 @@ fn esc(s: &str) -> String {
     s.replace('\'', "''")
 }
 
+/// SQL that counts the tests linked to the requirement `i`, in both directions.
+///
+/// CROSS JOIN keeps this order in SQLite: from the links to the test, not through
+/// every test of the project for each requirement.
+fn count_tests(cfg: &Config, condition: &str) -> String {
+    let fwd = sql_list(&cfg.rels_between(Kind::Requirement(), Kind::Testcase()));
+    let bwd = sql_list(&cfg.rels_between(Kind::Testcase(), Kind::Requirement()));
+    format!(
+        "((SELECT COUNT(*) FROM links l CROSS JOIN items t ON t.id = l.dst
+            WHERE l.uid = i.uid AND t.kind = 'testcase' AND l.rel IN ({fwd}) {condition}) +
+          (SELECT COUNT(*) FROM links l CROSS JOIN items t ON t.uid = l.uid
+            WHERE l.dst = i.id AND t.kind = 'testcase' AND l.rel IN ({bwd}) {condition}))"
+    )
+}
+
 fn sql_list(items: &[&str]) -> String {
     if items.is_empty() {
         return "''".to_string();
@@ -1259,6 +1258,33 @@ mod tests {
         assert_eq!(idx.threads("REQ-0001").unwrap().len(), 1);
         assert_eq!(idx.approvals_for("REQ-0001").unwrap().len(), 1);
         assert!(idx.audit_trail(100).unwrap().len() >= audit);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// With an index on the kind, SQLite can prefer to read all the tests for each
+    /// requirement: on 100,000 objects, the coverage took 6 s instead of 0.03 s.
+    #[test]
+    fn the_tests_of_a_requirement_are_found_through_its_links() {
+        let (root, cfg) = temp_project(&[]);
+        let idx = Index::open_memory(&root).unwrap();
+        for condition in ["", "AND t.status = 'verified'"] {
+            let sql = format!(
+                "EXPLAIN QUERY PLAN SELECT {} FROM items i",
+                count_tests(&cfg, condition)
+            );
+            let mut stmt = idx.conn.prepare(&sql).unwrap();
+            let plan: Vec<String> = stmt
+                .query_map([], |r| r.get(3))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            let tables: Vec<&str> = plan
+                .iter()
+                .filter_map(|step| step.strip_prefix("SEARCH "))
+                .filter_map(|step| step.split(' ').next())
+                .collect();
+            assert_eq!(tables, ["l", "t", "l", "t"], "{plan:#?}");
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 
