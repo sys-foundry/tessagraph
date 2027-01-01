@@ -43,7 +43,7 @@ Your data stays readable without Tessagraph: a requirement change is a
 | **Write in documents or in tables**<br>The same objects appear as a specification and as an editable grid. Changes wait in one queue and `Ctrl+S` saves them together. | <a href="docs/images/grid-view.png"><img src="docs/images/grid-view.png" width="420" alt="Grid view of the same specification"></a> |
 | **Trace from requirement to evidence**<br>Typed links, coverage matrix, impact analysis, orphan and cycle detection, and suspect objects when a test fails. | <a href="docs/images/traceability-pdf.png"><img src="docs/images/traceability-pdf.png" width="420" alt="Traceability matrix and coverage analysis, printed as PDF"></a> |
 | **Print documents that stand on their own**<br>Specifications, test reports, risk files and matrices come out as PDF, from Typst templates that you can edit. | <a href="docs/images/specification-pdf.png"><img src="docs/images/specification-pdf.png" width="420" alt="Page of a specification printed as PDF"></a> |
-| **Draw the links**<br>Diagrams are split over A3 or A4 sheets with an ISO 7200 title block and cross-references between sheets. | <a href="docs/images/diagram-view.png"><img src="docs/images/diagram-view.png" width="420" alt="Traceability diagram in the web interface"></a> |
+| **Set out the architecture of a system**<br>Diagrams are split over A3 or A4 sheets with an ISO 7200 title block and cross-references between sheets. In 0.1 the layout is automatic: [how it works](docs/user-manual.md#architecture-diagrams). | <a href="docs/images/architecture-pdf.png"><img src="docs/images/architecture-pdf.png" width="420" alt="First sheet of a system architecture: sensors, fusion and safety supervisor, with references to the second sheet"></a> |
 
 It also provides:
 
@@ -57,7 +57,7 @@ It also provides:
 - **Excel exchange**: export a document to `.xlsx`, import rows from `.xlsx`.
 - **Several projects in one server**, with `--projects-dir`.
 
-No account, no telemetry, and no external request from the web interface.
+No telemetry, and no external request from the web interface.
 
 ## Install
 
@@ -177,6 +177,15 @@ Tessagraph aims at the everyday core of these tools, not at every feature.
 
 [Comparison with Polarion](docs/polarion-comparison.md) goes feature by feature,
 with what is missing and when it is planned.
+
+## What Tessagraph stands for
+
+- **Reliability.** Your files are the reference, and git keeps every version you
+  commit. The search index can be rebuilt from them at any time.
+- **Usability.** One program to install and no database to run. You edit a
+  specification in the browser, as a page or as a grid.
+- **Compatibility.** Items are Markdown files or CSV tables that any text editor
+  opens. Documents go to PDF and Excel.
 
 ## How it is built
 

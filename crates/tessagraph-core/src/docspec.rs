@@ -350,6 +350,21 @@ pub fn default_attr_defs() -> Vec<DocAttr> {
             "Identifier printed at the top right, e.g. ACME-SRS-001",
         ),
         mk(
+            "legal_owner",
+            "Legal owner",
+            "Company in the title block of the diagrams, the project by default",
+        ),
+        mk(
+            "creator",
+            "Created by",
+            "Who prepared the document, in the title block of the diagrams",
+        ),
+        mk(
+            "approver",
+            "Approved by",
+            "Who approved the document, in the title block of the diagrams",
+        ),
+        mk(
             "export_control",
             "Export control notice",
             "Left footer, e.g. EU dual-use — unclassified",
