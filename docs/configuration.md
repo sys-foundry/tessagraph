@@ -24,6 +24,19 @@ The `.gitignore` that `init` writes covers the index and the generated files. In
 project that has its own `.gitignore`, check that `.tessagraph/index.sqlite*` is in
 it.
 
+### Format of the project
+
+A later version of Tessagraph may write things that an older one would drop, such
+as a new field of a link. It then adds `format: 2` (or more) to `config.yaml`. From
+version 0.2.0, a program that does not know this number refuses to open the project
+and asks you to update it; a server that is already running still shows the
+project, and refuses to change it. Do not edit this number. Without it, the format
+is 1, as for the projects of 0.1.0.
+
+> [!WARNING]
+> Version 0.1.0 does not look at this number. Update it everywhere before a project
+> moves to a newer format.
+
 ## Workflow and rules: `config.yaml`
 
 `tessagraph init` writes a complete file. The
