@@ -101,6 +101,7 @@ types:
 - id: hazard
   label: Hazard
   prefix: HAZ
+  icon: alert-triangle
   attrs:
   - id: severity
     label: Severity
@@ -116,6 +117,11 @@ links:
 
 An attribute type is `text`, `long_text`, `number`, `bool`, `date`, `enum` or
 `ref`. A `ref` attribute points to an object of the type given in `target`.
+
+`icon` is the name of an icon of [Tabler Icons](https://tabler.io/icons), outline
+style: the library is built into the program, except for some fifty icons with
+filled parts. Without a name, or with an unknown one, a usual icon is shown. The
+administration of the web interface offers a search by word.
 
 ## Tables
 

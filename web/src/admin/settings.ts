@@ -103,6 +103,7 @@ export function differences(former: Draft, draft: Draft): string[] {
       continue;
     }
     if (t.label !== was.label) out.push(`Type “${was.label}” renamed “${t.label}”`);
+    if ((t.icon ?? "") !== (was.icon ?? "")) out.push(`${t.label}: ${t.icon ? `icon “${t.icon}”` : "usual icon"}`);
     for (const a of t.attrs) {
       const before = was.attrs.find((x) => x.id === a.id);
       if (!before) out.push(`${t.label}: new field “${a.label}”`);

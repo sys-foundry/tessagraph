@@ -13,6 +13,7 @@ minor version may change file formats or commands.
 - Home page, table of all items and traceability page.
 - Outline of the open document in the menu, one search for everything, and a help
   panel.
+- Icon of each item type, chosen in the library Tabler Icons.
 - `accent` setting: main colour of the interface.
 - `Dockerfile`, to build a container image from the package of a release. See
   [Docker](docs/docker.md).

@@ -3,6 +3,7 @@ import { computed, onMounted } from "vue";
 import { openDoc, refreshCounts, showItems, store } from "../store";
 import { count, kindLabel } from "../labels";
 import Icon from "../components/Icon.vue";
+import TypeIcon from "../components/TypeIcon.vue";
 
 /** Where to start: the last document, what is waiting, and the types. */
 const SHOWN = 20;
@@ -47,7 +48,7 @@ function resume(id: string): void {
     <section v-if="kinds.length" class="flex flex-col gap-3">
       <h2 class="text-lg font-semibold">Browse by type</h2>
       <div class="flex flex-wrap gap-2">
-        <button v-for="[kind, n] in kinds" :key="kind" class="kindrow btn" :aria-label="`${kindLabel(kind)}, ${count(n, 'item')}`" @click="showItems(kind)">{{ kindLabel(kind) }} <span class="text-ink-soft">{{ n }}</span></button>
+        <button v-for="[kind, n] in kinds" :key="kind" class="kindrow btn" :aria-label="`${kindLabel(kind)}, ${count(n, 'item')}`" @click="showItems(kind)"><TypeIcon :kind="kind" /> {{ kindLabel(kind) }} <span class="text-ink-soft">{{ n }}</span></button>
       </div>
     </section>
   </div>

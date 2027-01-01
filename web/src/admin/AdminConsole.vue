@@ -34,7 +34,7 @@ const ofServer = (): boolean => !session.accounts || !!session.user?.server_admi
 const withAccounts = (): boolean => session.accounts && ofServer();
 const PAGES: Page[] = [
   { id: "general", label: "General", about: "The name and the colour that everyone sees.", words: "name project colour color theme appearance", page: GeneralPage, open: ofProject, settings: true },
-  { id: "types", label: "Item types", about: "What can be created in a document, and what has to be filled in.", words: "requirement test risk field attribute required prefix number", page: TypesPage, open: ofProject, settings: true },
+  { id: "types", label: "Item types", about: "What can be created in a document, and what has to be filled in.", words: "icon symbol requirement test risk field attribute required prefix number", page: TypesPage, open: ofProject, settings: true },
   { id: "lifecycle", label: "Life cycle", about: "The statuses of an item, and the changes allowed from one to another.", words: "status workflow transition draft review approved", page: LifecyclePage, open: ofProject, settings: true },
   { id: "links", label: "Links", about: "The relations that can be made between two items.", words: "relation traceability verified covers", page: LinksPage, open: ofProject, settings: true },
   { id: "documents", label: "Documents and PDF", about: "The template of each document, and what is printed on every page.", words: "template header footer paper logo export print banner", page: DocumentsPage, open: ofProject, settings: true },

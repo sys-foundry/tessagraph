@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { watch, reactive, computed, ref, type Ref } from "vue";
 import Icon from "./Icon.vue";
+import TypeIcon from "./TypeIcon.vue";
 import { humanise, relLabel, kindLabel } from "../labels";
 import { can, goToItem, store, uidOf, selectedItem, pastState, editField, removeLink, pushLinks, decide, acceptLink } from "../store";
 import { api, type ApprovalDto, type HistoryDto, type CommentsDto, type ItemFullDto, type LinkDto, type LinkStateDto, type SearchHit } from "../api";
@@ -276,7 +277,7 @@ function applyEditLink(id: string, oldRel: string, oldTo: string): void {
       <template v-if="selectedItem">
         <!-- Properties -->
         <template v-if="tab === 'props'">
-          <p class="text-xs text-ink-soft">{{ kindLabel(selectedItem.kind) }} {{ uidOf(selectedItem.id) }}</p>
+          <p class="flex items-center gap-1 text-xs text-ink-soft"><TypeIcon :kind="selectedItem.kind" :size="15" /> {{ kindLabel(selectedItem.kind) }} {{ uidOf(selectedItem.id) }}</p>
           <h2 class="flex items-center gap-2 text-base font-semibold">
             {{ selectedItem.title }}
             <span v-if="selectedItem.readonly" class="rounded bg-warn/10 px-1.5 py-0.5 text-[10px] text-warn">Read-only</span>
