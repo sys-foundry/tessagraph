@@ -6,6 +6,36 @@ minor version may change file formats or commands.
 
 ## [0.2.0] - 2027-01-01
 
+Tessagraph is now made for a team: accounts and roles, a new interface with an
+administration, reviews that hold together, and a server that answers a hundred
+people on a million objects.
+
+### Upgrading from 0.1.0
+
+Commit your projects and copy their `.tessagraph/index.sqlite` and
+`.tessagraph/signing.key`, which git ignores: the first holds the comments and
+decisions, the second your seals. Stop the server, [check the
+download](docs/user-manual.md#check-a-download) and install the package over the old
+one. Then:
+
+1. **Choose how people reach the server.** `serve` refuses to start with `--host`
+   on another address or with `--allow-host`, until you add
+   [`--accounts`](docs/accounts.md), or `--no-auth` when a proxy already
+   authenticates everyone. Nothing changes if you work alone on your machine.
+2. **Run `tessagraph links accept --missing` once** in each project, after you have
+   looked at what `tessagraph suspects` says, then commit. From then on, a link is
+   suspect when its target has changed.
+3. **Run `tessagraph check`.** It now reports documents and collections that list an
+   object which does not exist. `check` and `gate` can therefore fail, in your CI
+   too, on a project that passed before. Each message says how to repair it.
+4. **Update everyone who works on a project at the same time.** 0.1.0 does not
+   understand the baselines made by 0.2.0: it reports every object as changed. The
+   baselines, digests and seals of 0.1.0 can still be verified with 0.2.0.
+5. **Take the decisions of the web interface again.** 0.1.0 kept them without the
+   name of the person: the review file lists them apart and does not count them.
+
+If a script sends decisions to `POST /api/approvals`, see **Changed** below.
+
 ### Added
 
 - Administration in the web interface: name and colour of the project, item types
@@ -117,5 +147,5 @@ First public release.
 - Debian 13 package, with SHA-512 checksums.
 - Experimental: copy of the index to PostgreSQL, automation entry point.
 
-[0.2.0]: https://github.com/sys-foundry/tessagraph/releases/tag/v0.2.0
-[0.1.0]: https://github.com/sys-foundry/tessagraph/releases/tag/v0.1.0
+[0.2.0]: https://github.com/sys-foundry/tessagraph/releases
+[0.1.0]: https://github.com/sys-foundry/tessagraph/releases
