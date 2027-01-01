@@ -18,11 +18,11 @@ command line. **No**: absent.
 | Polarion | Tessagraph 0.2.0 | Planned |
 |---|---|---|
 | Work items with types and custom fields | **Yes**, in `schema.yaml`. The interface edits the rationale but no other attribute | 0.3.0 |
-| Lists of values, for each project or for all | **Partly**: for each project, in the administration pages | |
+| Lists of values, for each project or for all | **Partly**: for each project. The administration creates a list with a new field; the choices of an existing field are changed in `schema.yaml` | |
 | Workflow with actions, conditions and required fields | **Partly**: transitions for each type, six fixed statuses, no condition | 0.5.0 |
 | Attachments | **No** | 0.3.0 |
 | Comments | **Partly**: on an object. Replies exist in the API; the interface does not show them | 0.3.0 |
-| Approvals by named people | **Yes**, with the name of the signed-in person and the text that was read | |
+| Approvals by named people | **Yes**, when the server has accounts. Each decision keeps the name, the revision and a digest of the text that was read | |
 | Followed objects, notifications | **No** | 0.5.0 |
 | History of each object | **Yes** | |
 | Change of many objects at once | **Partly**: paste in the table; status in the API | 0.3.0 |
@@ -47,7 +47,7 @@ command line. **No**: absent.
 | Typed links with rules | **Yes** | |
 | Coverage matrix | **Partly**: command line and PDF | 0.6.0 |
 | Impact analysis | **Partly**: API only | 0.6.0 |
-| Suspect links | **Partly**: based on the content of the target. The interface shows them for the open object, the command line lists them all | 0.6.0 for the list in the interface |
+| Suspect links | **Partly**: based on the content of the target. The interface shows them for the open object, the command line lists them, except in tables and for [links never accepted](user-manual.md#suspect-objects) | 0.6.0 for the list in the interface |
 | Links to another project, to a web address, to OSLC | **No** | 0.6.0, then 0.7.0 |
 | Baselines | **Yes**, for the project, a document or a collection | |
 | Collections: documents that go together, each at a chosen revision, open or closed | **Partly**: collections of objects, on the command line. A release does not close them | 0.4.0 |
